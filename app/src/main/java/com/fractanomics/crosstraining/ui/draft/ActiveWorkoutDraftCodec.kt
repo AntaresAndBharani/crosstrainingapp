@@ -26,6 +26,8 @@ object ActiveWorkoutDraftCodec {
         }.getOrNull()
     }
 
+    internal fun parseJsonRoot(raw: String): Any? = JsonParser(raw).parseRoot()
+
     // --- Writer ---------------------------------------------------------------
 
     private fun writeSnapshot(sb: StringBuilder, s: ActiveWorkoutDraftSnapshot) {
@@ -93,7 +95,7 @@ object ActiveWorkoutDraftCodec {
         sb.append('}')
     }
 
-    private fun writePrSlot(sb: StringBuilder, slot: ActiveTrackedPrSlotSnapshot) {
+    internal fun writePrSlot(sb: StringBuilder, slot: ActiveTrackedPrSlotSnapshot) {
         sb.append('{')
         writeKVLong(sb, "movementId", slot.movementId, first = true)
         writeKV(sb, "movementName", slot.movementName)
@@ -112,7 +114,7 @@ object ActiveWorkoutDraftCodec {
         sb.append('}')
     }
 
-    private fun writeRoutineItem(sb: StringBuilder, item: ActiveRoutineItemSnapshot) {
+    internal fun writeRoutineItem(sb: StringBuilder, item: ActiveRoutineItemSnapshot) {
         sb.append('{')
         writeKV(sb, "kind", item.kind, first = true)
         writeKVLong(sb, "blockId", item.blockId)
@@ -219,7 +221,7 @@ object ActiveWorkoutDraftCodec {
         sb.append('}')
     }
 
-    private fun writeKV(sb: StringBuilder, key: String, value: String, first: Boolean = false) {
+    internal fun writeKV(sb: StringBuilder, key: String, value: String, first: Boolean = false) {
         writeKVRaw(sb, key, first) { writeString(sb, value) }
     }
 
@@ -229,11 +231,11 @@ object ActiveWorkoutDraftCodec {
         }
     }
 
-    private fun writeKVLong(sb: StringBuilder, key: String, value: Long, first: Boolean = false) {
+    internal fun writeKVLong(sb: StringBuilder, key: String, value: Long, first: Boolean = false) {
         writeKVRaw(sb, key, first) { sb.append(value) }
     }
 
-    private fun writeKVInt(sb: StringBuilder, key: String, value: Int, first: Boolean = false) {
+    internal fun writeKVInt(sb: StringBuilder, key: String, value: Int, first: Boolean = false) {
         writeKVRaw(sb, key, first) { sb.append(value) }
     }
 
@@ -241,18 +243,18 @@ object ActiveWorkoutDraftCodec {
         writeKVRaw(sb, key, first) { sb.append(value) }
     }
 
-    private inline fun writeKVRaw(sb: StringBuilder, key: String, first: Boolean = false, writer: () -> Unit) {
+    internal inline fun writeKVRaw(sb: StringBuilder, key: String, first: Boolean = false, writer: () -> Unit) {
         if (!first) sb.append(',')
         writeString(sb, key)
         sb.append(':')
         writer()
     }
 
-    private fun writeNullableLong(sb: StringBuilder, value: Long?) {
+    internal fun writeNullableLong(sb: StringBuilder, value: Long?) {
         if (value == null) sb.append("null") else sb.append(value)
     }
 
-    private inline fun <T> writeArray(sb: StringBuilder, items: List<T>, writeItem: (T) -> Unit) {
+    internal inline fun <T> writeArray(sb: StringBuilder, items: List<T>, writeItem: (T) -> Unit) {
         sb.append('[')
         items.forEachIndexed { idx, item ->
             if (idx > 0) sb.append(',')
@@ -287,7 +289,7 @@ object ActiveWorkoutDraftCodec {
         sb.append('}')
     }
 
-    private fun writeString(sb: StringBuilder, value: String) {
+    internal fun writeString(sb: StringBuilder, value: String) {
         sb.append('"')
         for (ch in value) {
             when (ch) {
@@ -383,7 +385,7 @@ object ActiveWorkoutDraftCodec {
         )
     }
 
-    private fun readPrSlot(m: Map<*, *>): ActiveTrackedPrSlotSnapshot =
+    internal fun readPrSlot(m: Map<*, *>): ActiveTrackedPrSlotSnapshot =
         ActiveTrackedPrSlotSnapshot(
             movementId = (m["movementId"] as? Number)?.toLong() ?: 0L,
             movementName = m["movementName"] as? String ?: "",
@@ -398,7 +400,7 @@ object ActiveWorkoutDraftCodec {
             perSetValues = (m["perSetValues"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
         )
 
-    private fun readRoutineItem(m: Map<*, *>): ActiveRoutineItemSnapshot {
+    internal fun readRoutineItem(m: Map<*, *>): ActiveRoutineItemSnapshot {
         val defaultPrs = (m["defaultTrackedPrs"] as? List<*>)?.mapNotNull {
             (it as? Map<*, *>)?.let(::readPrSlot)
         }.orEmpty()

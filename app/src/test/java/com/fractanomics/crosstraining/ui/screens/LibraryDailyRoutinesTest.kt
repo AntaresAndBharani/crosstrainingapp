@@ -3,6 +3,9 @@ package com.fractanomics.crosstraining.ui.screens
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
+import com.fractanomics.crosstraining.ui.draft.RoutineDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
+import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
@@ -228,5 +231,94 @@ class LibraryDailyRoutinesTest {
 
         state.clearBlockTargets(blockUid)
         assertFalse((state.items[0].item as DailyRoutineItem.BlockRef).hasConfiguredTargets)
+    }
+
+    @Test
+    fun `formatLibraryTabContentDescription includes unsaved draft indicator and DailyRoutineItem round-trips via draft snapshot`() {
+        assertEquals(
+            "Routines, 3 items, Tab 1 of 3, unsaved draft",
+            formatLibraryTabContentDescription(0, 3, hasDraft = true)
+        )
+        assertEquals(
+            "Complexes, 2 items, Tab 2 of 3, unsaved draft",
+            formatLibraryTabContentDescription(1, 2, hasDraft = true)
+        )
+        assertEquals(
+            "Exercises, 36 items, Tab 3 of 3, unsaved draft",
+            formatLibraryTabContentDescription(2, 36, hasDraft = true)
+        )
+
+        val blockTarget = RoutineExerciseTargetSpec(
+            metric = ExerciseTargetMetric.REPS,
+            mode = TargetMode.PER_SET,
+            fixedValue = 2,
+            perSetValues = listOf(2, 2, 0, 1)
+        )
+        val originalBlockItem = DailyRoutineItem.BlockRef(
+            blockId = cleanBlock.id,
+            blockTitle = cleanBlock.title,
+            resolvedBlock = cleanBlock,
+            targetSetsCount = 4,
+            exerciseTargets = mapOf(3L to blockTarget),
+            exerciseTargetsByName = mapOf("clean" to blockTarget)
+        )
+        val restoredBlock = originalBlockItem.toActiveSnapshot().toDailyRoutineItem(
+            availableBlocks = listOf(cleanBlock, snatchBlock),
+            exercises = listOf(backSquat, pullUps)
+        ) as DailyRoutineItem.BlockRef
+        assertEquals(cleanBlock.id, restoredBlock.blockId)
+        assertEquals(cleanBlock, restoredBlock.resolvedBlock)
+        assertEquals(4, restoredBlock.targetSetsCount)
+        assertEquals(blockTarget, restoredBlock.exerciseTargets[3L])
+
+        val exTarget = RoutineExerciseTargetSpec(
+            metric = ExerciseTargetMetric.REPS,
+            mode = TargetMode.FIXED,
+            fixedValue = 8,
+            perSetValues = listOf(8, 8, 8, 8)
+        )
+        val originalExItem = DailyRoutineItem.StandaloneExercise(
+            exerciseId = backSquat.id,
+            exerciseName = backSquat.name,
+            note = "RPE 8",
+            defaultTrackedPrs = listOf(TrackedPrSlot(backSquat.id, backSquat.name, 5)),
+            resolvedExercise = backSquat,
+            targetSetsCount = 4,
+            targetSpec = exTarget
+        )
+        val restoredEx = originalExItem.toActiveSnapshot().toDailyRoutineItem(
+            availableBlocks = listOf(cleanBlock),
+            exercises = listOf(backSquat, pullUps)
+        ) as DailyRoutineItem.StandaloneExercise
+        assertEquals(backSquat.id, restoredEx.exerciseId)
+        assertEquals(backSquat, restoredEx.resolvedExercise)
+        assertEquals("RPE 8", restoredEx.note)
+        assertEquals(exTarget, restoredEx.targetSpec)
+    }
+
+    @Test
+    fun `legacy name-only routine references round-trip unchanged so untouched edit is not dirty`() {
+        val legacyRoutine = DailyRoutine(
+            id = 77L,
+            title = "Legacy Routine",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(blockId = 0L, blockTitle = "  monday clean session "),
+                DailyRoutineItem.StandaloneExercise(exerciseId = 0L, exerciseName = "back squat")
+            )
+        )
+        val seed = RoutineDraftSnapshot.fromDailyRoutine(legacyRoutine)
+
+        val composerItems = seed.items.map {
+            it.toDailyRoutineItem(availableBlocks = listOf(cleanBlock), exercises = listOf(backSquat))
+        }
+        val restoredBlock = composerItems[0] as DailyRoutineItem.BlockRef
+        val restoredEx = composerItems[1] as DailyRoutineItem.StandaloneExercise
+        assertEquals(cleanBlock, restoredBlock.resolvedBlock)
+        assertEquals(backSquat, restoredEx.resolvedExercise)
+
+        val reopened = seed.copy(items = composerItems.map { it.toActiveSnapshot() })
+        assertEquals(seed.originalItems, reopened.items)
+        assertFalse(reopened.hasUnsavedChanges())
     }
 }
