@@ -172,6 +172,7 @@ import com.fractanomics.crosstraining.ui.timer.SessionTimerBlockEntry
 import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
+import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.TimerService
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import com.fractanomics.crosstraining.util.AvailableBlock
@@ -930,6 +931,7 @@ fun SessionEditorBody(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val repMaxes by viewModel.repMaxes.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
+    val warmupDefaults by viewModel.workoutWarmupDefaults.collectAsStateWithLifecycle()
     val pendingBlockIdsToLog by viewModel.pendingBlockIdsToLog.collectAsStateWithLifecycle()
     val pendingRoutineIdToLog by viewModel.pendingRoutineIdToLog.collectAsStateWithLifecycle()
     val dailyLogs by viewModel.dailyLogs.collectAsStateWithLifecycle()
@@ -1622,6 +1624,7 @@ fun SessionEditorBody(
 
     var showTimerSheet by remember { mutableStateOf(false) }
     var timerSheetAnchorIndex by remember { mutableIntStateOf(0) }
+    var timerSheetAnchor by remember { mutableStateOf<TimerQueueAnchor>(TimerQueueAnchor.Block(0)) }
     var pendingRebuildAnchorIndex by remember { mutableStateOf<Int?>(null) }
     var showConflictDialog by remember { mutableStateOf(false) }
 
@@ -1678,6 +1681,7 @@ fun SessionEditorBody(
         loadedAvailableBlocks = loadedAvailableBlocks,
         legacyBlocks = blocks
     )
+    val allowWarmupOption = !isEditMode && sessionTimerEntries.isNotEmpty()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1725,6 +1729,7 @@ fun SessionEditorBody(
                     timerEngine.stopAndClearAll()
                 }
                 timerSheetAnchorIndex = entryIndex
+                timerSheetAnchor = TimerQueueAnchor.Block(entryIndex)
                 showTimerSheet = true
             }
         }
@@ -1735,7 +1740,15 @@ fun SessionEditorBody(
             if (isTimerActive && timerSnapshot.phase != TimerPhase.FINISHED) {
                 showTimerSheet = true
             } else {
-                openTimerQueueForIndex(0)
+                if (timerSnapshot.phase == TimerPhase.FINISHED) {
+                    timerEngine.stopAndClearAll()
+                }
+                timerSheetAnchorIndex = 0
+                timerSheetAnchor = WorkoutTimerQueueBuilder.resolveDefaultAnchor(
+                    showWarmupOption = allowWarmupOption,
+                    warmupDefaults = warmupDefaults
+                )
+                showTimerSheet = true
             }
         } else {
             onOpenTimer?.invoke()
@@ -1798,6 +1811,11 @@ fun SessionEditorBody(
             onDismiss = { showTimerSheet = false },
             sessionBlocks = sessionTimerEntries,
             initialAnchorIndex = timerSheetAnchorIndex,
+            showWarmupOption = allowWarmupOption,
+            initialAnchor = timerSheetAnchor,
+            warmupDefaults = warmupDefaults,
+            onSaveWarmupDefaults = { viewModel.setWorkoutWarmupDefaults(it) },
+            onResetWarmupDefaults = { viewModel.resetWorkoutWarmupDefaults() },
             onStartService = requestNotificationPermissionAndStartService
         )
     }

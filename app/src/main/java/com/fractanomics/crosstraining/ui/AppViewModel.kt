@@ -713,6 +713,18 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         data.setUserRole(role)
     }
 
+    // --- Pre-Workout Warm-up Timer Defaults -------------------------------------
+    val workoutWarmupDefaults: StateFlow<com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults> =
+        data.workoutWarmupDefaults
+
+    fun setWorkoutWarmupDefaults(defaults: com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults) {
+        data.setWorkoutWarmupDefaults(defaults)
+    }
+
+    fun resetWorkoutWarmupDefaults() {
+        data.resetWorkoutWarmupDefaults()
+    }
+
     fun updateCycleSubcycleType(
         cycle: Cycle,
         subcycleType: com.fractanomics.crosstraining.data.model.WeightSubcycleType

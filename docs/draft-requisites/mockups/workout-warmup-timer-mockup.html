@@ -1,0 +1,3426 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrossTraining — Pre-Workout Warm-up Timer Queue Mockup</title>
+  <style>
+    /* =====================================================================
+       CrossTraining Design System Tokens (from Color.kt & MASTER.md)
+       ===================================================================== */
+    :root,
+    [data-theme="light"] {
+      --bg: #F8F7F5;
+      --surface: #FFFFFF;
+      --surface-variant: #EFECE7;
+      --surface-container: #F4F2EE;
+      --surface-container-high: #E6E2DC;
+      --on-surface: #151517;
+      --on-surface-variant: #52525A;
+      --outline: #71717A;
+      --outline-variant: #DCDAD5;
+      --primary: #855228;
+      --on-primary: #FFFFFF;
+      --primary-container: #F3E5D7;
+      --on-primary-container: #331D0B;
+      --secondary: #3F434A;
+      --on-secondary: #FFFFFF;
+      --secondary-container: #E5E7EB;
+      --on-secondary-container: #181A1F;
+      --tertiary: #1E5C45;
+      --on-tertiary: #FFFFFF;
+      --tertiary-container: #D9EDE5;
+      --on-tertiary-container: #0B2B1F;
+      --error: #A62C2C;
+      --error-container: #F9DEDE;
+      --on-error-container: #410D0D;
+      --ochre: #8A5D0A;
+      --ochre-on: #FFFFFF;
+      --ochre-container: #F7ECD6;
+      --ochre-on-container: #422B04;
+      --scrim: rgba(16, 16, 18, 0.42);
+      --frame-shell: #1D1E22;
+      --outer-bg: #ECEAE5;
+      --outer-card: #FFFFFF;
+      --outer-border: #D5D2CA;
+    }
+
+    [data-theme="dark"] {
+      --bg: #101012;
+      --surface: #18181B;
+      --surface-variant: #222226;
+      --surface-container: #1C1C20;
+      --surface-container-high: #27272C;
+      --on-surface: #F4F4F5;
+      --on-surface-variant: #A1A1AA;
+      --outline: #76767E;
+      --outline-variant: #333339;
+      --primary: #D49B6A;
+      --on-primary: #120C06;
+      --primary-container: #332417;
+      --on-primary-container: #F5D9BC;
+      --secondary: #B8BCC2;
+      --on-secondary: #111214;
+      --secondary-container: #26282C;
+      --on-secondary-container: #E4E6EA;
+      --tertiary: #5DB894;
+      --on-tertiary: #06140E;
+      --tertiary-container: #132E24;
+      --on-tertiary-container: #B7E8D4;
+      --error: #E57373;
+      --error-container: #3B1517;
+      --on-error-container: #FAD1D1;
+      --ochre: #E2B866;
+      --ochre-on: #120C06;
+      --ochre-container: #332712;
+      --ochre-on-container: #F6DFB0;
+      --scrim: rgba(0, 0, 0, 0.62);
+      --frame-shell: #09090B;
+      --outer-bg: #0B0B0D;
+      --outer-card: #16161A;
+      --outer-border: #2C2C33;
+    }
+
+    [data-theme="light-hc"] {
+      --bg: #FFFFFF;
+      --surface: #FFFFFF;
+      --surface-variant: #E8E6E1;
+      --surface-container: #F4F2EE;
+      --surface-container-high: #D6D3CD;
+      --on-surface: #000000;
+      --on-surface-variant: #18181B;
+      --outline: #000000;
+      --outline-variant: #52525B;
+      --primary: #663B16;
+      --on-primary: #FFFFFF;
+      --primary-container: #F5DFC9;
+      --on-primary-container: #291505;
+      --secondary: #1F2328;
+      --on-secondary: #FFFFFF;
+      --secondary-container: #DCE0E5;
+      --on-secondary-container: #000000;
+      --tertiary: #0F4531;
+      --on-tertiary: #FFFFFF;
+      --tertiary-container: #C8E8DB;
+      --on-tertiary-container: #042116;
+      --error: #821414;
+      --error-container: #FACACA;
+      --on-error-container: #330404;
+      --ochre: #8A5D0A;
+      --ochre-on: #FFFFFF;
+      --ochre-container: #F7ECD6;
+      --ochre-on-container: #422B04;
+      --scrim: rgba(0, 0, 0, 0.55);
+      --frame-shell: #111111;
+      --outer-bg: #F3F3F3;
+      --outer-card: #FFFFFF;
+      --outer-border: #000000;
+    }
+
+    [data-theme="dark-hc"] {
+      --bg: #000000;
+      --surface: #0A0A0B;
+      --surface-variant: #151518;
+      --surface-container: #0F0F12;
+      --surface-container-high: #1B1B20;
+      --on-surface: #FFFFFF;
+      --on-surface-variant: #E4E4E7;
+      --outline: #A1A1AA;
+      --outline-variant: #71717A;
+      --primary: #F0BA88;
+      --on-primary: #000000;
+      --primary-container: #422810;
+      --on-primary-container: #FFE2C7;
+      --secondary: #E4E6EA;
+      --on-secondary: #000000;
+      --secondary-container: #2C2E33;
+      --on-secondary-container: #FFFFFF;
+      --tertiary: #7EE2B8;
+      --on-tertiary: #000000;
+      --tertiary-container: #093B28;
+      --on-tertiary-container: #C8F7E3;
+      --error: #FF8080;
+      --error-container: #520E0E;
+      --on-error-container: #FFD6D6;
+      --ochre: #E2B866;
+      --ochre-on: #000000;
+      --ochre-container: #332712;
+      --ochre-on-container: #F6DFB0;
+      --scrim: rgba(0, 0, 0, 0.78);
+      --frame-shell: #050506;
+      --outer-bg: #000000;
+      --outer-card: #0D0D10;
+      --outer-border: #71717A;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--outer-bg);
+      color: var(--on-surface);
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tnum {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+
+    button,
+    input,
+    select {
+      font-family: inherit;
+    }
+
+    /* =====================================================================
+       Top Review Toolbar (Outside Phone)
+       ===================================================================== */
+    .review-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--outer-card);
+      border-bottom: 1px solid var(--outer-border);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .toolbar-brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .toolbar-brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .toolbar-brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--on-surface-variant);
+    }
+
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .control-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      padding: 3px;
+      border-radius: 10px;
+    }
+
+    .control-group-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--on-surface-variant);
+      padding: 0 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .tb-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--on-surface-variant);
+      padding: 6px 10px;
+      min-height: 34px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+    }
+
+    .tb-btn:hover {
+      background: var(--surface-container-high);
+      color: var(--on-surface);
+    }
+
+    .tb-btn.active {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border-color: var(--primary);
+    }
+
+    .tb-btn.action-btn {
+      background: var(--surface);
+      border-color: var(--outline-variant);
+      color: var(--on-surface);
+    }
+
+    .tb-btn.action-btn:hover {
+      border-color: var(--primary);
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+
+    /* =====================================================================
+       Main Workspace Layout (Phone + Spec Guide Side Panel)
+       ===================================================================== */
+    .workspace {
+      max-width: 1280px;
+      margin: 24px auto;
+      padding: 0 20px 40px;
+      display: grid;
+      grid-template-columns: auto minmax(320px, 440px);
+      gap: 28px;
+      align-items: start;
+      justify-content: center;
+    }
+
+    @media (max-width: 960px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .spec-panel {
+        width: 100%;
+        max-width: 540px;
+      }
+    }
+
+    /* =====================================================================
+       Phone Shell & Dynamic Viewport / Font Scaling
+       ===================================================================== */
+    .phone-frame {
+      width: var(--phone-width, 390px);
+      height: 820px;
+      background: var(--bg);
+      border: 10px solid var(--frame-shell);
+      border-radius: 38px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      transition: width 180ms ease;
+    }
+
+    .phone-frame[data-font-scale="1.3"] {
+      --fs-scale: 1.24;
+    }
+
+    .phone-frame[data-font-scale="1.0"] {
+      --fs-scale: 1;
+    }
+
+    /* Android Status Bar */
+    .status-bar {
+      height: 36px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--on-surface);
+      background: var(--bg);
+      flex-shrink: 0;
+      position: relative;
+    }
+
+    .camera-pill {
+      width: 92px;
+      height: 22px;
+      border-radius: 999px;
+      background: #0B0B0D;
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      top: 7px;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    .phone-viewport {
+      flex: 1;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    /* =====================================================================
+       Log Session Screen (Behind Sheet or Active)
+       ===================================================================== */
+    .log-screen {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    .app-topbar {
+      height: 56px;
+      padding: 0 8px 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--outline-variant);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .app-topbar-title {
+      font-size: calc(18px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .icon-btn {
+      min-width: 48px;
+      min-height: 48px;
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--on-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 120ms ease;
+      flex-shrink: 0;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-container-high);
+    }
+
+    .icon-btn svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .log-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .routine-banner {
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .routine-banner-title {
+      font-size: calc(14px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .routine-banner-sub {
+      font-size: calc(12px * var(--fs-scale, 1));
+      color: var(--on-surface-variant);
+    }
+
+    .block-card {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 16px;
+      padding: 12px 10px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+
+    .block-card.is-timer-active {
+      border: 2px solid var(--primary);
+    }
+
+    .block-card.is-up-next {
+      border: 2px solid var(--ochre);
+    }
+
+    .block-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .block-card-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .block-card-title {
+      font-size: calc(15px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .block-card-meta {
+      font-size: calc(12px * var(--fs-scale, 1));
+      color: var(--on-surface-variant);
+    }
+
+    .card-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      width: fit-content;
+    }
+
+    .card-status-pill.active-pill {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+
+    .card-status-pill.upnext-pill {
+      background: var(--ochre-container);
+      color: var(--ochre-on-container);
+    }
+
+    .set-tiles-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .set-tile {
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+    }
+
+    /* Docked InSessionTimerBar */
+    .docked-timer-bar {
+      margin: 0 10px 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+      padding: 6px 8px 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .docked-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .phase-chip-sm {
+      padding: 4px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .docked-clock {
+      font-size: 19px;
+      font-weight: 700;
+      color: var(--on-surface);
+      white-space: nowrap;
+    }
+
+    .docked-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .docked-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--on-surface);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .docked-sub {
+      font-size: 11px;
+      color: var(--on-surface-variant);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .docked-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    /* Bottom Navigation Bar */
+    .bottom-nav {
+      height: 60px;
+      background: var(--surface-container);
+      border-top: 1px solid var(--outline-variant);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .nav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+    }
+
+    .nav-item.active {
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    .nav-item svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    /* =====================================================================
+       ModalBottomSheet: InSessionTimerSheet
+       ===================================================================== */
+    .sheet-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      z-index: 20;
+    }
+
+    .sheet-scrim.hidden {
+      display: none;
+    }
+
+    .bottom-sheet {
+      background: var(--surface);
+      border-top-left-radius: 26px;
+      border-top-right-radius: 26px;
+      max-height: 94%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    .sheet-drag-handle-wrap {
+      padding: 10px 0 4px;
+      display: flex;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .sheet-drag-handle {
+      width: 34px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--outline-variant);
+    }
+
+    .sheet-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sheet-title-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .sheet-title {
+      margin: 0;
+      font-size: calc(21px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+      line-height: 1.2;
+    }
+
+    .warmup-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--ochre-container);
+      color: var(--ochre-on-container);
+      border: 1px solid var(--ochre);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .section-label {
+      margin: 0;
+      font-size: calc(13px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .section-title-md {
+      margin: 0;
+      font-size: calc(16px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .section-sub {
+      margin: 0;
+      font-size: calc(12px * var(--fs-scale, 1));
+      color: var(--on-surface-variant);
+    }
+
+    .micro-label {
+      margin: 0;
+      font-size: calc(12px * var(--fs-scale, 1));
+      font-weight: 600;
+      color: var(--on-surface);
+    }
+
+    /* Anchor Strip (LazyRow) */
+    .anchor-strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 2px 0 4px;
+      scrollbar-width: thin;
+    }
+
+    .filter-chip {
+      min-height: 48px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--outline);
+      background: transparent;
+      color: var(--on-surface);
+      font-size: calc(13px * var(--fs-scale, 1));
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .filter-chip:hover {
+      background: var(--surface-container);
+    }
+
+    .filter-chip.selected {
+      background: var(--secondary-container);
+      color: var(--on-secondary-container);
+      border-color: var(--secondary-container);
+      font-weight: 700;
+    }
+
+    .filter-chip.warmup-chip.selected {
+      background: var(--ochre-container);
+      color: var(--ochre-on-container);
+      border: 1.5px solid var(--ochre);
+      font-weight: 700;
+    }
+
+    .filter-chip.compact {
+      min-height: 40px;
+      padding: 6px 12px;
+      border-radius: 9px;
+      font-size: calc(13px * var(--fs-scale, 1));
+    }
+
+    .filter-chip.compact.selected {
+      background: var(--secondary-container);
+      color: var(--on-secondary-container);
+      border-color: transparent;
+      font-weight: 700;
+    }
+
+    .filter-chip svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+    }
+
+    .flow-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .divider {
+      height: 1px;
+      width: 100%;
+      background: var(--outline-variant);
+      flex-shrink: 0;
+    }
+
+    /* Numeric Input Fields */
+    .numeric-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .numeric-grid.cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .outlined-field {
+      position: relative;
+      border: 1px solid var(--outline);
+      border-radius: 6px;
+      padding: 12px 12px 10px;
+      background: var(--surface);
+      min-height: 54px;
+      display: flex;
+      align-items: center;
+    }
+
+    .outlined-field:focus-within {
+      border-color: var(--primary);
+      border-width: 2px;
+      padding: 11px 11px 9px;
+    }
+
+    .outlined-field label {
+      position: absolute;
+      top: -9px;
+      left: 10px;
+      padding: 0 4px;
+      background: var(--surface);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      white-space: nowrap;
+    }
+
+    .outlined-field input {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--on-surface);
+      font-size: calc(16px * var(--fs-scale, 1));
+      font-weight: 600;
+    }
+
+    /* Switches */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 44px;
+    }
+
+    .switch-btn {
+      width: 52px;
+      height: 32px;
+      border-radius: 999px;
+      border: 2px solid var(--outline);
+      background: var(--surface-variant);
+      position: relative;
+      cursor: pointer;
+      padding: 0;
+      flex-shrink: 0;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+
+    .switch-btn::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--outline);
+      transition: transform 140ms ease, background 140ms ease;
+    }
+
+    .switch-btn[aria-checked="true"] {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .switch-btn[aria-checked="true"]::after {
+      transform: translateX(20px);
+      background: var(--on-primary);
+    }
+
+    /* Warm-up Defaults Card */
+    .defaults-card {
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .defaults-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .defaults-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .defaults-title {
+      font-size: calc(13px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .defaults-summary {
+      font-size: calc(12px * var(--fs-scale, 1));
+      color: var(--on-surface-variant);
+    }
+
+    .defaults-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tonal-btn {
+      min-height: 48px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--primary);
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .text-action-btn {
+      min-height: 48px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--primary);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .text-action-btn:hover {
+      background: var(--surface-container-high);
+    }
+
+    .saved-badge {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--tertiary);
+    }
+
+    /* Queue Timeline Preview */
+    .queue-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .total-est {
+      font-size: calc(13px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--primary);
+      white-space: nowrap;
+    }
+
+    .timeline-stage-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .transition-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      width: fit-content;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--ochre-container);
+      border: 1px solid var(--ochre);
+      color: var(--ochre-on-container);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .stage-card {
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      padding: 8px 4px 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .stage-card-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stage-card-title {
+      font-size: calc(14px * var(--fs-scale, 1));
+      font-weight: 700;
+      color: var(--on-surface);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .stage-card-summary {
+      font-size: calc(12px * var(--fs-scale, 1));
+      color: var(--on-surface-variant);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .stage-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .queue-footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .outlined-btn {
+      flex: 1;
+      min-height: 48px;
+      border-radius: 12px;
+      border: 1px solid var(--outline);
+      background: transparent;
+      color: var(--primary);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 8px 12px;
+    }
+
+    .outlined-btn:hover {
+      background: var(--surface-container);
+    }
+
+    .cta-primary {
+      width: 100%;
+      min-height: 52px;
+      border-radius: 999px;
+      border: none;
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: calc(14px * var(--fs-scale, 1));
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      padding: 10px 18px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+    }
+
+    .cta-primary.warmup-cta {
+      background: var(--ochre);
+      color: var(--ochre-on);
+    }
+
+    /* =====================================================================
+       Active Execution Card (ActiveContinuousTimerCard)
+       ===================================================================== */
+    .active-card {
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .active-top-row {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .phase-badge-lg {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .stage-pos-label {
+      font-size: calc(13px * var(--fs-scale, 1));
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      text-align: right;
+    }
+
+    .gauge-wrap {
+      position: relative;
+      width: 210px;
+      height: 210px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .gauge-svg {
+      position: absolute;
+      inset: 0;
+      transform: rotate(-90deg);
+    }
+
+    .gauge-center {
+      position: relative;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding: 0 16px;
+    }
+
+    .hero-clock {
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 1.05;
+      color: var(--on-surface);
+    }
+
+    .hero-round {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--on-surface);
+    }
+
+    .hero-hint {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+    }
+
+    .speed-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      padding: 6px 10px;
+    }
+
+    .speed-row span {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+    }
+
+    .stepper-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      padding: 6px 10px;
+    }
+
+    .stepper-btn {
+      min-width: 48px;
+      min-height: 48px;
+      border-radius: 10px;
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-container);
+      color: var(--on-surface);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0 10px;
+    }
+
+    .up-next-card {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--ochre);
+      border-radius: 12px;
+      padding: 10px 4px 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .transport-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1.35fr 1.1fr;
+      gap: 8px;
+    }
+
+    .transport-pill {
+      min-height: 48px;
+      border-radius: 999px;
+      border: 1px solid var(--outline);
+      background: transparent;
+      color: var(--on-surface);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 8px 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .transport-pill.primary-transport {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
+    }
+
+    .transport-pill.warmup-transport {
+      background: var(--ochre);
+      color: var(--ochre-on);
+      border-color: var(--ochre);
+    }
+
+    .transport-pill.tonal-transport {
+      background: var(--secondary-container);
+      color: var(--on-secondary-container);
+      border-color: transparent;
+    }
+
+    .minimize-btn {
+      width: 100%;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 1px dashed var(--outline);
+      background: transparent;
+      color: var(--on-surface-variant);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* =====================================================================
+       Nested Modals Inside Phone (NextModeConfigSheet, Conflict, Reset)
+       ===================================================================== */
+    .submodal-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 35;
+      padding: 0;
+    }
+
+    .submodal-scrim.center {
+      align-items: center;
+      padding: 20px;
+    }
+
+    .submodal-scrim.hidden {
+      display: none;
+    }
+
+    .submodal-sheet {
+      width: 100%;
+      max-height: 88%;
+      background: var(--surface);
+      border-top-left-radius: 24px;
+      border-top-right-radius: 24px;
+      padding: 16px 18px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.3);
+    }
+
+    .alert-dialog {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      border-radius: 22px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+    }
+
+    .alert-dialog h3 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .alert-dialog p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--on-surface-variant);
+    }
+
+    .alert-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .alert-actions-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      width: 100%;
+    }
+
+    /* =====================================================================
+       Side Spec Reviewer Panel
+       ===================================================================== */
+    .spec-panel {
+      background: var(--outer-card);
+      border: 1px solid var(--outer-border);
+      border-radius: 18px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .spec-panel h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .spec-panel p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--on-surface-variant);
+    }
+
+    .spec-card {
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .spec-card h3 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .spec-card ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--on-surface-variant);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .scenario-btn-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .scenario-btn {
+      min-height: 44px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--outline-variant);
+      background: var(--surface);
+      color: var(--on-surface);
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .scenario-btn:hover {
+      border-color: var(--primary);
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+
+    .pill-mini {
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background: var(--ochre-container);
+      color: var(--ochre-on-container);
+      white-space: nowrap;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Review Toolbar -->
+  <header class="review-toolbar">
+    <div class="toolbar-brand">
+      <h1>CrossTraining — Pre-Workout Warm-up Timer Queue Mockup</h1>
+      <p>Interactive prototype for <code>InSessionTimerSheet</code>, <code>WorkoutTimerQueueBuilder</code>, and <code>Log Session</code> sync</p>
+    </div>
+
+    <div class="toolbar-controls">
+      <div class="control-group" role="group" aria-label="Theme mode">
+        <span class="control-group-label">Theme</span>
+        <button class="tb-btn active" data-theme-btn="light">Light</button>
+        <button class="tb-btn" data-theme-btn="dark">Dark (Default)</button>
+        <button class="tb-btn" data-theme-btn="light-hc">Light HC</button>
+        <button class="tb-btn" data-theme-btn="dark-hc">Dark HC</button>
+      </div>
+
+      <div class="control-group" role="group" aria-label="Viewport width">
+        <span class="control-group-label">Width</span>
+        <button class="tb-btn active" data-width-btn="390">390px</button>
+        <button class="tb-btn" data-width-btn="360">360px</button>
+      </div>
+
+      <div class="control-group" role="group" aria-label="Font scale">
+        <span class="control-group-label">Text</span>
+        <button class="tb-btn active" data-font-btn="1.0">1.0x</button>
+        <button class="tb-btn" data-font-btn="1.3">1.3x</button>
+      </div>
+
+      <div class="control-group" role="group" aria-label="Entry points">
+        <button class="tb-btn action-btn" id="btn-sim-topbar">Open via Top-Bar Timer</button>
+        <button class="tb-btn action-btn" id="btn-sim-block1">Open via Block 1</button>
+        <button class="tb-btn action-btn" id="btn-sim-block2">Open via Block 2</button>
+        <button class="tb-btn action-btn" id="btn-sim-log">View Log Session + Dock</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Mobile Device Simulation -->
+    <section class="phone-frame" id="phone-frame" data-font-scale="1.0" aria-label="Android app simulation">
+      <div class="status-bar">
+        <span class="tnum">11:32</span>
+        <div class="camera-pill" aria-hidden="true"></div>
+        <div class="status-icons tnum">
+          <span>5G</span>
+          <span>94%</span>
+        </div>
+      </div>
+
+      <div class="phone-viewport">
+        <!-- Underlying Log Session Screen -->
+        <div class="log-screen">
+          <div class="app-topbar">
+            <span class="app-topbar-title">Log Session</span>
+            <button class="icon-btn" id="log-topbar-timer-btn" aria-label="Workout Timer Queue" title="Workout Timer Queue">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.962 8.962 0 0 0 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9a8.994 8.994 0 0 0 7.03-14.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="log-scroll" id="log-cards-container"></div>
+
+          <!-- Docked InSessionTimerBar -->
+          <div class="docked-timer-bar hidden" id="docked-timer-bar" role="button" tabindex="0" aria-label="Expand active workout timer">
+            <div class="docked-left">
+              <span class="phase-chip-sm" id="docked-phase-badge">Warm-up</span>
+              <span class="docked-clock tnum" id="docked-clock">00:00</span>
+              <div class="docked-text">
+                <span class="docked-title" id="docked-title">Warm-up</span>
+                <span class="docked-sub tnum" id="docked-sub">Cap 15:00 • 1/5</span>
+              </div>
+            </div>
+            <div class="docked-actions">
+              <button class="icon-btn" id="docked-play-btn" aria-label="Pause or resume timer"></button>
+              <button class="icon-btn" id="docked-skip-btn" aria-label="Skip or next stage">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/>
+                </svg>
+              </button>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" style="color: var(--on-surface-variant);" aria-hidden="true">
+                <path d="M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Bottom Navigation -->
+          <nav class="bottom-nav" aria-label="Primary navigation">
+            <div class="nav-item active">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10h-4v4h-2v-4H7v-2h4V7h2v4h4v2z"/></svg>
+              <span>Log</span>
+            </div>
+            <div class="nav-item">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
+              <span>History</span>
+            </div>
+            <div class="nav-item">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></svg>
+              <span>Progress</span>
+            </div>
+            <div class="nav-item">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>
+              <span>Library</span>
+            </div>
+          </nav>
+        </div>
+
+        <!-- ModalBottomSheet: InSessionTimerSheet -->
+        <div class="sheet-scrim" id="timer-sheet-scrim">
+          <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title-text">
+            <div class="sheet-drag-handle-wrap"><div class="sheet-drag-handle"></div></div>
+
+            <div class="sheet-scroll" id="sheet-scroll">
+              <!-- Sheet Header -->
+              <div class="sheet-header">
+                <div class="sheet-title-group">
+                  <h2 class="sheet-title" id="sheet-title-text">Warm-up</h2>
+                  <span class="warmup-tag" id="sheet-warmup-badge">PRE-WORKOUT</span>
+                </div>
+                <button class="icon-btn" id="sheet-close-btn" aria-label="Close Sheet">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Pre-Start Setup Content -->
+              <div id="setup-view" style="display:flex; flex-direction:column; gap:12px;">
+                <p class="section-label">Start Queue From:</p>
+                <div class="anchor-strip" id="anchor-strip" role="tablist" aria-label="Queue starting anchor"></div>
+
+                <div class="divider"></div>
+
+                <p class="section-title-md" id="config-heading">Warm-up Timer Mode</p>
+                <div class="flow-row" id="mode-chips-row"></div>
+
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <p class="section-title-md" id="active-mode-label">Time Cap / For Time</p>
+                  <p class="section-sub" id="active-mode-desc">Count up to time limit or count down</p>
+                </div>
+
+                <p class="micro-label">Quick Presets:</p>
+                <div class="flow-row" id="quick-presets-row"></div>
+
+                <div id="numeric-fields-container"></div>
+
+                <!-- Transition to Block 1 (Visible when Warm-up is anchored & queued blocks exist) -->
+                <div id="warmup-transition-section" style="display:flex; flex-direction:column; gap:8px;">
+                  <p class="micro-label">Transition to Block 1:</p>
+                  <div class="flow-row" id="warmup-transition-chips"></div>
+                </div>
+
+                <p class="micro-label">3-2-1 Prep Countdown:</p>
+                <div class="flow-row" id="prep-chips-row"></div>
+
+                <div class="switch-row">
+                  <span style="font-size:14px;">Audio Beeps</span>
+                  <button class="switch-btn" id="switch-sound" role="switch" aria-checked="true" aria-label="Audio Beeps"></button>
+                </div>
+                <div class="switch-row">
+                  <span style="font-size:14px;">Vibration</span>
+                  <button class="switch-btn" id="switch-vibration" role="switch" aria-checked="true" aria-label="Vibration"></button>
+                </div>
+
+                <!-- Persistent Warm-up Defaults Footer Card -->
+                <div class="defaults-card" id="warmup-defaults-card">
+                  <div class="defaults-header">
+                    <div class="defaults-text">
+                      <span class="defaults-title">Pre-select Warm-up by default</span>
+                      <span class="defaults-summary tnum" id="defaults-summary-text">Default: Time Cap 15:00 • 01:00 transition</span>
+                    </div>
+                    <button class="switch-btn" id="switch-warmup-default" role="switch" aria-checked="true" aria-label="Pre-select Warm-up by default"></button>
+                  </div>
+                  <div class="defaults-actions" id="defaults-actions-row">
+                    <button class="tonal-btn hidden" id="btn-save-default">Save as Default</button>
+                    <button class="text-action-btn hidden" id="btn-reset-default">Reset (15m Cap)</button>
+                    <span class="saved-badge hidden" id="defaults-saved-msg">Defaults saved</span>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <!-- Upcoming Queue Timeline -->
+                <div class="queue-header">
+                  <span class="section-label" id="upcoming-queue-title">Upcoming Queue (4 blocks)</span>
+                  <span class="total-est tnum" id="upcoming-total-est">Total Est. 1:07:00</span>
+                </div>
+
+                <div id="queue-timeline-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+
+                <div class="queue-footer-actions">
+                  <button class="outlined-btn" id="btn-add-stage-pre">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                    <span id="add-stage-pre-label">Add Stage</span>
+                  </button>
+                  <button class="text-action-btn hidden" id="btn-reset-queue-pre">Reset Queue</button>
+                </div>
+
+                <button class="cta-primary warmup-cta" id="btn-start-queue">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                  <span class="tnum" id="start-queue-label">START QUEUE (5 Stages • 1:07:00)</span>
+                </button>
+              </div>
+
+              <!-- Active Execution View (ActiveContinuousTimerCard) -->
+              <div id="active-view" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+                <div class="active-card">
+                  <div class="active-top-row">
+                    <span class="phase-badge-lg" id="active-phase-badge">WARM-UP</span>
+                    <span class="stage-pos-label tnum" id="active-stage-pos">Warm-up • Stage 1 of 5</span>
+                  </div>
+
+                  <!-- Gauge or Finished View -->
+                  <div id="active-gauge-block" class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 210 210" aria-hidden="true">
+                      <circle cx="105" cy="105" r="93" fill="none" stroke="var(--surface-variant)" stroke-width="12" />
+                      <circle id="gauge-progress-circle" cx="105" cy="105" r="93" fill="none" stroke="var(--ochre)" stroke-width="12" stroke-linecap="round" stroke-dasharray="584.336" stroke-dashoffset="584.336" />
+                    </svg>
+                    <div class="gauge-center">
+                      <span class="hero-clock tnum" id="hero-clock">00:00</span>
+                      <span class="hero-round tnum" id="hero-round">Round 1 of 1</span>
+                      <span class="hero-hint tnum" id="hero-hint">Cap 15:00 • Rem 15:00</span>
+                    </div>
+                  </div>
+
+                  <div id="active-finished-block" class="hidden" style="text-align:center; padding:18px 8px;">
+                    <p style="margin:0 0 6px; font-size:20px; font-weight:700;">Session Complete</p>
+                    <p class="tnum" id="finished-summary-text" style="margin:0; font-size:13px; color:var(--on-surface-variant);">5 stages finished</p>
+                  </div>
+
+                  <!-- Simulation Speed Row (Mockup Helper) -->
+                  <div class="speed-row" id="sim-speed-row">
+                    <span>Preview Speed</span>
+                    <div style="display:flex; gap:6px;">
+                      <button class="tb-btn active" data-speed="1">1x</button>
+                      <button class="tb-btn" data-speed="15">15x</button>
+                      <button class="tb-btn" data-speed="60">60x</button>
+                    </div>
+                  </div>
+
+                  <!-- Live Transition or Round Stepper -->
+                  <div class="stepper-row hidden" id="live-stepper-row">
+                    <button class="stepper-btn" id="stepper-minus">-15s</button>
+                    <span class="tnum" id="stepper-label" style="font-size:13px; font-weight:700;">Transition</span>
+                    <button class="stepper-btn" id="stepper-plus">+15s</button>
+                  </div>
+
+                  <!-- Immediate Up Next Card -->
+                  <div class="up-next-card hidden" id="active-up-next-card">
+                    <div style="min-width:0; flex:1;">
+                      <div class="tnum" id="active-up-next-transition" style="font-size:11px; font-weight:700; color:var(--ochre);">Up Next (after 01:00 transition)</div>
+                      <div class="tnum" id="active-up-next-title" style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Front Squat • EMOM 03:00 × 6</div>
+                    </div>
+                    <div style="display:flex; gap:4px;">
+                      <button class="icon-btn" id="active-upnext-edit" aria-label="Edit upcoming stage">
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+                      </button>
+                      <button class="icon-btn" id="active-upnext-remove" aria-label="Remove upcoming stage">
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Remaining Queue Expandable Drawer -->
+                  <button class="outlined-btn hidden" id="btn-toggle-remaining" style="width:100%;">
+                    <span id="remaining-toggle-text">Remaining Queue (+3 more)</span>
+                  </button>
+                  <div id="remaining-drawer-list" class="hidden" style="width:100%; display:flex; flex-direction:column; gap:8px;"></div>
+
+                  <button class="outlined-btn" id="btn-add-stage-live" style="width:100%;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                    <span>Add Stage to Queue</span>
+                  </button>
+
+                  <!-- Anti-Wrap 3-Pill Transport Row -->
+                  <div class="transport-row" id="transport-row">
+                    <button class="transport-pill" id="btn-reset-live">Reset</button>
+                    <button class="transport-pill warmup-transport" id="btn-pause-resume">Pause</button>
+                    <button class="transport-pill tonal-transport" id="btn-skip-live">Next Stage</button>
+                  </div>
+
+                  <button class="cta-primary hidden" id="btn-done-finished">Done</button>
+                </div>
+
+                <button class="minimize-btn" id="btn-minimize-to-log">Minimize Sheet to Inspect Log Session + Docked Bar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-Modal: NextModeConfigSheet (Edit/Add Stage) -->
+        <div class="submodal-scrim hidden" id="stage-editor-scrim">
+          <div class="submodal-sheet" role="dialog" aria-modal="true" aria-labelledby="stage-editor-title">
+            <div class="sheet-header">
+              <h3 class="sheet-title" id="stage-editor-title" style="font-size:18px;">Edit Stage</h3>
+              <button class="icon-btn" id="stage-editor-close" aria-label="Close stage editor">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+              </button>
+            </div>
+            <div class="outlined-field">
+              <label for="stage-edit-label">Stage Label</label>
+              <input id="stage-edit-label" type="text" placeholder="e.g. Front Squat" />
+            </div>
+            <p class="micro-label">Transition Time Before Stage:</p>
+            <div class="flow-row" id="stage-edit-transition-chips"></div>
+            <div class="outlined-field">
+              <label for="stage-edit-transition-sec">Custom Transition (s, 0 = instant)</label>
+              <input id="stage-edit-transition-sec" type="number" min="0" max="3600" />
+            </div>
+            <div class="divider"></div>
+            <p class="micro-label">Stage Mode:</p>
+            <div class="flow-row" id="stage-edit-mode-chips"></div>
+            <div class="numeric-grid" id="stage-edit-fields"></div>
+            <button class="cta-primary" id="stage-editor-save">Save Stage</button>
+          </div>
+        </div>
+
+        <!-- AlertDialog: Reset Confirmation or Block Conflict -->
+        <div class="submodal-scrim center hidden" id="alert-scrim">
+          <div class="alert-dialog" role="alertdialog" aria-modal="true" aria-labelledby="alert-title">
+            <h3 id="alert-title">Confirm</h3>
+            <p id="alert-body"></p>
+            <div class="alert-actions" id="alert-actions"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Reviewer Side Panel -->
+    <aside class="spec-panel" aria-label="Requirement Review Guide">
+      <div>
+        <h2>Design &amp; Requirement Review Guide</h2>
+        <p>Test every state transition directly in the phone prototype on the left.</p>
+      </div>
+
+      <div class="spec-card">
+        <h3>Try Key Scenarios</h3>
+        <div class="scenario-btn-list">
+          <button class="scenario-btn" id="sc-default-warmup">
+            <span>1. Default Warm-up (15m Cap + 4 Blocks)</span>
+            <span class="pill-mini">Default</span>
+          </button>
+          <button class="scenario-btn" id="sc-customize-save">
+            <span>2. Configure 10m EMOM Warm-up &amp; Save Default</span>
+            <span class="pill-mini">Prefs</span>
+          </button>
+          <button class="scenario-btn" id="sc-skip-to-block1">
+            <span>3. One-Tap Skip Warm-up to Block 1</span>
+            <span class="pill-mini">Skip</span>
+          </button>
+          <button class="scenario-btn" id="sc-run-warmup">
+            <span>4. Start Warm-up &amp; Advance via "Next Stage"</span>
+            <span class="pill-mini">Live</span>
+          </button>
+          <button class="scenario-btn" id="sc-dock-sync">
+            <span>5. Minimize to Log Session (No False Card Badge)</span>
+            <span class="pill-mini">Sync</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="spec-card">
+        <h3>Locked UX Decisions Reflected</h3>
+        <ul>
+          <li><strong>Leading Anchor Pill:</strong> <code>Warm-up</code> sits before <code>1. Front Squat</code> in <code>Start Queue From:</code>, preserving 1-based workout block numbering.</li>
+          <li><strong>Factory Default:</strong> <code>Time Cap 15 min</code> + <code>01:00</code> transition into Block 1, pre-selected when opened from the Top-Bar Timer.</li>
+          <li><strong>Per-Block Card Tap:</strong> Anchors directly at the tapped block (<code>Block 1</code> / <code>Block 2</code>) while keeping <code>Warm-up</code> one tap away.</li>
+          <li><strong>Burnished Ochre Identity:</strong> Warm-up uses <code>Color.kt</code> Ochre tokens paired with <code>WARM-UP</code> / <code>PRE-WORKOUT</code> text and flame vector icon across all 4 themes.</li>
+          <li><strong>Non-Destructive Defaults:</strong> Session-only tweaks never mutate persisted defaults unless <code>Save as Default</code> is tapped; <code>Reset (15m Cap)</code> restores factory settings.</li>
+        </ul>
+      </div>
+
+      <div class="spec-card">
+        <h3>Confirmed Decisions</h3>
+        <ul>
+          <li><strong>Entry-Point Split Approved:</strong> Top-Bar Timer in <code>Log Session</code> pre-selects <code>Warm-up</code> when enabled by default; tapping Block 1 (or any block card) anchors directly at that block while keeping <code>Warm-up</code> one tap away.</li>
+          <li><strong>Log-Session-Only Scope (<code>!isEditMode</code>):</strong> Warm-up pre-selection and the <code>Warm-up</code> anchor chip appear strictly in active <code>Log Session</code> workouts (never in standalone <code>TimerScreen</code> or historical edit mode).</li>
+          <li><strong>Persistence Scope:</strong> <code>Save as Default</code> persists <code>Pre-select Warm-up by default</code>, Warm-up mode/duration/rounds, and <code>Transition to Block 1</code> across future <code>Log Session</code> workouts (leaving 3-2-1 prep, beeps, and vibration shared with general timer settings). When toggled OFF, future sessions anchor at Block 1 while keeping <code>Warm-up</code> available for manual opt-in.</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      const SESSION_BLOCKS = [
+        { key: "block_1", pos: 0, title: "Front Squat", sets: 6 },
+        { key: "block_2", pos: 1, title: "Romanian Deadlift", sets: 4 },
+        { key: "block_3", pos: 2, title: "Bulgarian Split Squat", sets: 3 },
+        { key: "block_4", pos: 3, title: "Assault Bike Finisher", sets: 3 }
+      ];
+
+      const WARMUP_KEY = "__workout_warmup__";
+
+      const MODES = [
+        { id: "EMOM", label: "EMOM / ExMOM", desc: "Every X minutes/seconds for N rounds", defaultRounds: 10 },
+        { id: "AMRAP", label: "AMRAP", desc: "As Many Rounds As Possible in set time", defaultRounds: 1 },
+        { id: "DEATH_BY", label: "Death By", desc: "Increasing reps every minute until failure", defaultRounds: 15 },
+        { id: "TIME_CAP", label: "Time Cap / For Time", desc: "Count up to time limit or count down", defaultRounds: 1 },
+        { id: "TABATA", label: "Tabata / Intervals", desc: "Alternating Work & Rest intervals", defaultRounds: 8 },
+        { id: "REST", label: "Rest Timer", desc: "Rest timer between workout sets", defaultRounds: 1 }
+      ];
+
+      const TRANSITION_OPTIONS = [0, 30, 60, 90, 120];
+      const PREP_OPTIONS = [0, 3, 5, 10];
+      const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 93;
+
+      const FACTORY_WARMUP_DEFAULTS = {
+        enabledByDefault: true,
+        mode: "TIME_CAP",
+        targetMinutes: 15,
+        intervalSeconds: 60,
+        workSeconds: 20,
+        restSeconds: 10,
+        totalRounds: 1,
+        transitionAfterSeconds: 60
+      };
+
+      const state = {
+        theme: "light",
+        width: 390,
+        fontScale: "1.0",
+        sheetOpen: true,
+        warmupDefaults: { ...FACTORY_WARMUP_DEFAULTS },
+        savedMsgTimer: null,
+        anchor: { type: "WARMUP", index: 0 },
+        draftConfig: null,
+        draftQueued: [],
+        hasCustomizedQueue: false,
+        simSpeed: 1,
+        remainingExpanded: false,
+        editModal: null, // { target: 'pre'|'live'|'add-pre'|'add-live', stageId?: string, draft: ... }
+        live: {
+          phase: "IDLE", // IDLE | PREP | WORK | REST | TRANSITION | FINISHED
+          isRunning: false,
+          activeConfig: null,
+          queuedStages: [],
+          completedStages: 0,
+          currentRound: 1,
+          totalRounds: 1,
+          roundRemaining: 0,
+          roundElapsed: 0,
+          roundTotal: 0,
+          tabataPhase: "WORK",
+          intervalId: null
+        }
+      };
+
+      function cloneConfig(cfg) {
+        return { ...cfg };
+      }
+
+      function cloneStage(st) {
+        return { id: st.id, transitionSeconds: st.transitionSeconds, config: cloneConfig(st.config) };
+      }
+
+      function defaultConfigForMode(modeId) {
+        const meta = MODES.find(m => m.id === modeId) || MODES[0];
+        return {
+          mode: meta.id,
+          intervalSeconds: meta.id === "EMOM" ? 180 : 60,
+          workSeconds: 20,
+          restSeconds: meta.id === "REST" ? 90 : 10,
+          totalRounds: meta.defaultRounds,
+          targetMinutes: 12,
+          prepCountdownSeconds: 0,
+          soundEnabled: true,
+          vibrationEnabled: true,
+          workoutLabel: "",
+          sourceBlockKey: null
+        };
+      }
+
+      function stageWorkSeconds(cfg) {
+        switch (cfg.mode) {
+          case "EMOM":
+          case "DEATH_BY":
+            return Math.max(5, Number(cfg.intervalSeconds) || 60);
+          case "AMRAP":
+          case "TIME_CAP":
+            return Math.max(60, (Number(cfg.targetMinutes) || 1) * 60);
+          case "TABATA":
+            return Math.max(5, Number(cfg.workSeconds) || 20);
+          case "REST":
+            return Math.max(5, Number(cfg.restSeconds) || 60);
+          default:
+            return 60;
+        }
+      }
+
+      function stageRestSeconds(cfg) {
+        return cfg.mode === "TABATA" ? Math.max(0, Number(cfg.restSeconds) || 0) : 0;
+      }
+
+      function stageTotalSeconds(cfg) {
+        const rounds = Math.max(1, Number(cfg.totalRounds) || 1);
+        return (stageWorkSeconds(cfg) + stageRestSeconds(cfg)) * rounds;
+      }
+
+      function formatClock(secs) {
+        const clamped = Math.max(0, Math.floor(secs));
+        const h = Math.floor(clamped / 3600);
+        const m = Math.floor((clamped % 3600) / 60);
+        const s = clamped % 60;
+        if (h > 0) {
+          return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+        }
+        return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      }
+
+      function formatDurationChip(secs) {
+        const c = Math.max(0, secs);
+        if (c === 0) return "0s";
+        if (c >= 120 && c % 60 === 0) return formatClock(c);
+        return `${c}s`;
+      }
+
+      function formatTransitionOption(secs) {
+        if (secs <= 0) return "0s (Direct)";
+        if (secs >= 120 && secs % 60 === 0) return `${secs / 60}m`;
+        return `${secs}s`;
+      }
+
+      function formatModeSummary(cfg, includeLabel) {
+        const work = stageWorkSeconds(cfg);
+        const rounds = Math.max(1, Number(cfg.totalRounds) || 1);
+        const prefix = includeLabel && cfg.workoutLabel ? `${cfg.workoutLabel} • ` : "";
+        let core = "";
+        switch (cfg.mode) {
+          case "EMOM":
+            core = `EMOM ${formatDurationChip(work)} × ${rounds}`;
+            break;
+          case "AMRAP":
+            core = rounds > 1 ? `AMRAP ${formatClock(work)} × ${rounds}` : `AMRAP ${formatClock(work)}`;
+            break;
+          case "DEATH_BY":
+            core = `Death By (${formatDurationChip(work)}) × ${rounds}`;
+            break;
+          case "TIME_CAP":
+            core = rounds > 1 ? `For Time ${formatClock(work)} × ${rounds}` : `Cap ${formatClock(work)}`;
+            break;
+          case "TABATA":
+            core = `Tabata ${work}s/${stageRestSeconds(cfg)}s × ${rounds}`;
+            break;
+          case "REST":
+            core = rounds > 1 ? `Rest ${formatDurationChip(work)} × ${rounds}` : `Rest ${formatDurationChip(work)}`;
+            break;
+        }
+        return prefix + core;
+      }
+
+      function makeStageId() {
+        return "st_" + Math.random().toString(36).slice(2, 9);
+      }
+
+      function buildQueueFromWarmup() {
+        const d = state.warmupDefaults;
+        state.anchor = { type: "WARMUP", index: 0 };
+        state.draftConfig = {
+          mode: d.mode,
+          intervalSeconds: d.intervalSeconds,
+          workSeconds: d.workSeconds,
+          restSeconds: d.restSeconds,
+          totalRounds: d.totalRounds,
+          targetMinutes: d.targetMinutes,
+          prepCountdownSeconds: state.draftConfig ? state.draftConfig.prepCountdownSeconds : 0,
+          soundEnabled: state.draftConfig ? state.draftConfig.soundEnabled : true,
+          vibrationEnabled: state.draftConfig ? state.draftConfig.vibrationEnabled : true,
+          workoutLabel: "Warm-up",
+          sourceBlockKey: WARMUP_KEY
+        };
+        state.draftQueued = SESSION_BLOCKS.map((blk, i) => ({
+          id: makeStageId(),
+          transitionSeconds: i === 0 ? d.transitionAfterSeconds : 60,
+          config: {
+            mode: "EMOM",
+            intervalSeconds: 180,
+            workSeconds: 20,
+            restSeconds: 10,
+            totalRounds: blk.sets,
+            targetMinutes: 12,
+            prepCountdownSeconds: 0,
+            soundEnabled: state.draftConfig.soundEnabled,
+            vibrationEnabled: state.draftConfig.vibrationEnabled,
+            workoutLabel: blk.title,
+            sourceBlockKey: blk.key
+          }
+        }));
+        state.hasCustomizedQueue = false;
+      }
+
+      function buildQueueFromBlock(idx) {
+        const safeIdx = Math.max(0, Math.min(SESSION_BLOCKS.length - 1, idx));
+        const anchorBlk = SESSION_BLOCKS[safeIdx];
+        state.anchor = { type: "BLOCK", index: safeIdx };
+        state.draftConfig = {
+          mode: "EMOM",
+          intervalSeconds: 180,
+          workSeconds: 20,
+          restSeconds: 10,
+          totalRounds: anchorBlk.sets,
+          targetMinutes: 12,
+          prepCountdownSeconds: state.draftConfig ? state.draftConfig.prepCountdownSeconds : 0,
+          soundEnabled: state.draftConfig ? state.draftConfig.soundEnabled : true,
+          vibrationEnabled: state.draftConfig ? state.draftConfig.vibrationEnabled : true,
+          workoutLabel: anchorBlk.title,
+          sourceBlockKey: anchorBlk.key
+        };
+        state.draftQueued = SESSION_BLOCKS.slice(safeIdx + 1).map(blk => ({
+          id: makeStageId(),
+          transitionSeconds: 60,
+          config: {
+            mode: "EMOM",
+            intervalSeconds: 180,
+            workSeconds: 20,
+            restSeconds: 10,
+            totalRounds: blk.sets,
+            targetMinutes: 12,
+            prepCountdownSeconds: 0,
+            soundEnabled: state.draftConfig.soundEnabled,
+            vibrationEnabled: state.draftConfig.vibrationEnabled,
+            workoutLabel: blk.title,
+            sourceBlockKey: blk.key
+          }
+        }));
+        state.hasCustomizedQueue = false;
+      }
+
+      function isWarmupDraftDifferentFromSaved() {
+        if (state.anchor.type !== "WARMUP") return false;
+        const c = state.draftConfig;
+        const d = state.warmupDefaults;
+        const firstTrans = state.draftQueued.length > 0 ? state.draftQueued[0].transitionSeconds : d.transitionAfterSeconds;
+        return (
+          c.mode !== d.mode ||
+          Number(c.targetMinutes) !== Number(d.targetMinutes) ||
+          Number(c.intervalSeconds) !== Number(d.intervalSeconds) ||
+          Number(c.workSeconds) !== Number(d.workSeconds) ||
+          Number(c.restSeconds) !== Number(d.restSeconds) ||
+          Number(c.totalRounds) !== Number(d.totalRounds) ||
+          Number(firstTrans) !== Number(d.transitionAfterSeconds)
+        );
+      }
+
+      function isSavedDifferentFromFactory() {
+        const d = state.warmupDefaults;
+        const f = FACTORY_WARMUP_DEFAULTS;
+        return (
+          d.enabledByDefault !== f.enabledByDefault ||
+          d.mode !== f.mode ||
+          d.targetMinutes !== f.targetMinutes ||
+          d.intervalSeconds !== f.intervalSeconds ||
+          d.workSeconds !== f.workSeconds ||
+          d.restSeconds !== f.restSeconds ||
+          d.totalRounds !== f.totalRounds ||
+          d.transitionAfterSeconds !== f.transitionAfterSeconds
+        );
+      }
+
+      function calcPreTotalSeconds() {
+        const tail = state.draftQueued.reduce((acc, st) => acc + Math.max(0, st.transitionSeconds) + stageTotalSeconds(st.config), 0);
+        return stageTotalSeconds(state.draftConfig) + tail;
+      }
+
+      function flameIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>`;
+      }
+
+      function timerIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.962 8.962 0 0 0 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9a8.994 8.994 0 0 0 7.03-14.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>`;
+      }
+
+      function editIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
+      }
+
+      function closeIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`;
+      }
+
+      function playIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>`;
+      }
+
+      function pauseIconSvg() {
+        return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
+      }
+
+      /* ===================================================================
+         Live Engine Tick & Stage Transitions
+         =================================================================== */
+      function stopInterval() {
+        if (state.live.intervalId) {
+          clearInterval(state.live.intervalId);
+          state.live.intervalId = null;
+        }
+      }
+
+      function ensureLoop() {
+        stopInterval();
+        if (!state.live.isRunning || state.live.phase === "IDLE" || state.live.phase === "FINISHED") return;
+        const tickMs = Math.max(16, Math.round(1000 / state.simSpeed));
+        state.live.intervalId = setInterval(() => {
+          tickEngine();
+        }, tickMs);
+      }
+
+      function startLiveQueue(cfg, queued) {
+        stopInterval();
+        state.live.activeConfig = cloneConfig(cfg);
+        state.live.queuedStages = queued.map(cloneStage);
+        state.live.completedStages = 0;
+        state.live.isRunning = true;
+        state.remainingExpanded = false;
+        launchCurrentConfig();
+        ensureLoop();
+        renderAll();
+      }
+
+      function launchCurrentConfig() {
+        const cfg = state.live.activeConfig;
+        if (cfg.prepCountdownSeconds > 0) {
+          state.live.phase = "PREP";
+          state.live.currentRound = 1;
+          state.live.totalRounds = Math.max(1, Number(cfg.totalRounds) || 1);
+          state.live.roundTotal = cfg.prepCountdownSeconds;
+          state.live.roundRemaining = cfg.prepCountdownSeconds;
+          state.live.roundElapsed = 0;
+        } else {
+          enterWorkRound(1);
+        }
+      }
+
+      function enterWorkRound(roundNum) {
+        const cfg = state.live.activeConfig;
+        const w = stageWorkSeconds(cfg);
+        state.live.phase = "WORK";
+        state.live.tabataPhase = "WORK";
+        state.live.currentRound = roundNum;
+        state.live.totalRounds = Math.max(1, Number(cfg.totalRounds) || 1);
+        state.live.roundTotal = w;
+        state.live.roundRemaining = w;
+        state.live.roundElapsed = 0;
+      }
+
+      function enterRestRound(roundNum) {
+        const r = stageRestSeconds(state.live.activeConfig);
+        state.live.phase = "REST";
+        state.live.tabataPhase = "REST";
+        state.live.roundTotal = r;
+        state.live.roundRemaining = r;
+        state.live.roundElapsed = 0;
+      }
+
+      function enterTransitionOrPromote() {
+        const head = state.live.queuedStages[0];
+        if (!head) {
+          state.live.phase = "FINISHED";
+          state.live.isRunning = false;
+          stopInterval();
+          return;
+        }
+        if (head.transitionSeconds > 0) {
+          state.live.phase = "TRANSITION";
+          state.live.roundTotal = head.transitionSeconds;
+          state.live.roundRemaining = head.transitionSeconds;
+          state.live.roundElapsed = 0;
+        } else {
+          promoteHeadStage();
+        }
+      }
+
+      function promoteHeadStage() {
+        const head = state.live.queuedStages.shift();
+        if (!head) {
+          state.live.phase = "FINISHED";
+          state.live.isRunning = false;
+          stopInterval();
+          return;
+        }
+        state.live.completedStages += 1;
+        state.live.activeConfig = cloneConfig(head.config);
+        enterWorkRound(1);
+      }
+
+      function advancePhaseOrRound() {
+        const lv = state.live;
+        if (lv.phase === "PREP") {
+          enterWorkRound(1);
+          return;
+        }
+        if (lv.phase === "TRANSITION") {
+          promoteHeadStage();
+          return;
+        }
+        if (lv.phase === "WORK" && lv.activeConfig.mode === "TABATA" && stageRestSeconds(lv.activeConfig) > 0) {
+          enterRestRound(lv.currentRound);
+          return;
+        }
+        if (lv.currentRound < lv.totalRounds) {
+          enterWorkRound(lv.currentRound + 1);
+          return;
+        }
+        enterTransitionOrPromote();
+      }
+
+      function tickEngine() {
+        const lv = state.live;
+        if (!lv.isRunning || lv.phase === "IDLE" || lv.phase === "FINISHED") return;
+        lv.roundRemaining -= 1;
+        lv.roundElapsed += 1;
+        if (lv.roundRemaining <= 0) {
+          advancePhaseOrRound();
+        }
+        renderLiveOnly();
+        renderLogCards();
+        renderDockedBar();
+      }
+
+      function skipStageOrRound() {
+        const lv = state.live;
+        if (lv.phase === "IDLE" || lv.phase === "FINISHED") return;
+        if (lv.phase === "TRANSITION") {
+          lv.isRunning = true;
+          promoteHeadStage();
+          ensureLoop();
+        } else {
+          advancePhaseOrRound();
+          if (lv.phase !== "FINISHED" && !lv.isRunning) {
+            lv.isRunning = true;
+            ensureLoop();
+          }
+        }
+        renderAll();
+      }
+
+      function stopAndResetAll() {
+        stopInterval();
+        state.live.phase = "IDLE";
+        state.live.isRunning = false;
+        state.live.activeConfig = null;
+        state.live.queuedStages = [];
+        state.live.completedStages = 0;
+        renderAll();
+      }
+
+      /* ===================================================================
+         Render Functions
+         =================================================================== */
+      function renderLogCards() {
+        const container = document.getElementById("log-cards-container");
+        const lv = state.live;
+        const activeKey = lv.phase !== "IDLE" && lv.phase !== "FINISHED" && lv.phase !== "TRANSITION" && lv.activeConfig
+          ? lv.activeConfig.sourceBlockKey
+          : null;
+        const upNextKey = lv.phase === "TRANSITION" && lv.queuedStages.length > 0
+          ? lv.queuedStages[0].config.sourceBlockKey
+          : null;
+
+        let html = `
+          <div class="routine-banner">
+            <div>
+              <div class="routine-banner-title">Lower Body Strength + Conditioning</div>
+              <div class="routine-banner-sub tnum">4 blocks • Routine default: E3MOM</div>
+            </div>
+            <span class="pill-mini">Active Draft</span>
+          </div>
+        `;
+
+        SESSION_BLOCKS.forEach((blk, idx) => {
+          const isActive = activeKey === blk.key;
+          const isUpNext = upNextKey === blk.key;
+          const cls = isActive ? "block-card is-timer-active" : (isUpNext ? "block-card is-up-next" : "block-card");
+          let pill = "";
+          if (isActive) {
+            pill = `<span class="card-status-pill active-pill">${timerIconSvg().replace('viewBox', 'width="14" height="14" viewBox')} Timer Active</span>`;
+          } else if (isUpNext) {
+            pill = `<span class="card-status-pill upnext-pill">${timerIconSvg().replace('viewBox', 'width="14" height="14" viewBox')} Up Next</span>`;
+          }
+
+          const tiles = Array.from({ length: blk.sets }, (_, s) => `<span class="set-tile tnum">Set ${s + 1}</span>`).join("");
+
+          html += `
+            <article class="${cls}">
+              <div class="block-card-header">
+                <div class="block-card-title-wrap">
+                  <div class="block-card-title">${idx + 1}. ${blk.title}</div>
+                  <div class="block-card-meta tnum">${blk.sets} sets • E3MOM default</div>
+                  ${pill}
+                </div>
+                <button class="icon-btn" data-block-timer="${idx}" aria-label="Start timer from ${blk.title}" title="Start timer from ${blk.title}">
+                  ${timerIconSvg()}
+                </button>
+              </div>
+              <div class="set-tiles-row">${tiles}</div>
+            </article>
+          `;
+        });
+
+        container.innerHTML = html;
+        container.querySelectorAll("[data-block-timer]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.getAttribute("data-block-timer"));
+            openTimerFromBlockCard(idx);
+          });
+        });
+      }
+
+      function resolvePhaseStyle(phase, cfg) {
+        const isWarmup = cfg && cfg.sourceBlockKey === WARMUP_KEY;
+        if (phase === "PREP") {
+          return { badgeText: "GET READY!", bg: "var(--tertiary-container)", fg: "var(--on-tertiary-container)", stroke: "var(--tertiary)", isWarmup: false };
+        }
+        if (phase === "REST") {
+          return { badgeText: "REST", bg: "var(--secondary-container)", fg: "var(--on-secondary-container)", stroke: "var(--secondary)", isWarmup: false };
+        }
+        if (phase === "TRANSITION") {
+          return { badgeText: "TRANSITION", bg: "var(--ochre-container)", fg: "var(--ochre-on-container)", stroke: "var(--ochre)", isWarmup: false };
+        }
+        if (phase === "FINISHED") {
+          return { badgeText: "DONE!", bg: "var(--surface-variant)", fg: "var(--on-surface-variant)", stroke: "var(--outline)", isWarmup: false };
+        }
+        if (isWarmup) {
+          return { badgeText: "WARM-UP", bg: "var(--ochre-container)", fg: "var(--ochre-on-container)", stroke: "var(--ochre)", isWarmup: true };
+        }
+        return { badgeText: "WORK", bg: "var(--primary-container)", fg: "var(--on-primary-container)", stroke: "var(--primary)", isWarmup: false };
+      }
+
+      function renderDockedBar() {
+        const bar = document.getElementById("docked-timer-bar");
+        const lv = state.live;
+        if (lv.phase === "IDLE") {
+          bar.classList.add("hidden");
+          return;
+        }
+        bar.classList.remove("hidden");
+
+        const st = resolvePhaseStyle(lv.phase, lv.activeConfig);
+        const badge = document.getElementById("docked-phase-badge");
+        badge.textContent = lv.phase === "TRANSITION" ? "Transition" : (st.isWarmup ? "Warm-up" : (lv.phase === "PREP" ? "Get Ready!" : (lv.phase === "FINISHED" ? "Finished!" : (lv.phase === "REST" ? "Rest" : "Work"))));
+        badge.style.background = st.bg;
+        badge.style.color = st.fg;
+
+        const isCountUp = lv.phase === "WORK" && lv.activeConfig && lv.activeConfig.mode === "TIME_CAP";
+        document.getElementById("docked-clock").textContent = lv.phase === "FINISHED" ? "00:00" : formatClock(isCountUp ? lv.roundElapsed : lv.roundRemaining);
+        document.getElementById("docked-title").textContent = (lv.activeConfig && lv.activeConfig.workoutLabel) || "Timer";
+
+        const totalStages = lv.completedStages + 1 + lv.queuedStages.length;
+        const currStage = lv.completedStages + 1;
+        let sub = "";
+        if (lv.phase === "TRANSITION") {
+          const nextTitle = lv.queuedStages[0] ? lv.queuedStages[0].config.workoutLabel : "Next";
+          sub = totalStages > 1 ? `Next: ${nextTitle} • ${currStage + 1}/${totalStages}` : `Next: ${nextTitle}`;
+        } else if (st.isWarmup && lv.activeConfig.mode === "TIME_CAP") {
+          sub = totalStages > 1 ? `Cap ${formatClock(lv.roundTotal)} • ${currStage}/${totalStages}` : `Cap ${formatClock(lv.roundTotal)}`;
+        } else if (lv.totalRounds > 1) {
+          sub = totalStages > 1 ? `R${lv.currentRound}/${lv.totalRounds} • ${currStage}/${totalStages}` : `R${lv.currentRound}/${lv.totalRounds}`;
+        } else {
+          sub = totalStages > 1 ? `${lv.activeConfig.mode} • ${currStage}/${totalStages}` : lv.activeConfig.mode;
+        }
+        document.getElementById("docked-sub").textContent = sub;
+
+        const playBtn = document.getElementById("docked-play-btn");
+        playBtn.innerHTML = lv.isRunning ? pauseIconSvg() : playIconSvg();
+        playBtn.style.color = st.isWarmup ? "var(--ochre)" : "var(--primary)";
+      }
+
+      function renderSetupView() {
+        const isWarmup = state.anchor.type === "WARMUP";
+        const cfg = state.draftConfig;
+
+        document.getElementById("sheet-title-text").textContent = cfg.workoutLabel || "Workout Timer";
+        document.getElementById("sheet-warmup-badge").classList.toggle("hidden", !isWarmup);
+
+        // Anchor Strip
+        const strip = document.getElementById("anchor-strip");
+        let stripHtml = `
+          <button class="filter-chip warmup-chip ${isWarmup ? "selected" : ""}" data-anchor-warmup="true" role="tab" aria-selected="${isWarmup}">
+            ${flameIconSvg()}
+            <span>Warm-up</span>
+          </button>
+        `;
+        SESSION_BLOCKS.forEach((blk, idx) => {
+          const sel = state.anchor.type === "BLOCK" && state.anchor.index === idx;
+          stripHtml += `
+            <button class="filter-chip ${sel ? "selected" : ""}" data-anchor-block="${idx}" role="tab" aria-selected="${sel}">
+              <span>${idx + 1}. ${blk.title}</span>
+            </button>
+          `;
+        });
+        strip.innerHTML = stripHtml;
+
+        strip.querySelector("[data-anchor-warmup]").addEventListener("click", () => {
+          buildQueueFromWarmup();
+          renderAll();
+        });
+        strip.querySelectorAll("[data-anchor-block]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            buildQueueFromBlock(Number(btn.getAttribute("data-anchor-block")));
+            renderAll();
+          });
+        });
+
+        // Heading & Mode Chips
+        document.getElementById("config-heading").textContent = isWarmup ? "Warm-up Timer Mode" : "Starting Block Mode";
+        const modeRow = document.getElementById("mode-chips-row");
+        modeRow.innerHTML = MODES.map(m => `
+          <button class="filter-chip compact ${cfg.mode === m.id ? "selected" : ""}" data-mode="${m.id}">
+            ${m.label}
+          </button>
+        `).join("");
+
+        modeRow.querySelectorAll("[data-mode]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const newMode = btn.getAttribute("data-mode");
+            const defaults = defaultConfigForMode(newMode);
+            if (isWarmup) {
+              state.draftConfig = {
+                ...defaults,
+                targetMinutes: newMode === "TIME_CAP" ? 15 : defaults.targetMinutes,
+                totalRounds: newMode === "TIME_CAP" ? 1 : defaults.totalRounds,
+                prepCountdownSeconds: cfg.prepCountdownSeconds,
+                soundEnabled: cfg.soundEnabled,
+                vibrationEnabled: cfg.vibrationEnabled,
+                workoutLabel: "Warm-up",
+                sourceBlockKey: WARMUP_KEY
+              };
+            } else {
+              const blk = SESSION_BLOCKS[state.anchor.index];
+              state.draftConfig = {
+                ...defaults,
+                totalRounds: newMode === "EMOM" ? blk.sets : defaults.totalRounds,
+                prepCountdownSeconds: cfg.prepCountdownSeconds,
+                soundEnabled: cfg.soundEnabled,
+                vibrationEnabled: cfg.vibrationEnabled,
+                workoutLabel: blk.title,
+                sourceBlockKey: blk.key
+              };
+            }
+            renderAll();
+          });
+        });
+
+        const modeMeta = MODES.find(m => m.id === cfg.mode);
+        document.getElementById("active-mode-label").textContent = modeMeta.label;
+        document.getElementById("active-mode-desc").textContent = modeMeta.desc;
+
+        // Quick Presets
+        const presetsRow = document.getElementById("quick-presets-row");
+        let presetsHtml = "";
+        if (cfg.mode === "TIME_CAP") {
+          const caps = isWarmup ? [5, 10, 15, 20] : [10, 15, 25];
+          presetsHtml = caps.map(m => `
+            <button class="filter-chip compact ${Number(cfg.targetMinutes) === m ? "selected" : ""}" data-preset-cap="${m}">${m} min Cap</button>
+          `).join("");
+        } else if (cfg.mode === "EMOM") {
+          const list = [
+            { l: "EMOM 10m", i: 60, r: 10 },
+            { l: "E2MOM 12m", i: 120, r: 6 },
+            { l: "E3MOM 15m", i: 180, r: 5 },
+            { l: "EMOM 20m", i: 60, r: 20 }
+          ];
+          presetsHtml = list.map(p => `
+            <button class="filter-chip compact ${Number(cfg.intervalSeconds) === p.i && Number(cfg.totalRounds) === p.r ? "selected" : ""}" data-preset-emom="${p.i}:${p.r}">${p.l}</button>
+          `).join("");
+        } else if (cfg.mode === "AMRAP") {
+          presetsHtml = [8, 12, 20].map(m => `
+            <button class="filter-chip compact ${Number(cfg.targetMinutes) === m ? "selected" : ""}" data-preset-cap="${m}">AMRAP ${m}m</button>
+          `).join("");
+        } else if (cfg.mode === "DEATH_BY") {
+          presetsHtml = [10, 15, 20].map(r => `
+            <button class="filter-chip compact ${Number(cfg.totalRounds) === r ? "selected" : ""}" data-preset-rounds="${r}">${r} Rounds</button>
+          `).join("");
+        } else if (cfg.mode === "TABATA") {
+          const tabs = [
+            { l: "Classic 8× (20s/10s)", w: 20, r: 10, n: 8 },
+            { l: "10× (30s/15s)", w: 30, r: 15, n: 10 },
+            { l: "10× (40s/20s)", w: 40, r: 20, n: 10 }
+          ];
+          presetsHtml = tabs.map(t => `
+            <button class="filter-chip compact ${Number(cfg.workSeconds) === t.w && Number(cfg.restSeconds) === t.r && Number(cfg.totalRounds) === t.n ? "selected" : ""}" data-preset-tab="${t.w}:${t.r}:${t.n}">${t.l}</button>
+          `).join("");
+        } else if (cfg.mode === "REST") {
+          presetsHtml = [[30, "30 sec"], [60, "60 sec"], [90, "90 sec"], [120, "2 min"], [180, "3 min"]].map(([s, l]) => `
+            <button class="filter-chip compact ${Number(cfg.restSeconds) === s ? "selected" : ""}" data-preset-rest="${s}">${l}</button>
+          `).join("");
+        }
+        presetsRow.innerHTML = presetsHtml;
+
+        presetsRow.querySelectorAll("[data-preset-cap]").forEach(b => {
+          b.addEventListener("click", () => {
+            cfg.targetMinutes = Number(b.getAttribute("data-preset-cap"));
+            renderAll();
+          });
+        });
+        presetsRow.querySelectorAll("[data-preset-emom]").forEach(b => {
+          b.addEventListener("click", () => {
+            const [i, r] = b.getAttribute("data-preset-emom").split(":").map(Number);
+            cfg.intervalSeconds = i;
+            cfg.totalRounds = r;
+            renderAll();
+          });
+        });
+        presetsRow.querySelectorAll("[data-preset-rounds]").forEach(b => {
+          b.addEventListener("click", () => {
+            cfg.totalRounds = Number(b.getAttribute("data-preset-rounds"));
+            cfg.intervalSeconds = 60;
+            renderAll();
+          });
+        });
+        presetsRow.querySelectorAll("[data-preset-tab]").forEach(b => {
+          b.addEventListener("click", () => {
+            const [w, r, n] = b.getAttribute("data-preset-tab").split(":").map(Number);
+            cfg.workSeconds = w;
+            cfg.restSeconds = r;
+            cfg.totalRounds = n;
+            renderAll();
+          });
+        });
+        presetsRow.querySelectorAll("[data-preset-rest]").forEach(b => {
+          b.addEventListener("click", () => {
+            cfg.restSeconds = Number(b.getAttribute("data-preset-rest"));
+            renderAll();
+          });
+        });
+
+        // Numeric Inputs
+        const numBox = document.getElementById("numeric-fields-container");
+        if (cfg.mode === "TABATA") {
+          numBox.innerHTML = `
+            <div class="numeric-grid cols-3">
+              <div class="outlined-field"><label for="inp-work">Work (s)</label><input id="inp-work" class="tnum" type="number" min="5" max="3600" value="${cfg.workSeconds}" /></div>
+              <div class="outlined-field"><label for="inp-rest">Rest (s)</label><input id="inp-rest" class="tnum" type="number" min="0" max="3600" value="${cfg.restSeconds}" /></div>
+              <div class="outlined-field"><label for="inp-rounds">Rounds</label><input id="inp-rounds" class="tnum" type="number" min="1" max="999" value="${cfg.totalRounds}" /></div>
+            </div>
+          `;
+          numBox.querySelector("#inp-work").addEventListener("input", e => { cfg.workSeconds = Math.max(5, Number(e.target.value) || 5); updateSummaryOnly(); });
+          numBox.querySelector("#inp-rest").addEventListener("input", e => { cfg.restSeconds = Math.max(0, Number(e.target.value) || 0); updateSummaryOnly(); });
+          numBox.querySelector("#inp-rounds").addEventListener("input", e => { cfg.totalRounds = Math.max(1, Number(e.target.value) || 1); updateSummaryOnly(); });
+        } else {
+          const primaryField = cfg.mode === "EMOM"
+            ? { id: "inp-int", label: "Interval (s)", val: cfg.intervalSeconds, min: 5, key: "intervalSeconds" }
+            : cfg.mode === "DEATH_BY"
+            ? { id: "inp-int", label: "Round (s)", val: cfg.intervalSeconds, min: 5, key: "intervalSeconds" }
+            : cfg.mode === "REST"
+            ? { id: "inp-rest", label: "Rest (s)", val: cfg.restSeconds, min: 5, key: "restSeconds" }
+            : { id: "inp-min", label: "Duration (min)", val: cfg.targetMinutes, min: 1, key: "targetMinutes" };
+
+          numBox.innerHTML = `
+            <div class="numeric-grid">
+              <div class="outlined-field"><label for="${primaryField.id}">${primaryField.label}</label><input id="${primaryField.id}" class="tnum" type="number" min="${primaryField.min}" max="1440" value="${primaryField.val}" /></div>
+              <div class="outlined-field"><label for="inp-rounds">Total Rounds</label><input id="inp-rounds" class="tnum" type="number" min="1" max="999" value="${cfg.totalRounds}" /></div>
+            </div>
+          `;
+          numBox.querySelector(`#${primaryField.id}`).addEventListener("input", e => {
+            cfg[primaryField.key] = Math.max(primaryField.min, Number(e.target.value) || primaryField.min);
+            updateSummaryOnly();
+          });
+          numBox.querySelector("#inp-rounds").addEventListener("input", e => {
+            cfg.totalRounds = Math.max(1, Number(e.target.value) || 1);
+            updateSummaryOnly();
+          });
+        }
+
+        // Transition to Block 1 Chips (when Warm-up anchored & >=1 queued block)
+        const transSection = document.getElementById("warmup-transition-section");
+        if (isWarmup && state.draftQueued.length > 0) {
+          transSection.classList.remove("hidden");
+          const currentTrans = state.draftQueued[0].transitionSeconds;
+          const transChips = document.getElementById("warmup-transition-chips");
+          transChips.innerHTML = TRANSITION_OPTIONS.map(s => `
+            <button class="filter-chip compact ${currentTrans === s ? "selected" : ""}" data-warmup-trans="${s}">
+              ${formatTransitionOption(s)}
+            </button>
+          `).join("");
+          transChips.querySelectorAll("[data-warmup-trans]").forEach(btn => {
+            btn.addEventListener("click", () => {
+              state.draftQueued[0].transitionSeconds = Number(btn.getAttribute("data-warmup-trans"));
+              renderAll();
+            });
+          });
+        } else {
+          transSection.classList.add("hidden");
+        }
+
+        // Prep Countdown Chips
+        const prepRow = document.getElementById("prep-chips-row");
+        prepRow.innerHTML = PREP_OPTIONS.map(p => `
+          <button class="filter-chip compact ${cfg.prepCountdownSeconds === p ? "selected" : ""}" data-prep="${p}">
+            ${p === 0 ? "No prep" : `${p}s prep`}
+          </button>
+        `).join("");
+        prepRow.querySelectorAll("[data-prep]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            cfg.prepCountdownSeconds = Number(btn.getAttribute("data-prep"));
+            renderAll();
+          });
+        });
+
+        // Sound & Vibration
+        document.getElementById("switch-sound").setAttribute("aria-checked", String(cfg.soundEnabled));
+        document.getElementById("switch-vibration").setAttribute("aria-checked", String(cfg.vibrationEnabled));
+
+        // Warm-up Defaults Footer Card
+        const defCard = document.getElementById("warmup-defaults-card");
+        defCard.classList.toggle("hidden", !isWarmup);
+        if (isWarmup) {
+          const d = state.warmupDefaults;
+          document.getElementById("switch-warmup-default").setAttribute("aria-checked", String(d.enabledByDefault));
+          const defCfg = {
+            mode: d.mode,
+            targetMinutes: d.targetMinutes,
+            intervalSeconds: d.intervalSeconds,
+            workSeconds: d.workSeconds,
+            restSeconds: d.restSeconds,
+            totalRounds: d.totalRounds
+          };
+          const transTxt = d.transitionAfterSeconds <= 0 ? "Direct transition" : `${formatClock(d.transitionAfterSeconds)} transition`;
+          document.getElementById("defaults-summary-text").textContent = `Default: ${formatModeSummary(defCfg, false)} • ${transTxt}`;
+          document.getElementById("btn-save-default").classList.toggle("hidden", !isWarmupDraftDifferentFromSaved());
+          document.getElementById("btn-reset-default").classList.toggle("hidden", !isSavedDifferentFromFactory());
+        }
+
+        renderTimelinePre();
+        updateSummaryOnly();
+      }
+
+      function renderTimelinePre() {
+        const list = document.getElementById("queue-timeline-list");
+        const count = state.draftQueued.length;
+        document.getElementById("upcoming-queue-title").textContent = count === 0
+          ? "Up Next Queue"
+          : `Upcoming Queue (${count} ${count === 1 ? "block" : "blocks"})`;
+
+        if (count === 0) {
+          list.innerHTML = `<p class="section-sub">No remaining blocks after this stage. You can still add a custom finisher or rest stage below.</p>`;
+          document.getElementById("add-stage-pre-label").textContent = "Add Next Mode & Transition";
+        } else {
+          document.getElementById("add-stage-pre-label").textContent = "Add Stage";
+          list.innerHTML = state.draftQueued.map((st, idx) => {
+            const transTxt = st.transitionSeconds <= 0 ? "0s Direct Transition" : `${formatClock(st.transitionSeconds)} Transition`;
+            const title = st.config.workoutLabel || st.config.mode;
+            const summary = formatModeSummary(st.config, false);
+            return `
+              <div class="timeline-stage-wrap">
+                <span class="transition-pill tnum">${transTxt}</span>
+                <div class="stage-card">
+                  <div class="stage-card-info">
+                    <span class="stage-card-title">${title}</span>
+                    <span class="stage-card-summary tnum">${summary}</span>
+                  </div>
+                  <div class="stage-card-actions">
+                    <button class="icon-btn" data-edit-pre="${st.id}" aria-label="Edit stage ${title}">${editIconSvg()}</button>
+                    <button class="icon-btn" data-del-pre="${st.id}" aria-label="Remove stage ${title}">${closeIconSvg()}</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          list.querySelectorAll("[data-edit-pre]").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const id = btn.getAttribute("data-edit-pre");
+              const st = state.draftQueued.find(s => s.id === id);
+              if (st) openStageEditor("pre", st);
+            });
+          });
+          list.querySelectorAll("[data-del-pre]").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const id = btn.getAttribute("data-del-pre");
+              state.draftQueued = state.draftQueued.filter(s => s.id !== id);
+              state.hasCustomizedQueue = true;
+              renderAll();
+            });
+          });
+        }
+
+        document.getElementById("btn-reset-queue-pre").classList.toggle("hidden", !state.hasCustomizedQueue);
+      }
+
+      function updateSummaryOnly() {
+        const total = calcPreTotalSeconds();
+        const totalFormatted = formatClock(total);
+        document.getElementById("upcoming-total-est").textContent = `Total Est. ${totalFormatted}`;
+        const stagesCount = 1 + state.draftQueued.length;
+        const btn = document.getElementById("btn-start-queue");
+        const isWarmup = state.anchor.type === "WARMUP";
+        btn.classList.toggle("warmup-cta", isWarmup);
+        if (stagesCount > 1) {
+          const unit = isWarmup ? "Stages" : "Blocks";
+          document.getElementById("start-queue-label").textContent = `START QUEUE (${stagesCount} ${unit} • ${totalFormatted})`;
+        } else {
+          document.getElementById("start-queue-label").textContent = "START TIMER";
+        }
+        if (isWarmup) {
+          document.getElementById("btn-save-default").classList.toggle("hidden", !isWarmupDraftDifferentFromSaved());
+        }
+      }
+
+      function renderLiveOnly() {
+        const lv = state.live;
+        if (lv.phase === "IDLE") return;
+
+        const st = resolvePhaseStyle(lv.phase, lv.activeConfig);
+        const totalStages = lv.completedStages + 1 + lv.queuedStages.length;
+        const currStage = lv.completedStages + 1;
+
+        document.getElementById("sheet-title-text").textContent = lv.activeConfig.workoutLabel || "Workout Timer";
+        document.getElementById("sheet-warmup-badge").classList.toggle("hidden", !st.isWarmup || lv.phase === "FINISHED");
+
+        const badge = document.getElementById("active-phase-badge");
+        badge.textContent = st.badgeText;
+        badge.style.background = st.bg;
+        badge.style.color = st.fg;
+
+        let posText = "";
+        if (lv.phase === "FINISHED") {
+          posText = `${totalStages} stage${totalStages > 1 ? "s" : ""}`;
+        } else if (totalStages > 1) {
+          posText = st.isWarmup
+            ? `Warm-up • Stage ${currStage} of ${totalStages}`
+            : `Block ${currStage} of ${totalStages} • ${lv.activeConfig.workoutLabel}`;
+        } else {
+          posText = lv.activeConfig.workoutLabel || lv.activeConfig.mode;
+        }
+        document.getElementById("active-stage-pos").textContent = posText;
+
+        const isFinished = lv.phase === "FINISHED";
+        document.getElementById("active-gauge-block").classList.toggle("hidden", isFinished);
+        document.getElementById("active-finished-block").classList.toggle("hidden", !isFinished);
+        document.getElementById("sim-speed-row").classList.toggle("hidden", isFinished);
+        document.getElementById("transport-row").classList.toggle("hidden", isFinished);
+        document.getElementById("btn-done-finished").classList.toggle("hidden", !isFinished);
+
+        if (isFinished) {
+          document.getElementById("finished-summary-text").textContent = `${lv.completedStages + 1} stage${lv.completedStages > 0 ? "s" : ""} completed cleanly`;
+          document.getElementById("live-stepper-row").classList.add("hidden");
+          document.getElementById("active-up-next-card").classList.add("hidden");
+          document.getElementById("btn-toggle-remaining").classList.add("hidden");
+          document.getElementById("remaining-drawer-list").classList.add("hidden");
+          return;
+        }
+
+        // Gauge Progress
+        const circle = document.getElementById("gauge-progress-circle");
+        circle.style.stroke = st.stroke;
+        const pct = lv.roundTotal > 0 ? Math.max(0, Math.min(1, lv.roundElapsed / lv.roundTotal)) : 0;
+        circle.setAttribute("stroke-dasharray", GAUGE_CIRCUMFERENCE.toFixed(2));
+        circle.setAttribute("stroke-dashoffset", (GAUGE_CIRCUMFERENCE * (1 - pct)).toFixed(2));
+
+        const isCountUp = lv.phase === "WORK" && lv.activeConfig.mode === "TIME_CAP";
+        document.getElementById("hero-clock").textContent = formatClock(isCountUp ? lv.roundElapsed : lv.roundRemaining);
+
+        const roundEl = document.getElementById("hero-round");
+        if (lv.phase === "TRANSITION") {
+          roundEl.classList.add("hidden");
+        } else {
+          roundEl.classList.remove("hidden");
+          roundEl.textContent = `Round ${lv.currentRound} of ${lv.totalRounds}`;
+        }
+
+        const hintEl = document.getElementById("hero-hint");
+        if (isCountUp) {
+          hintEl.classList.remove("hidden");
+          hintEl.style.color = "var(--on-surface-variant)";
+          hintEl.textContent = `Cap ${formatClock(lv.roundTotal)} • Rem ${formatClock(lv.roundRemaining)}`;
+        } else if (lv.phase === "TRANSITION" && lv.queuedStages.length > 0) {
+          hintEl.classList.remove("hidden");
+          hintEl.style.color = "var(--ochre)";
+          hintEl.textContent = `Up Next: ${lv.queuedStages[0].config.workoutLabel}`;
+        } else {
+          hintEl.classList.add("hidden");
+        }
+
+        // Stepper Row during TRANSITION
+        const stepper = document.getElementById("live-stepper-row");
+        if (lv.phase === "TRANSITION") {
+          stepper.classList.remove("hidden");
+          document.getElementById("stepper-label").textContent = `Transition (${formatClock(lv.roundRemaining)})`;
+        } else {
+          stepper.classList.add("hidden");
+        }
+
+        // Up Next Card
+        const head = lv.queuedStages[0];
+        const upNextCard = document.getElementById("active-up-next-card");
+        if (head) {
+          upNextCard.classList.remove("hidden");
+          document.getElementById("active-up-next-transition").textContent = head.transitionSeconds <= 0
+            ? "Up Next (Direct 0s transition)"
+            : `Up Next (after ${formatDurationChip(head.transitionSeconds)} transition)`;
+          document.getElementById("active-up-next-title").textContent = formatModeSummary(head.config, true);
+        } else {
+          upNextCard.classList.add("hidden");
+        }
+
+        // Remaining Queue Drawer
+        const tail = lv.queuedStages.slice(1);
+        const toggleBtn = document.getElementById("btn-toggle-remaining");
+        const drawer = document.getElementById("remaining-drawer-list");
+        if (tail.length > 0) {
+          toggleBtn.classList.remove("hidden");
+          document.getElementById("remaining-toggle-text").textContent = state.remainingExpanded
+            ? `Hide Remaining Queue (${tail.length} more)`
+            : `Remaining Queue (+${tail.length} more)`;
+          drawer.classList.toggle("hidden", !state.remainingExpanded);
+          if (state.remainingExpanded) {
+            drawer.innerHTML = tail.map(s => `
+              <div class="timeline-stage-wrap">
+                <span class="transition-pill tnum">${s.transitionSeconds <= 0 ? "0s Direct Transition" : `${formatClock(s.transitionSeconds)} Transition`}</span>
+                <div class="stage-card">
+                  <div class="stage-card-info">
+                    <span class="stage-card-title">${s.config.workoutLabel || s.config.mode}</span>
+                    <span class="stage-card-summary tnum">${formatModeSummary(s.config, false)}</span>
+                  </div>
+                  <div class="stage-card-actions">
+                    <button class="icon-btn" data-edit-live="${s.id}" aria-label="Edit stage ${s.config.workoutLabel}">${editIconSvg()}</button>
+                    <button class="icon-btn" data-del-live="${s.id}" aria-label="Remove stage ${s.config.workoutLabel}">${closeIconSvg()}</button>
+                  </div>
+                </div>
+              </div>
+            `).join("");
+            drawer.querySelectorAll("[data-edit-live]").forEach(b => {
+              b.addEventListener("click", () => {
+                const stObj = state.live.queuedStages.find(x => x.id === b.getAttribute("data-edit-live"));
+                if (stObj) openStageEditor("live", stObj);
+              });
+            });
+            drawer.querySelectorAll("[data-del-live]").forEach(b => {
+              b.addEventListener("click", () => {
+                const id = b.getAttribute("data-del-live");
+                state.live.queuedStages = state.live.queuedStages.filter(x => x.id !== id);
+                renderAll();
+              });
+            });
+          }
+        } else {
+          toggleBtn.classList.add("hidden");
+          drawer.classList.add("hidden");
+        }
+
+        // Transport Buttons
+        const pauseBtn = document.getElementById("btn-pause-resume");
+        pauseBtn.textContent = lv.isRunning ? "Pause" : "Resume";
+        pauseBtn.classList.toggle("warmup-transport", st.isWarmup);
+        pauseBtn.classList.toggle("primary-transport", !st.isWarmup);
+
+        const skipBtn = document.getElementById("btn-skip-live");
+        if (lv.phase === "TRANSITION") {
+          skipBtn.textContent = "Start Now";
+        } else if (lv.currentRound >= lv.totalRounds && lv.queuedStages.length > 0 && !(lv.activeConfig.mode === "TABATA" && lv.phase === "WORK" && stageRestSeconds(lv.activeConfig) > 0)) {
+          skipBtn.textContent = "Next Stage";
+        } else {
+          skipBtn.textContent = "Skip";
+        }
+      }
+
+      function renderAll() {
+        document.getElementById("timer-sheet-scrim").classList.toggle("hidden", !state.sheetOpen);
+        const isLive = state.live.phase !== "IDLE";
+        document.getElementById("setup-view").classList.toggle("hidden", isLive);
+        document.getElementById("active-view").classList.toggle("hidden", !isLive);
+
+        renderLogCards();
+        renderDockedBar();
+        if (isLive) {
+          renderLiveOnly();
+        } else {
+          renderSetupView();
+        }
+      }
+
+      /* ===================================================================
+         Stage Editor Modal (NextModeConfigSheet)
+         =================================================================== */
+      function openStageEditor(target, stageObj) {
+        const isAdd = target === "add-pre" || target === "add-live";
+        const draft = stageObj ? cloneStage(stageObj) : {
+          id: makeStageId(),
+          transitionSeconds: 60,
+          config: defaultConfigForMode("AMRAP")
+        };
+        if (isAdd && !draft.config.workoutLabel) draft.config.workoutLabel = "Finisher";
+        state.editModal = { target, stageId: stageObj ? stageObj.id : null, draft };
+        document.getElementById("stage-editor-title").textContent = isAdd
+          ? "Add Stage & Transition"
+          : `Edit: ${draft.config.workoutLabel || draft.config.mode}`;
+        renderStageEditor();
+        document.getElementById("stage-editor-scrim").classList.remove("hidden");
+      }
+
+      function renderStageEditor() {
+        const m = state.editModal;
+        if (!m) return;
+        const d = m.draft;
+        document.getElementById("stage-edit-label").value = d.config.workoutLabel || "";
+        document.getElementById("stage-edit-transition-sec").value = d.transitionSeconds;
+
+        const tRow = document.getElementById("stage-edit-transition-chips");
+        tRow.innerHTML = TRANSITION_OPTIONS.map(s => `
+          <button class="filter-chip compact ${Number(d.transitionSeconds) === s ? "selected" : ""}" data-se-trans="${s}">
+            ${formatTransitionOption(s)}
+          </button>
+        `).join("");
+        tRow.querySelectorAll("[data-se-trans]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            d.transitionSeconds = Number(btn.getAttribute("data-se-trans"));
+            renderStageEditor();
+          });
+        });
+
+        const mRow = document.getElementById("stage-edit-mode-chips");
+        mRow.innerHTML = MODES.map(mode => `
+          <button class="filter-chip compact ${d.config.mode === mode.id ? "selected" : ""}" data-se-mode="${mode.id}">${mode.label}</button>
+        `).join("");
+        mRow.querySelectorAll("[data-se-mode]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const nextM = btn.getAttribute("data-se-mode");
+            const lbl = d.config.workoutLabel;
+            const key = d.config.sourceBlockKey;
+            d.config = { ...defaultConfigForMode(nextM), workoutLabel: lbl, sourceBlockKey: key };
+            renderStageEditor();
+          });
+        });
+
+        const fields = document.getElementById("stage-edit-fields");
+        const cfg = d.config;
+        const pField = cfg.mode === "EMOM" || cfg.mode === "DEATH_BY"
+          ? { id: "se-val", label: cfg.mode === "EMOM" ? "Interval (s)" : "Round (s)", val: cfg.intervalSeconds, key: "intervalSeconds", min: 5 }
+          : cfg.mode === "REST"
+          ? { id: "se-val", label: "Rest (s)", val: cfg.restSeconds, key: "restSeconds", min: 5 }
+          : cfg.mode === "TABATA"
+          ? { id: "se-val", label: "Work (s)", val: cfg.workSeconds, key: "workSeconds", min: 5 }
+          : { id: "se-val", label: "Duration (min)", val: cfg.targetMinutes, key: "targetMinutes", min: 1 };
+
+        fields.innerHTML = `
+          <div class="outlined-field"><label for="${pField.id}">${pField.label}</label><input id="${pField.id}" class="tnum" type="number" min="${pField.min}" max="1440" value="${pField.val}" /></div>
+          <div class="outlined-field"><label for="se-rounds">Total Rounds</label><input id="se-rounds" class="tnum" type="number" min="1" max="999" value="${cfg.totalRounds}" /></div>
+        `;
+        fields.querySelector(`#${pField.id}`).addEventListener("input", e => {
+          cfg[pField.key] = Math.max(pField.min, Number(e.target.value) || pField.min);
+        });
+        fields.querySelector("#se-rounds").addEventListener("input", e => {
+          cfg.totalRounds = Math.max(1, Number(e.target.value) || 1);
+        });
+      }
+
+      /* ===================================================================
+         Alert Dialog Helper (Conflict / Reset Confirm)
+         =================================================================== */
+      function showAlert(title, body, actions) {
+        document.getElementById("alert-title").textContent = title;
+        document.getElementById("alert-body").textContent = body;
+        const actEl = document.getElementById("alert-actions");
+        actEl.innerHTML = "";
+        actions.forEach(a => {
+          const btn = document.createElement("button");
+          btn.className = "text-action-btn";
+          btn.style.minHeight = "40px";
+          if (a.danger) btn.style.color = "var(--error)";
+          btn.textContent = a.label;
+          btn.addEventListener("click", () => {
+            document.getElementById("alert-scrim").classList.add("hidden");
+            if (a.onClick) a.onClick();
+          });
+          actEl.appendChild(btn);
+        });
+        document.getElementById("alert-scrim").classList.remove("hidden");
+      }
+
+      /* ===================================================================
+         Entry-Point Handlers
+         =================================================================== */
+      function openTimerFromTopBar() {
+        if (state.live.phase !== "IDLE" && state.live.phase !== "FINISHED") {
+          state.sheetOpen = true;
+          renderAll();
+          return;
+        }
+        if (state.live.phase === "FINISHED") stopAndResetAll();
+        if (state.warmupDefaults.enabledByDefault) {
+          buildQueueFromWarmup();
+        } else {
+          buildQueueFromBlock(0);
+        }
+        state.sheetOpen = true;
+        renderAll();
+      }
+
+      function openTimerFromBlockCard(idx) {
+        const blk = SESSION_BLOCKS[idx];
+        const lv = state.live;
+        if (lv.phase !== "IDLE" && lv.phase !== "FINISHED") {
+          const sameActive = lv.activeConfig && lv.activeConfig.sourceBlockKey === blk.key;
+          if (sameActive) {
+            state.sheetOpen = true;
+            renderAll();
+          } else {
+            showAlert(
+              "Replace active timer?",
+              `A timer is currently running (${lv.activeConfig.workoutLabel}). Rebuild the workout queue starting from '${blk.title}'?`,
+              [
+                { label: "Cancel" },
+                {
+                  label: "Rebuild Queue",
+                  onClick: () => {
+                    buildQueueFromBlock(idx);
+                    state.sheetOpen = true;
+                    startLiveQueue(state.draftConfig, state.draftQueued);
+                  }
+                }
+              ]
+            );
+          }
+          return;
+        }
+        if (lv.phase === "FINISHED") stopAndResetAll();
+        buildQueueFromBlock(idx);
+        state.sheetOpen = true;
+        renderAll();
+      }
+
+      /* ===================================================================
+         Wire Static Controls
+         =================================================================== */
+      document.querySelectorAll("[data-theme-btn]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.theme = btn.getAttribute("data-theme-btn");
+          document.documentElement.setAttribute("data-theme", state.theme);
+          document.querySelectorAll("[data-theme-btn]").forEach(b => b.classList.toggle("active", b === btn));
+        });
+      });
+
+      document.querySelectorAll("[data-width-btn]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.width = Number(btn.getAttribute("data-width-btn"));
+          document.getElementById("phone-frame").style.setProperty("--phone-width", `${state.width}px`);
+          document.querySelectorAll("[data-width-btn]").forEach(b => b.classList.toggle("active", b === btn));
+        });
+      });
+
+      document.querySelectorAll("[data-font-btn]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.fontScale = btn.getAttribute("data-font-btn");
+          document.getElementById("phone-frame").setAttribute("data-font-scale", state.fontScale);
+          document.querySelectorAll("[data-font-btn]").forEach(b => b.classList.toggle("active", b === btn));
+        });
+      });
+
+      document.getElementById("btn-sim-topbar").addEventListener("click", openTimerFromTopBar);
+      document.getElementById("log-topbar-timer-btn").addEventListener("click", openTimerFromTopBar);
+      document.getElementById("btn-sim-block1").addEventListener("click", () => openTimerFromBlockCard(0));
+      document.getElementById("btn-sim-block2").addEventListener("click", () => openTimerFromBlockCard(1));
+      document.getElementById("btn-sim-log").addEventListener("click", () => {
+        state.sheetOpen = false;
+        renderAll();
+      });
+
+      document.getElementById("sheet-close-btn").addEventListener("click", () => {
+        state.sheetOpen = false;
+        renderAll();
+      });
+
+      document.getElementById("switch-sound").addEventListener("click", () => {
+        state.draftConfig.soundEnabled = !state.draftConfig.soundEnabled;
+        renderAll();
+      });
+
+      document.getElementById("switch-vibration").addEventListener("click", () => {
+        state.draftConfig.vibrationEnabled = !state.draftConfig.vibrationEnabled;
+        renderAll();
+      });
+
+      document.getElementById("switch-warmup-default").addEventListener("click", () => {
+        state.warmupDefaults.enabledByDefault = !state.warmupDefaults.enabledByDefault;
+        renderAll();
+      });
+
+      document.getElementById("btn-save-default").addEventListener("click", () => {
+        const c = state.draftConfig;
+        const firstTrans = state.draftQueued.length > 0 ? state.draftQueued[0].transitionSeconds : state.warmupDefaults.transitionAfterSeconds;
+        state.warmupDefaults = {
+          ...state.warmupDefaults,
+          mode: c.mode,
+          targetMinutes: Math.max(1, Number(c.targetMinutes) || 15),
+          intervalSeconds: Math.max(5, Number(c.intervalSeconds) || 60),
+          workSeconds: Math.max(5, Number(c.workSeconds) || 20),
+          restSeconds: Math.max(0, Number(c.restSeconds) || 10),
+          totalRounds: Math.max(1, Number(c.totalRounds) || 1),
+          transitionAfterSeconds: Math.max(0, Number(firstTrans) || 0)
+        };
+        const msg = document.getElementById("defaults-saved-msg");
+        msg.classList.remove("hidden");
+        clearTimeout(state.savedMsgTimer);
+        state.savedMsgTimer = setTimeout(() => msg.classList.add("hidden"), 2200);
+        renderAll();
+      });
+
+      document.getElementById("btn-reset-default").addEventListener("click", () => {
+        state.warmupDefaults = { ...FACTORY_WARMUP_DEFAULTS };
+        buildQueueFromWarmup();
+        renderAll();
+      });
+
+      document.getElementById("btn-add-stage-pre").addEventListener("click", () => openStageEditor("add-pre", null));
+      document.getElementById("btn-add-stage-live").addEventListener("click", () => openStageEditor("add-live", null));
+
+      document.getElementById("btn-reset-queue-pre").addEventListener("click", () => {
+        if (state.anchor.type === "WARMUP") {
+          buildQueueFromWarmup();
+        } else {
+          buildQueueFromBlock(state.anchor.index);
+        }
+        renderAll();
+      });
+
+      document.getElementById("btn-start-queue").addEventListener("click", () => {
+        startLiveQueue(state.draftConfig, state.draftQueued);
+      });
+
+      document.getElementById("btn-minimize-to-log").addEventListener("click", () => {
+        state.sheetOpen = false;
+        renderAll();
+      });
+
+      document.getElementById("docked-timer-bar").addEventListener("click", e => {
+        if (e.target.closest("button")) return;
+        state.sheetOpen = true;
+        renderAll();
+      });
+
+      document.getElementById("docked-play-btn").addEventListener("click", e => {
+        e.stopPropagation();
+        state.live.isRunning = !state.live.isRunning;
+        ensureLoop();
+        renderAll();
+      });
+
+      document.getElementById("docked-skip-btn").addEventListener("click", e => {
+        e.stopPropagation();
+        skipStageOrRound();
+      });
+
+      document.querySelectorAll("[data-speed]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.simSpeed = Number(btn.getAttribute("data-speed"));
+          document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("active", b === btn));
+          ensureLoop();
+        });
+      });
+
+      document.getElementById("btn-pause-resume").addEventListener("click", () => {
+        state.live.isRunning = !state.live.isRunning;
+        ensureLoop();
+        renderLiveOnly();
+        renderDockedBar();
+      });
+
+      document.getElementById("btn-skip-live").addEventListener("click", skipStageOrRound);
+
+      document.getElementById("btn-reset-live").addEventListener("click", () => {
+        if (state.live.queuedStages.length > 0 || state.live.completedStages > 0 || state.live.phase === "TRANSITION") {
+          showAlert(
+            "Reset Timer?",
+            "Restart only the current stage from Round 1, or stop and clear the entire workout queue?",
+            [
+              { label: "Cancel" },
+              {
+                label: "Restart Current Stage (Keep Queue)",
+                onClick: () => {
+                  launchCurrentConfig();
+                  state.live.isRunning = true;
+                  ensureLoop();
+                  renderAll();
+                }
+              },
+              {
+                label: "Stop & Clear Full Queue",
+                danger: true,
+                onClick: stopAndResetAll
+              }
+            ]
+          );
+        } else {
+          stopAndResetAll();
+        }
+      });
+
+      document.getElementById("btn-done-finished").addEventListener("click", stopAndResetAll);
+
+      document.getElementById("stepper-minus").addEventListener("click", () => {
+        if (state.live.phase === "TRANSITION") {
+          state.live.roundRemaining = Math.max(0, state.live.roundRemaining - 15);
+          if (state.live.roundRemaining === 0) promoteHeadStage();
+          renderAll();
+        }
+      });
+
+      document.getElementById("stepper-plus").addEventListener("click", () => {
+        if (state.live.phase === "TRANSITION") {
+          state.live.roundRemaining = Math.min(3600, state.live.roundRemaining + 15);
+          state.live.roundTotal = Math.max(state.live.roundTotal, state.live.roundRemaining);
+          renderLiveOnly();
+          renderDockedBar();
+        }
+      });
+
+      document.getElementById("btn-toggle-remaining").addEventListener("click", () => {
+        state.remainingExpanded = !state.remainingExpanded;
+        renderLiveOnly();
+      });
+
+      document.getElementById("active-upnext-edit").addEventListener("click", () => {
+        if (state.live.queuedStages[0]) openStageEditor("live", state.live.queuedStages[0]);
+      });
+
+      document.getElementById("active-upnext-remove").addEventListener("click", () => {
+        state.live.queuedStages.shift();
+        if (state.live.phase === "TRANSITION" && state.live.queuedStages.length === 0) {
+          state.live.phase = "FINISHED";
+          state.live.isRunning = false;
+          stopInterval();
+        }
+        renderAll();
+      });
+
+      // Stage Editor Controls
+      document.getElementById("stage-editor-close").addEventListener("click", () => {
+        document.getElementById("stage-editor-scrim").classList.add("hidden");
+        state.editModal = null;
+      });
+      document.getElementById("stage-edit-label").addEventListener("input", e => {
+        if (state.editModal) state.editModal.draft.config.workoutLabel = e.target.value;
+      });
+      document.getElementById("stage-edit-transition-sec").addEventListener("input", e => {
+        if (state.editModal) state.editModal.draft.transitionSeconds = Math.max(0, Number(e.target.value) || 0);
+      });
+      document.getElementById("stage-editor-save").addEventListener("click", () => {
+        const m = state.editModal;
+        if (!m) return;
+        const saved = cloneStage(m.draft);
+        if (m.target === "pre") {
+          state.draftQueued = state.draftQueued.map(s => s.id === m.stageId ? { ...saved, id: s.id } : s);
+          state.hasCustomizedQueue = true;
+        } else if (m.target === "add-pre") {
+          state.draftQueued.push(saved);
+          state.hasCustomizedQueue = true;
+        } else if (m.target === "live") {
+          const idx = state.live.queuedStages.findIndex(s => s.id === m.stageId);
+          if (idx >= 0) {
+            state.live.queuedStages[idx] = { ...saved, id: state.live.queuedStages[idx].id };
+            if (idx === 0 && state.live.phase === "TRANSITION") {
+              if (saved.transitionSeconds <= 0) {
+                promoteHeadStage();
+              } else {
+                state.live.roundRemaining = saved.transitionSeconds;
+                state.live.roundTotal = Math.max(state.live.roundTotal, saved.transitionSeconds);
+              }
+            }
+          }
+        } else if (m.target === "add-live") {
+          state.live.queuedStages.push(saved);
+        }
+        document.getElementById("stage-editor-scrim").classList.add("hidden");
+        state.editModal = null;
+        renderAll();
+      });
+
+      // Side Panel Scenario Helpers
+      document.getElementById("sc-default-warmup").addEventListener("click", () => {
+        stopAndResetAll();
+        state.warmupDefaults = { ...FACTORY_WARMUP_DEFAULTS };
+        buildQueueFromWarmup();
+        state.sheetOpen = true;
+        renderAll();
+      });
+
+      document.getElementById("sc-customize-save").addEventListener("click", () => {
+        stopAndResetAll();
+        buildQueueFromWarmup();
+        state.draftConfig = {
+          ...defaultConfigForMode("EMOM"),
+          intervalSeconds: 60,
+          totalRounds: 10,
+          workoutLabel: "Warm-up",
+          sourceBlockKey: WARMUP_KEY
+        };
+        if (state.draftQueued[0]) state.draftQueued[0].transitionSeconds = 30;
+        state.sheetOpen = true;
+        renderAll();
+      });
+
+      document.getElementById("sc-skip-to-block1").addEventListener("click", () => {
+        stopAndResetAll();
+        buildQueueFromBlock(0);
+        state.sheetOpen = true;
+        renderAll();
+      });
+
+      document.getElementById("sc-run-warmup").addEventListener("click", () => {
+        stopAndResetAll();
+        buildQueueFromWarmup();
+        state.sheetOpen = true;
+        startLiveQueue(state.draftConfig, state.draftQueued);
+      });
+
+      document.getElementById("sc-dock-sync").addEventListener("click", () => {
+        if (state.live.phase === "IDLE") {
+          buildQueueFromWarmup();
+          startLiveQueue(state.draftConfig, state.draftQueued);
+        }
+        state.sheetOpen = false;
+        renderAll();
+      });
+
+      // Boot default view: Top-Bar Timer opened with Warm-up pre-selected (15m Time Cap)
+      buildQueueFromWarmup();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

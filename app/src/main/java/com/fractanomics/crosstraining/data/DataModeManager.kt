@@ -3,6 +3,7 @@ package com.fractanomics.crosstraining.data
 import android.content.Context
 import com.fractanomics.crosstraining.data.model.UserRole
 import com.fractanomics.crosstraining.ui.theme.AppThemeMode
+import com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +68,11 @@ open class DataModeManager(
     )
     val userRole: StateFlow<UserRole> = _userRole
 
+    private val _workoutWarmupDefaults = MutableStateFlow(
+        WorkoutWarmupDefaults.decodeJsonOrDefault(prefs?.getString(KEY_WORKOUT_WARMUP_DEFAULTS, null))
+    )
+    val workoutWarmupDefaults: StateFlow<WorkoutWarmupDefaults> = _workoutWarmupDefaults
+
     /** Set and persist the app theme mode. */
     fun setThemeMode(mode: AppThemeMode) {
         prefs?.edit()?.putString(KEY_THEME_MODE, mode.name)?.apply()
@@ -84,6 +90,19 @@ open class DataModeManager(
     fun setUserRole(role: UserRole) {
         prefs?.edit()?.putString(KEY_USER_ROLE, role.name)?.apply()
         _userRole.value = role
+    }
+
+    /** Persist custom pre-workout Warm-up defaults for future `Log Session` timers. */
+    fun setWorkoutWarmupDefaults(defaults: WorkoutWarmupDefaults) {
+        val clean = defaults.sanitized()
+        prefs?.edit()?.putString(KEY_WORKOUT_WARMUP_DEFAULTS, clean.encodeJson())?.apply()
+        _workoutWarmupDefaults.value = clean
+    }
+
+    /** Reset pre-workout Warm-up defaults back to factory `15m Time Cap`. */
+    fun resetWorkoutWarmupDefaults() {
+        prefs?.edit()?.remove(KEY_WORKOUT_WARMUP_DEFAULTS)?.apply()
+        _workoutWarmupDefaults.value = WorkoutWarmupDefaults.FACTORY_DEFAULT
     }
 
     /** Save authenticated user session to survive app updates and reboots. */
@@ -263,5 +282,6 @@ open class DataModeManager(
         const val KEY_ACTIVE_WORKOUT_DRAFT_DEMO = "active_workout_draft_demo"
         const val KEY_LIBRARY_DRAFTS_REAL = "library_drafts_real"
         const val KEY_LIBRARY_DRAFTS_DEMO = "library_drafts_demo"
+        const val KEY_WORKOUT_WARMUP_DEFAULTS = "workoutWarmupDefaults"
     }
 }

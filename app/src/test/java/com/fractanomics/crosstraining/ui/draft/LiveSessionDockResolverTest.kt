@@ -167,4 +167,53 @@ class LiveSessionDockResolverTest {
         val foreignState = LiveSessionDockResolver.resolve(BottomDestination.HISTORY.route, activeSummary, foreignTimer)
         assertFalse(foreignState.isTimerLinkedToWorkout)
     }
+
+    @Test
+    fun `warmup stage linked via queued workout blocks docks and stops cleanly with draft`() {
+        val warmupWithDraftQueue = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            workoutLabel = com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder.WARMUP_TITLE,
+            mode = com.fractanomics.crosstraining.ui.timer.TimerMode.TIME_CAP,
+            activeConfig = WorkoutTimerConfig(
+                mode = com.fractanomics.crosstraining.ui.timer.TimerMode.TIME_CAP,
+                targetMinutes = 15,
+                totalRounds = 1,
+                workoutLabel = com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder.WARMUP_TITLE,
+                sourceBlockKey = com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+            ),
+            queuedStages = listOf(
+                com.fractanomics.crosstraining.ui.timer.QueuedTimerStage(
+                    config = WorkoutTimerConfig(sourceBlockKey = "blk-1", workoutLabel = "Front Squat"),
+                    transitionSeconds = 60
+                )
+            )
+        )
+
+        val dockState = LiveSessionDockResolver.resolve(BottomDestination.HISTORY.route, activeSummary, warmupWithDraftQueue)
+        assertEquals(LiveDockMode.WORKOUT_AND_TIMER, dockState.mode)
+        assertTrue(dockState.isTimerLinkedToWorkout)
+
+        assertTrue(
+            LiveSessionDockResolver.shouldStopTimerOnDraftReset(
+                timerSnapshot = warmupWithDraftQueue,
+                draftBlockKeys = setOf("blk-1", "blk-2"),
+                isSaveCompletion = false
+            )
+        )
+        assertFalse(
+            LiveSessionDockResolver.shouldStopTimerOnDraftReset(
+                timerSnapshot = warmupWithDraftQueue,
+                draftBlockKeys = setOf("other-blk"),
+                isSaveCompletion = false
+            )
+        )
+        assertFalse(
+            LiveSessionDockResolver.shouldStopTimerOnDraftReset(
+                timerSnapshot = warmupWithDraftQueue,
+                draftBlockKeys = emptySet(),
+                isSaveCompletion = false
+            )
+        )
+    }
 }
