@@ -371,9 +371,12 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
     val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
         exercises.firstOrNull { it.id == id }
     } ?: exercises.firstOrNull { it.name.trim().lowercase() == cleanLower }
+    // Preserve the persisted id/name verbatim (only attach the resolved reference) so that
+    // DailyRoutineItem -> snapshot -> DailyRoutineItem -> snapshot is an identity mapping and
+    // opening an untouched edit of a legacy name-only reference is never flagged dirty.
     DailyRoutineItem.StandaloneExercise(
-        exerciseId = exerciseId.takeIf { it > 0L } ?: resolvedEx?.id ?: 0L,
-        exerciseName = exerciseName.ifBlank { resolvedEx?.name.orEmpty() },
+        exerciseId = exerciseId,
+        exerciseName = exerciseName,
         note = note,
         defaultTrackedPrs = defaultTrackedPrs.map {
             TrackedPrSlot(it.movementId, it.movementName, it.rmReps)
@@ -388,8 +391,8 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
         availableBlocks.firstOrNull { it.id == id }
     } ?: availableBlocks.firstOrNull { it.title.trim().lowercase() == cleanLower }
     DailyRoutineItem.BlockRef(
-        blockId = blockId.takeIf { it > 0L } ?: resolvedBlk?.id ?: 0L,
-        blockTitle = blockTitle.ifBlank { resolvedBlk?.title.orEmpty() },
+        blockId = blockId,
+        blockTitle = blockTitle,
         resolvedBlock = resolvedBlk,
         targetSetsCount = targetSetsCount,
         exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },

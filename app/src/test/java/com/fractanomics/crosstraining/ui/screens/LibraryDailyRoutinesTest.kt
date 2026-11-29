@@ -3,11 +3,10 @@ package com.fractanomics.crosstraining.ui.screens
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
+import com.fractanomics.crosstraining.ui.draft.RoutineDraftSnapshot
 import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
 import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlock
-import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
-import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineItem
@@ -295,5 +294,31 @@ class LibraryDailyRoutinesTest {
         assertEquals(backSquat, restoredEx.resolvedExercise)
         assertEquals("RPE 8", restoredEx.note)
         assertEquals(exTarget, restoredEx.targetSpec)
+    }
+
+    @Test
+    fun `legacy name-only routine references round-trip unchanged so untouched edit is not dirty`() {
+        val legacyRoutine = DailyRoutine(
+            id = 77L,
+            title = "Legacy Routine",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(blockId = 0L, blockTitle = "  monday clean session "),
+                DailyRoutineItem.StandaloneExercise(exerciseId = 0L, exerciseName = "back squat")
+            )
+        )
+        val seed = RoutineDraftSnapshot.fromDailyRoutine(legacyRoutine)
+
+        val composerItems = seed.items.map {
+            it.toDailyRoutineItem(availableBlocks = listOf(cleanBlock), exercises = listOf(backSquat))
+        }
+        val restoredBlock = composerItems[0] as DailyRoutineItem.BlockRef
+        val restoredEx = composerItems[1] as DailyRoutineItem.StandaloneExercise
+        assertEquals(cleanBlock, restoredBlock.resolvedBlock)
+        assertEquals(backSquat, restoredEx.resolvedExercise)
+
+        val reopened = seed.copy(items = composerItems.map { it.toActiveSnapshot() })
+        assertEquals(seed.originalItems, reopened.items)
+        assertFalse(reopened.hasUnsavedChanges())
     }
 }
