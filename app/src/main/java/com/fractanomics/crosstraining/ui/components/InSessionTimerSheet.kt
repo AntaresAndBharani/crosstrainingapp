@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -450,7 +452,10 @@ fun InSessionTimerSheet(
                                         draftQueuedStages = draftQueuedStages.mapIndexed { idx, stage ->
                                             if (idx == 0) stage.copy(transitionSeconds = secs) else stage
                                         }
-                                        hasCustomizedQueue = secs != warmupDefaults.transitionAfterSeconds
+                                        // Never clear a prior customization (removed/edited/added stages)
+                                        // just because the Block 1 transition matches the saved default.
+                                        hasCustomizedQueue = hasCustomizedQueue ||
+                                            secs != warmupDefaults.transitionAfterSeconds
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                     label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
@@ -752,7 +757,14 @@ private fun WarmupDefaultsCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = savedDefaults.enabledByDefault,
+                        role = Role.Switch,
+                        onValueChange = onToggleEnabledByDefault
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -779,7 +791,8 @@ private fun WarmupDefaultsCard(
 
                 Switch(
                     checked = savedDefaults.enabledByDefault,
-                    onCheckedChange = onToggleEnabledByDefault,
+                    // Row-level `toggleable` owns the click + merged TalkBack semantics.
+                    onCheckedChange = null,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 )
             }
