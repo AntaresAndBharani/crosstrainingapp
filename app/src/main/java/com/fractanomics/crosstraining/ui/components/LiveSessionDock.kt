@@ -295,12 +295,13 @@ private fun LiveDockTimerChipAndControls(
     if (snapshot.phase == TimerPhase.IDLE) return
 
     val nonFocusInteractionSource = remember { MutableInteractionSource() }
-    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase)
-    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase)
+    val isWarmupStage = snapshot.activeConfig.isWarmupStage
+    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase, isWarmupStage)
+    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase, isWarmupStage)
     val countdownText = ContinuousTimerUiResolver.formatPrimaryClock(snapshot)
     val phaseShort = when (snapshot.phase) {
         TimerPhase.PREP -> "PREP"
-        TimerPhase.WORK -> "WORK"
+        TimerPhase.WORK -> if (isWarmupStage) "WARM" else "WORK"
         TimerPhase.REST -> "REST"
         TimerPhase.TRANSITION -> "NEXT"
         TimerPhase.FINISHED -> "DONE"
@@ -406,8 +407,9 @@ private fun LiveDockTimerOnlyRow(
     if (snapshot.phase == TimerPhase.IDLE) return
 
     val nonFocusInteractionSource = remember { MutableInteractionSource() }
-    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase)
-    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase)
+    val isWarmupStage = snapshot.activeConfig.isWarmupStage
+    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase, isWarmupStage)
+    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase, isWarmupStage)
     val countdownText = ContinuousTimerUiResolver.formatPrimaryClock(snapshot)
     val subtitleText = ContinuousTimerUiResolver.formatInSessionBarSubtitle(snapshot)
 
@@ -435,7 +437,7 @@ private fun LiveDockTimerOnlyRow(
                 shape = RoundedCornerShape(6.dp)
             ) {
                 Text(
-                    text = snapshot.phase.label,
+                    text = ContinuousTimerUiResolver.resolvePhaseBadgeLabel(snapshot.phase, isWarmupStage),
                     color = phaseTextColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,

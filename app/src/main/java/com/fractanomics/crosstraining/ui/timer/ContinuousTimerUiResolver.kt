@@ -31,6 +31,24 @@ object ContinuousTimerUiResolver {
 
     val QUICK_TRANSITION_SECONDS: List<Int> = listOf(0, 30, 60, 90, 120)
 
+    val WARMUP_TIME_CAP_PRESET_MINUTES: List<Int> = listOf(5, 10, 15, 20)
+
+    /** Resolves user-visible phase badge label, distinguishing pre-workout Warm-up from block WORK. */
+    fun resolvePhaseBadgeLabel(phase: TimerPhase, isWarmupStage: Boolean = false): String =
+        if (phase == TimerPhase.WORK && isWarmupStage) WorkoutTimerQueueBuilder.WARMUP_TITLE else phase.label
+
+    /** Formats concise single-line summary for the persisted [WorkoutWarmupDefaults] footer card. */
+    fun formatWarmupDefaultsSummary(defaults: WorkoutWarmupDefaults): String {
+        val clean = defaults.sanitized()
+        val cfg = clean.toStartingConfig().copy(workoutLabel = "")
+        val transLabel = if (clean.transitionAfterSeconds <= 0) {
+            "Direct transition"
+        } else {
+            "${formatClock(clean.transitionAfterSeconds)} transition"
+        }
+        return "Default: ${formatCompactModeSummary(cfg)} • $transLabel"
+    }
+
     val NEXT_STAGE_PRESETS: List<TimerPresetSpec> = listOf(
         TimerPresetSpec(
             title = "10m EMOM",
@@ -125,7 +143,9 @@ object ContinuousTimerUiResolver {
         snapshot.phase == TimerPhase.FINISHED ->
             "${snapshot.completedStagesCount + 1} stage${if (snapshot.completedStagesCount > 0) "s" else ""}"
         snapshot.totalPlannedStages > 1 -> {
-            if (snapshot.workoutLabel.isNotBlank()) {
+            if (snapshot.activeConfig.isWarmupStage) {
+                "${WorkoutTimerQueueBuilder.WARMUP_TITLE} • Stage ${snapshot.currentStageIndex} of ${snapshot.totalPlannedStages}"
+            } else if (snapshot.workoutLabel.isNotBlank()) {
                 "Block ${snapshot.currentStageIndex} of ${snapshot.totalPlannedStages} • ${snapshot.workoutLabel}"
             } else {
                 "Stage ${snapshot.currentStageIndex} of ${snapshot.totalPlannedStages} • ${snapshot.mode.label}"
@@ -145,6 +165,12 @@ object ContinuousTimerUiResolver {
                 val nextTarget = nextCfg?.let { it.workoutLabel.ifBlank { it.mode.label } } ?: "Next Stage"
                 val suffix = if (hasQueue) " • ${snapshot.currentStageIndex + 1}/${snapshot.totalPlannedStages}" else ""
                 "Next: $nextTarget$suffix"
+            }
+            snapshot.phase == TimerPhase.WORK &&
+                snapshot.activeConfig.isWarmupStage &&
+                snapshot.mode == TimerMode.TIME_CAP -> {
+                val suffix = if (hasQueue) " • ${snapshot.currentStageIndex}/${snapshot.totalPlannedStages}" else ""
+                "Cap ${formatClock(snapshot.roundTotalSeconds)}$suffix"
             }
             snapshot.totalRounds > 1 -> {
                 val suffix = if (hasQueue) " • ${snapshot.currentStageIndex}/${snapshot.totalPlannedStages}" else ""
@@ -260,14 +286,22 @@ object ContinuousTimerUiResolver {
 
         if (!changedBoundary) return null
 
-        val blockPrefix = if (current.workoutLabel.isNotBlank()) {
-            if (current.totalPlannedStages > 1) {
-                "${current.workoutLabel}, block ${current.currentStageIndex} of ${current.totalPlannedStages}. "
-            } else {
-                "${current.workoutLabel}. "
+        val blockPrefix = when {
+            current.activeConfig.isWarmupStage -> {
+                if (current.totalPlannedStages > 1) {
+                    "${WorkoutTimerQueueBuilder.WARMUP_TITLE}, stage ${current.currentStageIndex} of ${current.totalPlannedStages}. "
+                } else {
+                    "${WorkoutTimerQueueBuilder.WARMUP_TITLE}. "
+                }
             }
-        } else {
-            ""
+            current.workoutLabel.isNotBlank() -> {
+                if (current.totalPlannedStages > 1) {
+                    "${current.workoutLabel}, block ${current.currentStageIndex} of ${current.totalPlannedStages}. "
+                } else {
+                    "${current.workoutLabel}. "
+                }
+            }
+            else -> ""
         }
 
         return when (current.phase) {

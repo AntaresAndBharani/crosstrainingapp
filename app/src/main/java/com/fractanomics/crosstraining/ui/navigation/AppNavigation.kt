@@ -150,7 +150,8 @@ enum class DrawerSection(val header: String) {
 
 private data class TimerDockMeta(
     val isActive: Boolean = false,
-    val sourceBlockKey: String? = null
+    val sourceBlockKey: String? = null,
+    val queuedBlockKeys: Set<String> = emptySet()
 )
 
 @Composable
@@ -177,7 +178,10 @@ fun AppNavigation(
             .map { snap ->
                 TimerDockMeta(
                     isActive = snap.phase != TimerPhase.IDLE,
-                    sourceBlockKey = snap.activeConfig.sourceBlockKey
+                    sourceBlockKey = snap.activeConfig.sourceBlockKey,
+                    queuedBlockKeys = snap.queuedStages
+                        .mapNotNull { it.config.sourceBlockKey?.takeIf(String::isNotBlank) }
+                        .toSet()
                 )
             }
             .distinctUntilChanged()
@@ -251,7 +255,8 @@ fun AppNavigation(
             currentRoute = currentRoute,
             summary = activeWorkoutSummary,
             isTimerActive = timerDockMeta.isActive,
-            timerSourceBlockKey = timerDockMeta.sourceBlockKey
+            timerSourceBlockKey = timerDockMeta.sourceBlockKey,
+            timerQueuedBlockKeys = timerDockMeta.queuedBlockKeys
         )
         val showLibraryNavBadge = libraryDraftsSummary.hasAnyDraft && currentRoute != BottomDestination.LIBRARY.route
         val showDrawerLibraryDraftBadge = libraryDraftsSummary.hasAnyDraft

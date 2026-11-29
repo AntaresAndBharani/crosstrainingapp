@@ -106,33 +106,37 @@ fun resolveTransitionContainerColor(): Color =
     if (isAppDarkTheme()) OchreContainerDark else OchreContainerLight
 
 @Composable
-fun resolveTimerPhaseColor(phase: TimerPhase): Color = when (phase) {
-    TimerPhase.PREP -> MaterialTheme.colorScheme.tertiary
-    TimerPhase.WORK -> MaterialTheme.colorScheme.primary
-    TimerPhase.REST -> MaterialTheme.colorScheme.secondary
-    TimerPhase.TRANSITION -> resolveTransitionAccentColor()
-    TimerPhase.FINISHED -> MaterialTheme.colorScheme.outline
-    TimerPhase.IDLE -> MaterialTheme.colorScheme.primary
+fun resolveTimerPhaseColor(phase: TimerPhase, isWarmupStage: Boolean = false): Color = when {
+    phase == TimerPhase.WORK && isWarmupStage -> resolveTransitionAccentColor()
+    phase == TimerPhase.PREP -> MaterialTheme.colorScheme.tertiary
+    phase == TimerPhase.WORK -> MaterialTheme.colorScheme.primary
+    phase == TimerPhase.REST -> MaterialTheme.colorScheme.secondary
+    phase == TimerPhase.TRANSITION -> resolveTransitionAccentColor()
+    phase == TimerPhase.FINISHED -> MaterialTheme.colorScheme.outline
+    else -> MaterialTheme.colorScheme.primary
 }
 
 @Composable
-fun resolveTimerPhaseBadgeContainer(phase: TimerPhase): Color = when (phase) {
-    TimerPhase.PREP -> MaterialTheme.colorScheme.tertiaryContainer
-    TimerPhase.WORK -> MaterialTheme.colorScheme.primaryContainer
-    TimerPhase.REST -> MaterialTheme.colorScheme.secondaryContainer
-    TimerPhase.TRANSITION -> resolveTransitionContainerColor()
-    TimerPhase.FINISHED -> MaterialTheme.colorScheme.surfaceVariant
-    TimerPhase.IDLE -> MaterialTheme.colorScheme.surfaceVariant
+fun resolveTimerPhaseBadgeContainer(phase: TimerPhase, isWarmupStage: Boolean = false): Color = when {
+    phase == TimerPhase.WORK && isWarmupStage -> resolveTransitionContainerColor()
+    phase == TimerPhase.PREP -> MaterialTheme.colorScheme.tertiaryContainer
+    phase == TimerPhase.WORK -> MaterialTheme.colorScheme.primaryContainer
+    phase == TimerPhase.REST -> MaterialTheme.colorScheme.secondaryContainer
+    phase == TimerPhase.TRANSITION -> resolveTransitionContainerColor()
+    phase == TimerPhase.FINISHED -> MaterialTheme.colorScheme.surfaceVariant
+    else -> MaterialTheme.colorScheme.surfaceVariant
 }
 
 @Composable
-fun resolveTimerPhaseBadgeContent(phase: TimerPhase): Color = when (phase) {
-    TimerPhase.PREP -> MaterialTheme.colorScheme.onTertiaryContainer
-    TimerPhase.WORK -> MaterialTheme.colorScheme.onPrimaryContainer
-    TimerPhase.REST -> MaterialTheme.colorScheme.onSecondaryContainer
-    TimerPhase.TRANSITION -> if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
-    TimerPhase.FINISHED -> MaterialTheme.colorScheme.onSurfaceVariant
-    TimerPhase.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+fun resolveTimerPhaseBadgeContent(phase: TimerPhase, isWarmupStage: Boolean = false): Color = when {
+    phase == TimerPhase.WORK && isWarmupStage ->
+        if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+    phase == TimerPhase.PREP -> MaterialTheme.colorScheme.onTertiaryContainer
+    phase == TimerPhase.WORK -> MaterialTheme.colorScheme.onPrimaryContainer
+    phase == TimerPhase.REST -> MaterialTheme.colorScheme.onSecondaryContainer
+    phase == TimerPhase.TRANSITION -> if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+    phase == TimerPhase.FINISHED -> MaterialTheme.colorScheme.onSurfaceVariant
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 @Composable
@@ -148,7 +152,8 @@ fun TimerModeSetupForm(
     config: WorkoutTimerConfig,
     onConfigChange: (WorkoutTimerConfig) -> Unit,
     modifier: Modifier = Modifier,
-    showPrepAndAlertOptions: Boolean = true
+    showPrepAndAlertOptions: Boolean = true,
+    isWarmupMode: Boolean = false
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -210,7 +215,12 @@ fun TimerModeSetupForm(
                     }
                 }
                 TimerMode.TIME_CAP -> {
-                    listOf(10, 15, 25).forEach { mins ->
+                    val presetMinutes = if (isWarmupMode) {
+                        ContinuousTimerUiResolver.WARMUP_TIME_CAP_PRESET_MINUTES
+                    } else {
+                        listOf(10, 15, 25)
+                    }
+                    presetMinutes.forEach { mins ->
                         FilterChip(
                             selected = config.targetMinutes == mins && config.targetDurationSeconds == null,
                             onClick = { onConfigChange(config.copy(targetMinutes = mins, targetDurationSeconds = null)) },
@@ -1236,9 +1246,10 @@ fun ActiveContinuousTimerCard(
             }
     )
 
-    val phaseColor = resolveTimerPhaseColor(snapshot.phase)
-    val badgeBg = resolveTimerPhaseBadgeContainer(snapshot.phase)
-    val badgeFg = resolveTimerPhaseBadgeContent(snapshot.phase)
+    val isWarmupStage = snapshot.activeConfig.isWarmupStage
+    val phaseColor = resolveTimerPhaseColor(snapshot.phase, isWarmupStage)
+    val badgeBg = resolveTimerPhaseBadgeContainer(snapshot.phase, isWarmupStage)
+    val badgeFg = resolveTimerPhaseBadgeContent(snapshot.phase, isWarmupStage)
     val onPhaseBtnText = if (phaseColor.luminance() > 0.45f) Color.Black else Color.White
 
     ElevatedCard(modifier = modifier.fillMaxWidth()) {
@@ -1260,7 +1271,10 @@ fun ActiveContinuousTimerCard(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = snapshot.phase.label.uppercase(Locale.getDefault()),
+                        text = ContinuousTimerUiResolver.resolvePhaseBadgeLabel(
+                            phase = snapshot.phase,
+                            isWarmupStage = isWarmupStage
+                        ).uppercase(Locale.getDefault()),
                         color = badgeFg,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall,

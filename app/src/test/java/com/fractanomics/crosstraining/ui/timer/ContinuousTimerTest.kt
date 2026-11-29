@@ -636,4 +636,62 @@ class ContinuousTimerTest {
         assertTrue(a11yRow.contains("Bench Press"))
         assertTrue(a11yRow.contains("60 seconds transition"))
     }
+
+    @Test
+    fun `group 12 - Warm-up Time Cap advances early via skipRound into transition and formats Warm-up labels`() = runTest {
+        val engine = createEngine()
+        val entries = listOf(
+            SessionTimerBlockEntry("b1", 0, "Front Squat", 4),
+            SessionTimerBlockEntry("b2", 1, "Romanian Deadlift", 3)
+        )
+        val built = WorkoutTimerQueueBuilder.buildFromWarmup(
+            entries = entries,
+            warmupDefaults = WorkoutWarmupDefaults.FACTORY_DEFAULT,
+            baseConfig = WorkoutTimerConfig(prepCountdownSeconds = 0, soundEnabled = false, vibrationEnabled = false)
+        )!!
+
+        engine.configureQueue(built.startingConfig, built.queuedStages)
+        engine.start()
+
+        val warmupSnap = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, warmupSnap.phase)
+        assertTrue(warmupSnap.activeConfig.isWarmupStage)
+        assertEquals("Warm-up", ContinuousTimerUiResolver.resolvePhaseBadgeLabel(warmupSnap.phase, warmupSnap.activeConfig.isWarmupStage))
+        assertEquals("Warm-up • Stage 1 of 3", ContinuousTimerUiResolver.formatStagePositionHeader(warmupSnap))
+        assertEquals("Cap 15:00 • 1/3", ContinuousTimerUiResolver.formatInSessionBarSubtitle(warmupSnap))
+        assertEquals("Next Stage", ContinuousTimerUiResolver.resolveSkipActionLabel(warmupSnap))
+
+        val warmupAnnouncement = ContinuousTimerUiResolver.resolvePoliteBoundaryAnnouncement(null, warmupSnap)
+        assertTrue(warmupAnnouncement?.contains("Warm-up, stage 1 of 3") == true)
+
+        assertEquals(
+            "Default: Cap 15:00 • 01:00 transition",
+            ContinuousTimerUiResolver.formatWarmupDefaultsSummary(WorkoutWarmupDefaults.FACTORY_DEFAULT)
+        )
+        assertEquals(
+            "Warm-up • Work - Round 1/1",
+            TimerNotificationFormatter.createNotificationContent(warmupSnap).title
+        )
+
+        // Advance early from Warm-up via Next Stage -> enters 60s TRANSITION into Front Squat
+        engine.skipRound()
+        val transSnap = engine.snapshot.value
+        assertEquals(TimerPhase.TRANSITION, transSnap.phase)
+        assertEquals(60, transSnap.roundSecondsRemaining)
+        assertEquals("Front Squat", transSnap.queuedNextStage?.config?.workoutLabel)
+        assertEquals(
+            "Transition - Up Next: Front Squat",
+            TimerNotificationFormatter.createNotificationContent(transSnap).title
+        )
+
+        // Complete transition -> Block 1 (Stage 2 of 3) starts
+        tickSeconds(60)
+        val block1Snap = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, block1Snap.phase)
+        assertFalse(block1Snap.activeConfig.isWarmupStage)
+        assertEquals("Work", ContinuousTimerUiResolver.resolvePhaseBadgeLabel(block1Snap.phase, block1Snap.activeConfig.isWarmupStage))
+        assertEquals("Block 2 of 3 • Front Squat", ContinuousTimerUiResolver.formatStagePositionHeader(block1Snap))
+
+        engine.release()
+    }
 }

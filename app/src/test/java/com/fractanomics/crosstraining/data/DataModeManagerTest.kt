@@ -133,6 +133,51 @@ class DataModeManagerTest {
         assertTrue(fakePrefs.getBoolean("rememberMe", false))
     }
 
+    @Test
+    fun workoutWarmupDefaults_coldStartDefaultsTo15mCapAndPersistsUpdatesAndReset() {
+        val fakePrefs = FakeTrackingSharedPreferences()
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertEquals(
+            com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults.FACTORY_DEFAULT,
+            manager.workoutWarmupDefaults.value
+        )
+
+        val custom = com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults(
+            enabledByDefault = false,
+            mode = com.fractanomics.crosstraining.ui.timer.TimerMode.EMOM,
+            intervalSeconds = 60,
+            totalRounds = 10,
+            transitionAfterSeconds = 30
+        )
+        manager.setWorkoutWarmupDefaults(custom)
+        assertEquals(custom, manager.workoutWarmupDefaults.value)
+        assertTrue(fakePrefs.contains("workoutWarmupDefaults"))
+
+        // Reload new DataModeManager against same SharedPreferences
+        val reloaded = DataModeManager(context = null, sharedPreferences = fakePrefs)
+        assertEquals(custom, reloaded.workoutWarmupDefaults.value)
+
+        // Reset restores factory 15m Time Cap defaults
+        reloaded.resetWorkoutWarmupDefaults()
+        assertEquals(
+            com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults.FACTORY_DEFAULT,
+            reloaded.workoutWarmupDefaults.value
+        )
+        assertFalse(fakePrefs.contains("workoutWarmupDefaults"))
+    }
+
+    @Test
+    fun workoutWarmupDefaults_corruptJsonSafelyFallsBackToFactoryDefault() {
+        val fakePrefs = FakeTrackingSharedPreferences(mapOf("workoutWarmupDefaults" to "not-valid-json"))
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertEquals(
+            com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults.FACTORY_DEFAULT,
+            manager.workoutWarmupDefaults.value
+        )
+    }
+
     /**
      * In-memory SharedPreferences fake to track read/write operations on preference keys.
      */

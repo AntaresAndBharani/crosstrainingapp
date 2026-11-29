@@ -40,14 +40,18 @@ object LiveSessionDockResolver {
         currentRoute = currentRoute,
         summary = summary,
         isTimerActive = timerSnapshot.phase != TimerPhase.IDLE,
-        timerSourceBlockKey = timerSnapshot.activeConfig.sourceBlockKey
+        timerSourceBlockKey = timerSnapshot.activeConfig.sourceBlockKey,
+        timerQueuedBlockKeys = timerSnapshot.queuedStages
+            .mapNotNull { it.config.sourceBlockKey?.takeIf(String::isNotBlank) }
+            .toSet()
     )
 
     fun resolve(
         currentRoute: String?,
         summary: ActiveWorkoutSummary,
         isTimerActive: Boolean,
-        timerSourceBlockKey: String?
+        timerSourceBlockKey: String?,
+        timerQueuedBlockKeys: Set<String> = emptySet()
     ): LiveDockUiState {
         val isOnLog = currentRoute == BottomDestination.LOG.route
         val isOnTimer = currentRoute == DrawerItem.TIMER.route
@@ -55,8 +59,8 @@ object LiveSessionDockResolver {
 
         val isTimerLinkedToWorkout = isTimerActive &&
             isWorkoutActive &&
-            !timerSourceBlockKey.isNullOrBlank() &&
-            timerSourceBlockKey in summary.blockKeys
+            ((!timerSourceBlockKey.isNullOrBlank() && timerSourceBlockKey in summary.blockKeys) ||
+                timerQueuedBlockKeys.any { it in summary.blockKeys })
 
         val mode = when {
             isOnLog -> LiveDockMode.NONE
@@ -115,10 +119,14 @@ object LiveSessionDockResolver {
     ): Boolean {
         if (timerSnapshot.phase == TimerPhase.IDLE) return false
         if (isSaveCompletion && timerSnapshot.phase == TimerPhase.FINISHED) return true
-        val sourceKey = timerSnapshot.activeConfig.sourceBlockKey
-        if (sourceKey.isNullOrBlank()) return false
         // A draft with no blocks owns no timers: never treat an unrelated block-linked
         // timer (e.g. one started from a History editor) as belonging to this draft.
-        return sourceKey in draftBlockKeys
+        if (draftBlockKeys.isEmpty()) return false
+        val sourceKey = timerSnapshot.activeConfig.sourceBlockKey
+        if (!sourceKey.isNullOrBlank() && sourceKey in draftBlockKeys) return true
+        return timerSnapshot.queuedStages.any { stage ->
+            val queuedKey = stage.config.sourceBlockKey
+            !queuedKey.isNullOrBlank() && queuedKey in draftBlockKeys
+        }
     }
 }

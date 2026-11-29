@@ -1,6 +1,7 @@
 package com.fractanomics.crosstraining.ui.timer
 
 import androidx.compose.runtime.Immutable
+import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftCodec
 import java.util.UUID
 
 /** Supported timer modes in CrossTraining. */
@@ -64,6 +65,120 @@ data class WorkoutTimerConfig(
 
     /** Total duration of this full stage without live overrides or prep countdown. */
     fun stageTotalSeconds(): Int = singleRoundTotalSeconds() * totalRounds.coerceAtLeast(1)
+
+    /** Whether this stage represents the pre-workout session Warm-up stage. */
+    val isWarmupStage: Boolean
+        get() = sourceBlockKey == WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+}
+
+/**
+ * Persistent app-level defaults for the pre-workout Warm-up stage inside `Log Session`.
+ *
+ * Persisted parameters include pre-selection toggle, Warm-up mode, mode durations,
+ * rounds, and transition seconds into Block 1 (`3-2-1 Prep Countdown`, `Audio Beeps`,
+ * and `Vibration` stay shared with general timer settings).
+ */
+@Immutable
+data class WorkoutWarmupDefaults(
+    val enabledByDefault: Boolean = true,
+    val mode: TimerMode = TimerMode.TIME_CAP,
+    val targetMinutes: Int = DEFAULT_TARGET_MINUTES,
+    val intervalSeconds: Int = 60,
+    val workSeconds: Int = 20,
+    val restSeconds: Int = 10,
+    val totalRounds: Int = 1,
+    val transitionAfterSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+) {
+    /** Clamps all numeric fields to valid timer bounds. */
+    fun sanitized(): WorkoutWarmupDefaults = copy(
+        targetMinutes = targetMinutes.coerceIn(1, 1440),
+        intervalSeconds = intervalSeconds.coerceIn(5, 3600),
+        workSeconds = workSeconds.coerceIn(5, 3600),
+        restSeconds = restSeconds.coerceIn(0, 3600),
+        totalRounds = totalRounds.coerceIn(1, 999),
+        transitionAfterSeconds = transitionAfterSeconds.coerceIn(0, 3600)
+    )
+
+    /** Converts saved Warm-up defaults into a starting [WorkoutTimerConfig], inheriting shared prep & alert flags. */
+    fun toStartingConfig(baseConfig: WorkoutTimerConfig = WorkoutTimerConfig()): WorkoutTimerConfig {
+        val clean = sanitized()
+        return WorkoutTimerConfig(
+            mode = clean.mode,
+            intervalSeconds = clean.intervalSeconds,
+            workSeconds = clean.workSeconds,
+            restSeconds = clean.restSeconds,
+            totalRounds = clean.totalRounds,
+            targetMinutes = clean.targetMinutes,
+            prepCountdownSeconds = baseConfig.prepCountdownSeconds.coerceAtLeast(0),
+            soundEnabled = baseConfig.soundEnabled,
+            vibrationEnabled = baseConfig.vibrationEnabled,
+            workoutLabel = WorkoutTimerQueueBuilder.WARMUP_TITLE,
+            sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+        )
+    }
+
+    /** Pure-Kotlin JSON serializer safe on both Android runtime and pure-JVM unit tests. */
+    fun encodeJson(): String {
+        val clean = sanitized()
+        return buildString(192) {
+            append('{')
+            append("\"schemaVersion\":").append(SCHEMA_VERSION).append(',')
+            append("\"enabledByDefault\":").append(clean.enabledByDefault).append(',')
+            append("\"mode\":\"").append(clean.mode.name).append("\",")
+            append("\"targetMinutes\":").append(clean.targetMinutes).append(',')
+            append("\"intervalSeconds\":").append(clean.intervalSeconds).append(',')
+            append("\"workSeconds\":").append(clean.workSeconds).append(',')
+            append("\"restSeconds\":").append(clean.restSeconds).append(',')
+            append("\"totalRounds\":").append(clean.totalRounds).append(',')
+            append("\"transitionAfterSeconds\":").append(clean.transitionAfterSeconds)
+            append('}')
+        }
+    }
+
+    companion object {
+        const val SCHEMA_VERSION = 1
+        const val DEFAULT_TARGET_MINUTES = 15
+        val FACTORY_DEFAULT = WorkoutWarmupDefaults()
+
+        /** Parses stored JSON into sanitized [WorkoutWarmupDefaults], falling back to [FACTORY_DEFAULT] on corrupt data. */
+        fun decodeJsonOrDefault(raw: String?): WorkoutWarmupDefaults {
+            if (raw.isNullOrBlank()) return FACTORY_DEFAULT
+            return runCatching {
+                val root = ActiveWorkoutDraftCodec.parseJsonRoot(raw) as? Map<*, *> ?: return FACTORY_DEFAULT
+                val version = (root["schemaVersion"] as? Number)?.toInt() ?: SCHEMA_VERSION
+                if (version != SCHEMA_VERSION) return FACTORY_DEFAULT
+
+                val enabled = (root["enabledByDefault"] as? Boolean) ?: true
+                val modeName = root["mode"] as? String
+                val mode = TimerMode.entries.firstOrNull { it.name == modeName } ?: TimerMode.TIME_CAP
+                val targetMinutes = (root["targetMinutes"] as? Number)?.toInt() ?: DEFAULT_TARGET_MINUTES
+                val intervalSeconds = (root["intervalSeconds"] as? Number)?.toInt() ?: 60
+                val workSeconds = (root["workSeconds"] as? Number)?.toInt() ?: 20
+                val restSeconds = (root["restSeconds"] as? Number)?.toInt() ?: 10
+                val totalRounds = (root["totalRounds"] as? Number)?.toInt() ?: 1
+                val transitionAfterSeconds = (root["transitionAfterSeconds"] as? Number)?.toInt()
+                    ?: WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+
+                WorkoutWarmupDefaults(
+                    enabledByDefault = enabled,
+                    mode = mode,
+                    targetMinutes = targetMinutes,
+                    intervalSeconds = intervalSeconds,
+                    workSeconds = workSeconds,
+                    restSeconds = restSeconds,
+                    totalRounds = totalRounds,
+                    transitionAfterSeconds = transitionAfterSeconds
+                ).sanitized()
+            }.getOrDefault(FACTORY_DEFAULT)
+        }
+    }
+}
+
+/** Selected starting anchor inside [InSessionTimerSheet]. */
+@Immutable
+sealed interface TimerQueueAnchor {
+    data object Warmup : TimerQueueAnchor
+    data class Block(val index: Int) : TimerQueueAnchor
 }
 
 /** Upcoming stage configuration for continuous multi-stage workout chaining. */

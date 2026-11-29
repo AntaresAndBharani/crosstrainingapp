@@ -67,12 +67,13 @@ fun InSessionTimerBar(
 
     val nonFocusInteractionSource = remember { MutableInteractionSource() }
 
-    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase)
-    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase)
+    val isWarmupStage = snapshot.activeConfig.isWarmupStage
+    val phaseBadgeColor = resolveTimerPhaseBadgeContainer(snapshot.phase, isWarmupStage)
+    val phaseTextColor = resolveTimerPhaseBadgeContent(snapshot.phase, isWarmupStage)
 
     val phaseBadgeText = when (snapshot.phase) {
         TimerPhase.PREP -> "Get Ready!"
-        TimerPhase.WORK -> "Work"
+        TimerPhase.WORK -> ContinuousTimerUiResolver.resolvePhaseBadgeLabel(snapshot.phase, isWarmupStage)
         TimerPhase.REST -> "Rest"
         TimerPhase.TRANSITION -> "Transition"
         TimerPhase.FINISHED -> "Finished!"
