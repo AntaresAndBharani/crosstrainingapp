@@ -167,6 +167,7 @@ fun AppNavigation(
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
     val currentProgressMode by viewModel.progressMode.collectAsStateWithLifecycle()
     val activeWorkoutSummary by viewModel.activeWorkoutSummary.collectAsStateWithLifecycle()
+    val libraryDraftsSummary by viewModel.libraryDraftsSummary.collectAsStateWithLifecycle()
     val isHistoryEditorDirty by viewModel.isHistoryEditorDirty.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -206,6 +207,7 @@ fun AppNavigation(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.flushActiveWorkoutDraftNow()
+                viewModel.flushLibraryDraftsNow()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -251,6 +253,8 @@ fun AppNavigation(
             isTimerActive = timerDockMeta.isActive,
             timerSourceBlockKey = timerDockMeta.sourceBlockKey
         )
+        val showLibraryNavBadge = libraryDraftsSummary.hasAnyDraft && currentRoute != BottomDestination.LIBRARY.route
+        val showDrawerLibraryDraftBadge = libraryDraftsSummary.hasAnyDraft
 
         var pendingDockSwitchAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -315,6 +319,7 @@ fun AppNavigation(
                         demoMode = demoMode,
                         userRole = userRole,
                         showDrawerActiveBadge = dockUiState.showDrawerActiveBadge,
+                        showDrawerLibraryDraftBadge = showDrawerLibraryDraftBadge,
                         onToggleRole = {
                             val newRole = if (userRole.isCoach) UserRole.ATHLETE else UserRole.COACH
                             viewModel.setUserRole(newRole)
@@ -375,6 +380,7 @@ fun AppNavigation(
                             destinations = currentBottomDests,
                             currentRoute = currentRoute,
                             showLogBadge = dockUiState.showLogNavBadge,
+                            showLibraryBadge = showLibraryNavBadge,
                             onNavigate = { dest ->
                                 navigateTopLevel(dest.route)
                             }
@@ -527,6 +533,7 @@ private fun PrimaryNavigationBar(
     destinations: List<BottomDestination>,
     currentRoute: String?,
     showLogBadge: Boolean = false,
+    showLibraryBadge: Boolean = false,
     onNavigate: (BottomDestination) -> Unit
 ) {
     NavigationBar(
@@ -534,17 +541,22 @@ private fun PrimaryNavigationBar(
     ) {
         destinations.forEach { dest ->
             val selected = currentRoute == dest.route
-            val isBadgedLog = dest == BottomDestination.LOG && showLogBadge
+            val badgeDescription = when {
+                dest == BottomDestination.LOG && showLogBadge -> "Log, workout in progress"
+                dest == BottomDestination.LIBRARY && showLibraryBadge -> "Library, unsaved draft"
+                else -> null
+            }
+            val isBadged = badgeDescription != null
             NavigationBarItem(
                 selected = selected,
                 onClick = { onNavigate(dest) },
-                modifier = if (isBadgedLog) {
-                    Modifier.semantics { contentDescription = "Log, workout in progress" }
+                modifier = if (badgeDescription != null) {
+                    Modifier.semantics { contentDescription = badgeDescription }
                 } else {
                     Modifier
                 },
                 icon = {
-                    if (isBadgedLog) {
+                    if (isBadged) {
                         BadgedBox(
                             badge = {
                                 Badge(containerColor = MaterialTheme.colorScheme.primary)
@@ -582,6 +594,7 @@ private fun AppDrawerContent(
     demoMode: Boolean,
     userRole: UserRole,
     showDrawerActiveBadge: Boolean = false,
+    showDrawerLibraryDraftBadge: Boolean = false,
     onToggleRole: () -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onSelectDrawerItem: (DrawerItem) -> Unit,
@@ -720,6 +733,11 @@ private fun AppDrawerContent(
                     DrawerItem.PROGRESS -> currentRoute == BottomDestination.PROGRESS.route && currentProgressMode != ProgressMode.BODY_WEIGHT
                     else -> currentRoute == item.route
                 }
+                val badgeLabel = when {
+                    item == DrawerItem.LOG && showDrawerActiveBadge -> "Active"
+                    item == DrawerItem.LIBRARY && showDrawerLibraryDraftBadge -> "Draft"
+                    else -> null
+                }
                 NavigationDrawerItem(
                     icon = { Icon(item.icon, contentDescription = item.title) },
                     label = {
@@ -732,14 +750,14 @@ private fun AppDrawerContent(
                             )
                         }
                     },
-                    badge = if (item == DrawerItem.LOG && showDrawerActiveBadge) {
+                    badge = if (badgeLabel != null) {
                         {
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = "Active",
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,

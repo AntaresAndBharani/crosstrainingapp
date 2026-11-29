@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -91,6 +93,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,8 +102,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.toMutableStateList
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,10 +130,22 @@ import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RoutineBlock
 import com.fractanomics.crosstraining.ui.AppViewModel
+import com.fractanomics.crosstraining.ui.components.DiscardLibraryDraftDialog
 import com.fractanomics.crosstraining.ui.components.Dropdown
 import com.fractanomics.crosstraining.ui.components.EmptyState
+import com.fractanomics.crosstraining.ui.components.LibraryDraftBanner
+import com.fractanomics.crosstraining.ui.components.LibraryDraftConflictDialog
 import com.fractanomics.crosstraining.ui.components.ScreenList
 import com.fractanomics.crosstraining.ui.components.WorkoutJourneyAssistantSheet
+import com.fractanomics.crosstraining.ui.draft.ComplexDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.ExerciseDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftBannerItem
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftConflictAction
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftKind
+import com.fractanomics.crosstraining.ui.draft.RoutineDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.resolveLibraryDraftOpenAction
+import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
+import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.DailyRoutine
@@ -137,6 +155,8 @@ import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
 import com.fractanomics.crosstraining.util.TargetMode
+import com.fractanomics.crosstraining.util.TrackedPrSlot
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.UUID
@@ -155,11 +175,15 @@ internal fun formatLibraryTabLabels(
 
 internal fun formatLibraryTabContentDescription(
     index: Int,
-    count: Int
-): String = when (index) {
-    0 -> "Routines, $count items, Tab 1 of 3"
-    1 -> "Complexes, $count items, Tab 2 of 3"
-    else -> "Exercises, $count items, Tab 3 of 3"
+    count: Int,
+    hasDraft: Boolean = false
+): String {
+    val base = when (index) {
+        0 -> "Routines, $count items, Tab 1 of 3"
+        1 -> "Complexes, $count items, Tab 2 of 3"
+        else -> "Exercises, $count items, Tab 3 of 3"
+    }
+    return if (hasDraft) "$base, unsaved draft" else base
 }
 
 internal fun shouldUseScrollableLibraryTabs(fontScale: Float): Boolean = fontScale >= 1.2f
@@ -598,6 +622,35 @@ internal class DailyRoutineComposerState(
         }
     }
 
+    fun refreshResolvedReferences(
+        availableBlocks: List<AvailableBlock>,
+        exercises: List<Exercise>
+    ) {
+        val blocksById = availableBlocks.associateBy { it.id }
+        val blocksByLower = availableBlocks.associateBy { it.title.trim().lowercase() }
+        val exById = exercises.associateBy { it.id }
+        val exByLower = exercises.associateBy { it.name.trim().lowercase() }
+        for (idx in items.indices) {
+            val entry = items[idx]
+            when (val payload = entry.item) {
+                is DailyRoutineItem.BlockRef -> {
+                    val resolved = payload.blockId.takeIf { it > 0L }?.let { blocksById[it] }
+                        ?: blocksByLower[payload.blockTitle.trim().lowercase()]
+                    if (resolved != null && resolved != payload.resolvedBlock) {
+                        items[idx] = entry.copy(item = payload.copy(resolvedBlock = resolved))
+                    }
+                }
+                is DailyRoutineItem.StandaloneExercise -> {
+                    val resolved = payload.exerciseId.takeIf { it > 0L }?.let { exById[it] }
+                        ?: exByLower[payload.exerciseName.trim().lowercase()]
+                    if (resolved != null && resolved != payload.resolvedExercise) {
+                        items[idx] = entry.copy(item = payload.copy(resolvedExercise = resolved))
+                    }
+                }
+            }
+        }
+    }
+
     fun toDailyRoutineItems(): List<DailyRoutineItem> =
         items.map { entry ->
             when (val payload = entry.item) {
@@ -611,6 +664,43 @@ private enum class RoutineComposerPickerMode {
     MAIN,
     PICK_BLOCKS,
     PICK_EXERCISES
+}
+
+private sealed interface PendingLibraryConflict {
+    val kind: LibraryDraftKind
+    val existingTitle: String
+    val existingIsEdit: Boolean
+    val requestedActionLabel: String
+
+    data class RoutineConflict(
+        override val existingTitle: String,
+        override val existingIsEdit: Boolean,
+        val requestedRoutine: DailyRoutine?
+    ) : PendingLibraryConflict {
+        override val kind = LibraryDraftKind.ROUTINE
+        override val requestedActionLabel =
+            if (requestedRoutine == null) "a new routine" else "\"${requestedRoutine.title}\""
+    }
+
+    data class ComplexConflict(
+        override val existingTitle: String,
+        override val existingIsEdit: Boolean,
+        val requestedBlock: AvailableBlock?
+    ) : PendingLibraryConflict {
+        override val kind = LibraryDraftKind.COMPLEX
+        override val requestedActionLabel =
+            if (requestedBlock == null) "a new complex" else "\"${requestedBlock.title}\""
+    }
+
+    data class ExerciseConflict(
+        override val existingTitle: String,
+        override val existingIsEdit: Boolean,
+        val requestedExercise: Exercise?
+    ) : PendingLibraryConflict {
+        override val kind = LibraryDraftKind.EXERCISE
+        override val requestedActionLabel =
+            if (requestedExercise == null) "a new exercise" else "\"${requestedExercise.name}\""
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -630,8 +720,10 @@ fun LibraryScreen(
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val demoMode by viewModel.demoMode.collectAsStateWithLifecycle()
     val pendingLibraryTab by viewModel.pendingLibraryTab.collectAsStateWithLifecycle()
+    val libraryDrafts by viewModel.libraryDrafts.collectAsStateWithLifecycle()
+    val libraryDraftsSummary by viewModel.libraryDraftsSummary.collectAsStateWithLifecycle()
 
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(pendingLibraryTab) {
         val target = viewModel.consumePendingLibraryTab()
         if (target != null && target in 0..2) {
@@ -639,16 +731,119 @@ fun LibraryScreen(
         }
     }
 
-    var showExerciseEditor by remember { mutableStateOf(false) }
-    var editingExercise by remember { mutableStateOf<Exercise?>(null) }
-    var showQuickBlockSheet by remember { mutableStateOf(false) }
-    var editingAvailableBlock by remember { mutableStateOf<AvailableBlock?>(null) }
-    var showDailyRoutineComposer by remember { mutableStateOf(false) }
-    var editingDailyRoutine by remember { mutableStateOf<DailyRoutine?>(null) }
+    var openEditorKindName by rememberSaveable { mutableStateOf<String?>(null) }
+    var openEditorTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openEditorNonce by rememberSaveable { mutableIntStateOf(0) }
+    val openEditorKind = remember(openEditorKindName) {
+        openEditorKindName?.let { runCatching { LibraryDraftKind.valueOf(it) }.getOrNull() }
+    }
+    var pendingConflict by remember { mutableStateOf<PendingLibraryConflict?>(null) }
+    var pendingBannerDiscard by remember { mutableStateOf<LibraryDraftBannerItem?>(null) }
+
+    var lastSeenDemoMode by remember { mutableStateOf(demoMode) }
+    LaunchedEffect(demoMode) {
+        if (demoMode != lastSeenDemoMode) {
+            lastSeenDemoMode = demoMode
+            openEditorKindName = null
+            openEditorTargetId = null
+            pendingConflict = null
+            pendingBannerDiscard = null
+        }
+    }
 
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val resumeDraftForKind: (LibraryDraftKind) -> Unit = { kind ->
+        tab = kind.tabIndex
+        val liveDrafts = viewModel.libraryDrafts.value
+        val targetId = when (kind) {
+            LibraryDraftKind.ROUTINE -> liveDrafts.routineDraft?.editingRoutineId
+            LibraryDraftKind.COMPLEX -> liveDrafts.complexDraft?.editingComplexId
+            LibraryDraftKind.EXERCISE -> liveDrafts.exerciseDraft?.editingExerciseId
+        }
+        openEditorKindName = kind.name
+        openEditorTargetId = targetId
+        openEditorNonce += 1
+    }
+
+    val showMinimizedDraftSnackbar: (LibraryDraftKind) -> Unit = { kind ->
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val res = snackbar.showSnackbar(
+                message = "${kind.titleLabel} draft saved",
+                actionLabel = "Resume",
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                val liveSummary = viewModel.libraryDraftsSummary.value
+                if (liveSummary.hasDraftForTab(kind.tabIndex)) {
+                    resumeDraftForKind(kind)
+                }
+            }
+        }
+    }
+
+    val openRoutineEditor: (DailyRoutine?) -> Unit = { requested ->
+        val existing = libraryDrafts.routineDraft
+        when (resolveLibraryDraftOpenAction(existing?.editingRoutineId, existing?.hasUnsavedChanges() == true, requested?.id)) {
+            LibraryDraftConflictAction.OPEN_FRESH,
+            LibraryDraftConflictAction.RESUME_EXISTING -> {
+                openEditorKindName = LibraryDraftKind.ROUTINE.name
+                openEditorTargetId = requested?.id
+                openEditorNonce += 1
+            }
+            LibraryDraftConflictAction.PROMPT_CONFLICT -> {
+                val banner = existing?.toBannerItem()
+                pendingConflict = PendingLibraryConflict.RoutineConflict(
+                    existingTitle = banner?.title.orEmpty(),
+                    existingIsEdit = existing?.editingRoutineId != null,
+                    requestedRoutine = requested
+                )
+            }
+        }
+    }
+
+    val openComplexEditor: (AvailableBlock?) -> Unit = { requested ->
+        val existing = libraryDrafts.complexDraft
+        when (resolveLibraryDraftOpenAction(existing?.editingComplexId, existing?.hasUnsavedChanges() == true, requested?.id)) {
+            LibraryDraftConflictAction.OPEN_FRESH,
+            LibraryDraftConflictAction.RESUME_EXISTING -> {
+                openEditorKindName = LibraryDraftKind.COMPLEX.name
+                openEditorTargetId = requested?.id
+                openEditorNonce += 1
+            }
+            LibraryDraftConflictAction.PROMPT_CONFLICT -> {
+                val banner = existing?.toBannerItem()
+                pendingConflict = PendingLibraryConflict.ComplexConflict(
+                    existingTitle = banner?.title.orEmpty(),
+                    existingIsEdit = existing?.editingComplexId != null,
+                    requestedBlock = requested
+                )
+            }
+        }
+    }
+
+    val openExerciseEditor: (Exercise?) -> Unit = { requested ->
+        val existing = libraryDrafts.exerciseDraft
+        when (resolveLibraryDraftOpenAction(existing?.editingExerciseId, existing?.hasUnsavedChanges() == true, requested?.id)) {
+            LibraryDraftConflictAction.OPEN_FRESH,
+            LibraryDraftConflictAction.RESUME_EXISTING -> {
+                openEditorKindName = LibraryDraftKind.EXERCISE.name
+                openEditorTargetId = requested?.id
+                openEditorNonce += 1
+            }
+            LibraryDraftConflictAction.PROMPT_CONFLICT -> {
+                val banner = existing?.toBannerItem()
+                pendingConflict = PendingLibraryConflict.ExerciseConflict(
+                    existingTitle = banner?.title.orEmpty(),
+                    existingIsEdit = existing?.editingExerciseId != null,
+                    requestedExercise = requested
+                )
+            }
+        }
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showImportConfirm by remember { mutableStateOf(false) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
@@ -785,18 +980,9 @@ fun LibraryScreen(
         floatingActionButton = {
             FloatingActionButton(onClick = {
                 when (tab) {
-                    0 -> {
-                        editingDailyRoutine = null
-                        showDailyRoutineComposer = true
-                    }
-                    1 -> {
-                        editingAvailableBlock = null
-                        showQuickBlockSheet = true
-                    }
-                    else -> {
-                        editingExercise = null
-                        showExerciseEditor = true
-                    }
+                    0 -> openRoutineEditor(null)
+                    1 -> openComplexEditor(null)
+                    else -> openExerciseEditor(null)
                 }
             }) { Icon(Icons.Filled.Add, contentDescription = "Add") }
         }
@@ -805,7 +991,8 @@ fun LibraryScreen(
             val fontScale = LocalDensity.current.fontScale
             val tabCounts = listOf(dailyRoutines.size, availableBlocks.size, exercises.size)
             val renderTab: @Composable (Int, String) -> Unit = { index, label ->
-                val tabSemantics = formatLibraryTabContentDescription(index, tabCounts[index])
+                val tabHasDraft = libraryDraftsSummary.hasDraftForTab(index)
+                val tabSemantics = formatLibraryTabContentDescription(index, tabCounts[index], hasDraft = tabHasDraft)
                 Tab(
                     selected = tab == index,
                     onClick = { tab = index },
@@ -813,17 +1000,30 @@ fun LibraryScreen(
                         .heightIn(min = 48.dp)
                         .semantics { contentDescription = tabSemantics },
                     text = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = if (tab == index) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = if (tab == index) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (tabHasDraft) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
+                        }
                     }
                 )
             }
@@ -834,6 +1034,30 @@ fun LibraryScreen(
             } else {
                 TabRow(selectedTabIndex = tab) {
                     tabLabels.forEachIndexed { index, label -> renderTab(index, label) }
+                }
+            }
+            val currentTabBanner = libraryDraftsSummary.bannerForTab(tab)
+            var lastTabBanner by remember(tab) { mutableStateOf<LibraryDraftBannerItem?>(null) }
+            if (currentTabBanner != null) {
+                lastTabBanner = currentTabBanner
+            }
+            AnimatedVisibility(
+                visible = currentTabBanner != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                lastTabBanner?.let { banner ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        LibraryDraftBanner(
+                            item = banner,
+                            onResume = { resumeDraftForKind(banner.kind) },
+                            onRequestDiscard = { pendingBannerDiscard = banner }
+                        )
+                    }
                 }
             }
             when (tab) {
@@ -882,11 +1106,9 @@ fun LibraryScreen(
                                 DailyRoutineCard(
                                     routine = routine,
                                     lastDateFormatted = lastDateFormatted,
+                                    hasUnsavedDraft = libraryDraftsSummary.editingRoutineId == routine.id,
                                     onLogRoutine = { onLogRoutine(routine.id) },
-                                    onEdit = {
-                                        editingDailyRoutine = routine
-                                        showDailyRoutineComposer = true
-                                    },
+                                    onEdit = { openRoutineEditor(routine) },
                                     onDuplicate = { viewModel.duplicateDailyRoutine(routine) },
                                     onDelete = {
                                         viewModel.deleteDailyRoutine(routine)
@@ -955,11 +1177,9 @@ fun LibraryScreen(
                                 AvailableBlockCard(
                                     block = block,
                                     lastSessionSummary = lastSummary,
+                                    hasUnsavedDraft = libraryDraftsSummary.editingComplexId == block.id,
                                     onLogBlock = { onLogBlock(block.id) },
-                                    onEdit = {
-                                        editingAvailableBlock = block
-                                        showQuickBlockSheet = true
-                                    },
+                                    onEdit = { openComplexEditor(block) },
                                     onDuplicate = { viewModel.duplicateAvailableBlock(block) },
                                     onDelete = {
                                         viewModel.deleteAvailableBlock(block)
@@ -1027,7 +1247,8 @@ fun LibraryScreen(
                             items(filteredExercises, key = { it.id }) { ex ->
                                 CompactExerciseCard(
                                     exercise = ex,
-                                    onEdit = { editingExercise = ex; showExerciseEditor = true },
+                                    hasUnsavedDraft = libraryDraftsSummary.editingExerciseId == ex.id,
+                                    onEdit = { openExerciseEditor(ex) },
                                     onDelete = { viewModel.deleteExercise(ex) }
                                 )
                             }
@@ -1097,61 +1318,257 @@ fun LibraryScreen(
         )
     }
 
-    if (showExerciseEditor) {
-        ExerciseEditorDialog(
-            original = editingExercise,
-            onDismiss = { showExerciseEditor = false },
-            onSave = { ex -> viewModel.saveExercise(ex); showExerciseEditor = false }
-        )
+    val editorDemoMode = remember(openEditorKind, openEditorTargetId, openEditorNonce) { demoMode }
+    when (openEditorKind) {
+        LibraryDraftKind.EXERCISE -> {
+            val seed = remember(openEditorKind, openEditorTargetId, openEditorNonce) {
+                val parked = viewModel.libraryDrafts.value.exerciseDraft
+                if (parked != null && parked.editingExerciseId == openEditorTargetId) {
+                    parked
+                } else {
+                    ExerciseDraftSnapshot.fromExercise(
+                        openEditorTargetId?.let { id -> exercises.firstOrNull { it.id == id } }
+                    )
+                }
+            }
+            ExerciseEditorSheet(
+                sheetInstanceKey = "${openEditorTargetId ?: "new"}#$openEditorNonce#$editorDemoMode",
+                initialSeed = seed,
+                editorDemoMode = editorDemoMode,
+                onDraftChanged = { snap, expectedMode ->
+                    viewModel.updateExerciseDraft(snap, expectedDemoMode = expectedMode)
+                },
+                onFlushOnDispose = { snap, expectedMode ->
+                    viewModel.flushExerciseDraftNow(snap, expectedDemoMode = expectedMode)
+                },
+                onMinimize = { snap, expectedMode ->
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                    if (snap.hasUnsavedChanges()) {
+                        viewModel.flushExerciseDraftNow(snap, expectedDemoMode = expectedMode)
+                        showMinimizedDraftSnackbar(LibraryDraftKind.EXERCISE)
+                    } else {
+                        viewModel.clearExerciseDraft()
+                    }
+                },
+                onDiscard = {
+                    viewModel.clearExerciseDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                },
+                onSave = { name, category, metric, editingExerciseId ->
+                    val liveOriginal = editingExerciseId?.let { id ->
+                        exercises.firstOrNull { it.id == id }
+                    }
+                    val toSave = if (liveOriginal != null) {
+                        liveOriginal.copy(
+                            name = name.trim(),
+                            category = category,
+                            metricType = metric,
+                            unit = metric.defaultUnit,
+                            tracksRepMax = metric.tracksRepMax
+                        )
+                    } else {
+                        Exercise(
+                            id = 0L,
+                            name = name.trim(),
+                            category = category,
+                            metricType = metric,
+                            unit = metric.defaultUnit,
+                            tracksRepMax = metric.tracksRepMax
+                        )
+                    }
+                    viewModel.saveExercise(toSave)
+                    viewModel.clearExerciseDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                }
+            )
+        }
+
+        LibraryDraftKind.COMPLEX -> {
+            val seed = remember(openEditorKind, openEditorTargetId, openEditorNonce) {
+                val parked = viewModel.libraryDrafts.value.complexDraft
+                if (parked != null && parked.editingComplexId == openEditorTargetId) {
+                    parked
+                } else {
+                    ComplexDraftSnapshot.fromAvailableBlock(
+                        openEditorTargetId?.let { id -> availableBlocks.firstOrNull { it.id == id } }
+                    )
+                }
+            }
+            QuickCreateBlockSheet(
+                sheetInstanceKey = "${openEditorTargetId ?: "new"}#$openEditorNonce#$editorDemoMode",
+                initialSeed = seed,
+                editorDemoMode = editorDemoMode,
+                exercises = exercises,
+                onCreateExercise = { name, onCreated ->
+                    viewModel.getOrCreateExerciseForRoutine(
+                        name = name,
+                        category = ExerciseCategory.BARBELL,
+                        metricType = MetricType.WEIGHT,
+                        onCreated = onCreated
+                    )
+                },
+                onDraftChanged = { snap, expectedMode ->
+                    viewModel.updateComplexDraft(snap, expectedDemoMode = expectedMode)
+                },
+                onFlushOnDispose = { snap, expectedMode ->
+                    viewModel.flushComplexDraftNow(snap, expectedDemoMode = expectedMode)
+                },
+                onMinimize = { snap, expectedMode ->
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                    if (snap.hasUnsavedChanges()) {
+                        viewModel.flushComplexDraftNow(snap, expectedDemoMode = expectedMode)
+                        showMinimizedDraftSnackbar(LibraryDraftKind.COMPLEX)
+                    } else {
+                        viewModel.clearComplexDraft()
+                    }
+                },
+                onDiscard = {
+                    viewModel.clearComplexDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                },
+                onSave = { title, instructions, selectedExerciseIds, editingComplexId ->
+                    val liveOriginal = editingComplexId?.let { id ->
+                        availableBlocks.firstOrNull { it.id == id }
+                    }
+                    val resolvedExistingId = liveOriginal?.id ?: 0L
+                    val resolvedTrackedPrs = liveOriginal?.trackedPrs
+                        ?: seed.trackedPrs.map { TrackedPrSlot(it.movementId, it.movementName, it.rmReps) }
+                    viewModel.saveAvailableBlock(
+                        title = title,
+                        instructions = instructions,
+                        exerciseIds = selectedExerciseIds,
+                        existingId = resolvedExistingId,
+                        trackedPrs = resolvedTrackedPrs
+                    )
+                    viewModel.clearComplexDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                }
+            )
+        }
+
+        LibraryDraftKind.ROUTINE -> {
+            val seed = remember(openEditorKind, openEditorTargetId, openEditorNonce) {
+                val parked = viewModel.libraryDrafts.value.routineDraft
+                if (parked != null && parked.editingRoutineId == openEditorTargetId) {
+                    parked
+                } else {
+                    RoutineDraftSnapshot.fromDailyRoutine(
+                        openEditorTargetId?.let { id -> dailyRoutines.firstOrNull { it.id == id } }
+                    )
+                }
+            }
+            DailyRoutineComposerSheet(
+                sheetInstanceKey = "${openEditorTargetId ?: "new"}#$openEditorNonce#$editorDemoMode",
+                initialSeed = seed,
+                editorDemoMode = editorDemoMode,
+                availableBlocks = availableBlocks,
+                exercises = exercises,
+                onCreateExercise = { name, onCreated ->
+                    viewModel.getOrCreateExerciseForRoutine(
+                        name = name,
+                        category = ExerciseCategory.BARBELL,
+                        metricType = MetricType.WEIGHT,
+                        onCreated = onCreated
+                    )
+                },
+                onDraftChanged = { snap, expectedMode ->
+                    viewModel.updateRoutineDraft(snap, expectedDemoMode = expectedMode)
+                },
+                onFlushOnDispose = { snap, expectedMode ->
+                    viewModel.flushRoutineDraftNow(snap, expectedDemoMode = expectedMode)
+                },
+                onMinimize = { snap, expectedMode ->
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                    if (snap.hasUnsavedChanges()) {
+                        viewModel.flushRoutineDraftNow(snap, expectedDemoMode = expectedMode)
+                        showMinimizedDraftSnackbar(LibraryDraftKind.ROUTINE)
+                    } else {
+                        viewModel.clearRoutineDraft()
+                    }
+                },
+                onDiscard = {
+                    viewModel.clearRoutineDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                },
+                onSave = { title, notes, items, editingRoutineId ->
+                    val resolvedExistingId = editingRoutineId?.takeIf { id ->
+                        dailyRoutines.any { it.id == id }
+                    } ?: 0L
+                    viewModel.saveDailyRoutine(
+                        title = title,
+                        notes = notes,
+                        items = items,
+                        existingId = resolvedExistingId
+                    )
+                    viewModel.clearRoutineDraft()
+                    openEditorKindName = null
+                    openEditorTargetId = null
+                }
+            )
+        }
+
+        null -> Unit
     }
-    if (showQuickBlockSheet) {
-        QuickCreateBlockSheet(
-            original = editingAvailableBlock,
-            exercises = exercises,
-            onCreateExercise = { name, onCreated ->
-                viewModel.getOrCreateExerciseForRoutine(
-                    name = name,
-                    category = ExerciseCategory.BARBELL,
-                    metricType = MetricType.WEIGHT,
-                    onCreated = onCreated
-                )
-            },
-            onDismiss = { showQuickBlockSheet = false },
-            onSave = { title, instructions, selectedExerciseIds ->
-                viewModel.saveAvailableBlock(
-                    title = title,
-                    instructions = instructions,
-                    exerciseIds = selectedExerciseIds,
-                    existingId = editingAvailableBlock?.id ?: 0L,
-                    trackedPrs = editingAvailableBlock?.trackedPrs.orEmpty()
-                )
-                showQuickBlockSheet = false
+
+    pendingBannerDiscard?.let { discardItem ->
+        DiscardLibraryDraftDialog(
+            kind = discardItem.kind,
+            title = discardItem.title,
+            isEditMode = discardItem.isEditMode,
+            onDismiss = { pendingBannerDiscard = null },
+            onConfirmDiscard = {
+                pendingBannerDiscard = null
+                when (discardItem.kind) {
+                    LibraryDraftKind.ROUTINE -> viewModel.clearRoutineDraft()
+                    LibraryDraftKind.COMPLEX -> viewModel.clearComplexDraft()
+                    LibraryDraftKind.EXERCISE -> viewModel.clearExerciseDraft()
+                }
             }
         )
     }
-    if (showDailyRoutineComposer) {
-        DailyRoutineComposerSheet(
-            original = editingDailyRoutine,
-            availableBlocks = availableBlocks,
-            exercises = exercises,
-            onCreateExercise = { name, onCreated ->
-                viewModel.getOrCreateExerciseForRoutine(
-                    name = name,
-                    category = ExerciseCategory.BARBELL,
-                    metricType = MetricType.WEIGHT,
-                    onCreated = onCreated
-                )
+
+    pendingConflict?.let { conflict ->
+        LibraryDraftConflictDialog(
+            kind = conflict.kind,
+            existingTitle = conflict.existingTitle,
+            existingIsEdit = conflict.existingIsEdit,
+            requestedActionLabel = conflict.requestedActionLabel,
+            onResumeExisting = {
+                pendingConflict = null
+                resumeDraftForKind(conflict.kind)
             },
-            onDismiss = { showDailyRoutineComposer = false },
-            onSave = { title, notes, items ->
-                viewModel.saveDailyRoutine(
-                    title = title,
-                    notes = notes,
-                    items = items,
-                    existingId = editingDailyRoutine?.id ?: 0L
-                )
-                showDailyRoutineComposer = false
-            }
+            onReplace = {
+                pendingConflict = null
+                when (conflict) {
+                    is PendingLibraryConflict.RoutineConflict -> {
+                        viewModel.clearRoutineDraft()
+                        openEditorKindName = LibraryDraftKind.ROUTINE.name
+                        openEditorTargetId = conflict.requestedRoutine?.id
+                        openEditorNonce += 1
+                    }
+                    is PendingLibraryConflict.ComplexConflict -> {
+                        viewModel.clearComplexDraft()
+                        openEditorKindName = LibraryDraftKind.COMPLEX.name
+                        openEditorTargetId = conflict.requestedBlock?.id
+                        openEditorNonce += 1
+                    }
+                    is PendingLibraryConflict.ExerciseConflict -> {
+                        viewModel.clearExerciseDraft()
+                        openEditorKindName = LibraryDraftKind.EXERCISE.name
+                        openEditorTargetId = conflict.requestedExercise?.id
+                        openEditorNonce += 1
+                    }
+                }
+            },
+            onCancel = { pendingConflict = null }
         )
     }
     if (showImportConfirm) {
@@ -1188,7 +1605,116 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun CompactExerciseCard(exercise: Exercise, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun LibraryCardDraftPill(
+    label: String = "Draft"
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun LibrarySheetHeader(
+    title: String,
+    subtitle: String? = null,
+    isDirty: Boolean,
+    isEditMode: Boolean,
+    onRequestDiscard: () -> Unit,
+    onMinimize: () -> Unit
+) {
+    var showOverflow by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isDirty) {
+                    LibraryCardDraftPill(label = if (isEditMode) "Unsaved edit" else "Draft")
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isDirty) {
+                Box {
+                    IconButton(
+                        onClick = { showOverflow = true },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                    }
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = { showOverflow = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Discard draft") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showOverflow = false
+                                onRequestDiscard()
+                            }
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onMinimize,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Close")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactExerciseCard(
+    exercise: Exercise,
+    hasUnsavedDraft: Boolean = false,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
@@ -1218,12 +1744,22 @@ private fun CompactExerciseCard(exercise: Exercise, onEdit: () -> Unit, onDelete
 
             // Exercise Title & Details
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    exercise.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        exercise.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (hasUnsavedDraft) {
+                        LibraryCardDraftPill()
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1347,6 +1883,7 @@ internal fun groupRoutineBlocks(blocks: List<RoutineBlock>): List<RoutineBlockIt
 private fun DailyRoutineCard(
     routine: DailyRoutine,
     lastDateFormatted: String?,
+    hasUnsavedDraft: Boolean = false,
     onLogRoutine: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
@@ -1382,14 +1919,21 @@ private fun DailyRoutineCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = routine.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (hasUnsavedDraft) {
+                        LibraryCardDraftPill()
+                    }
+                    Text(
+                        text = routine.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 Button(
                     onClick = {
@@ -1602,22 +2146,32 @@ private fun DailyRoutineCard(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DailyRoutineComposerSheet(
-    original: DailyRoutine?,
+    sheetInstanceKey: String,
+    initialSeed: RoutineDraftSnapshot,
+    editorDemoMode: Boolean,
     availableBlocks: List<AvailableBlock>,
     exercises: List<Exercise>,
     onCreateExercise: (String, (Exercise) -> Unit) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (title: String, notes: String, items: List<DailyRoutineItem>) -> Unit
+    onDraftChanged: (RoutineDraftSnapshot, Boolean) -> Unit,
+    onFlushOnDispose: (RoutineDraftSnapshot, Boolean) -> Unit,
+    onMinimize: (RoutineDraftSnapshot, Boolean) -> Unit,
+    onDiscard: () -> Unit,
+    onSave: (title: String, notes: String, items: List<DailyRoutineItem>, editingRoutineId: Long?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val state = remember(original?.id) {
+    val scrollState = rememberScrollState()
+    var scrollRestored by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showDiscardDialog by remember(sheetInstanceKey) { mutableStateOf(false) }
+
+    val state = remember(sheetInstanceKey) {
         DailyRoutineComposerState(
-            initialTitle = original?.title.orEmpty(),
-            initialNotes = original?.notes.orEmpty(),
-            initialItems = original?.items.orEmpty()
+            initialTitle = initialSeed.title,
+            initialNotes = initialSeed.notes,
+            initialItems = initialSeed.items.map { it.toDailyRoutineItem(availableBlocks, exercises) }
         )
     }
-    var pickerMode by remember(original?.id) { mutableStateOf(RoutineComposerPickerMode.MAIN) }
+    var pickerMode by remember(sheetInstanceKey) { mutableStateOf(RoutineComposerPickerMode.MAIN) }
     var blockPickerQuery by remember { mutableStateOf("") }
     val pickedBlockIds = remember { mutableStateListOf<Long>() }
     var exercisePickerQuery by remember { mutableStateOf("") }
@@ -1630,6 +2184,55 @@ private fun DailyRoutineComposerSheet(
         (exercises + locallyCreatedExercises).distinctBy { it.id }
     }
 
+    LaunchedEffect(availableBlocks, allExercises) {
+        state.refreshResolvedReferences(availableBlocks, allExercises)
+    }
+
+    fun buildDraftSnapshot(): RoutineDraftSnapshot = initialSeed.copy(
+        title = state.title,
+        notes = state.notes,
+        items = state.items.map { it.item.toActiveSnapshot() },
+        scrollOffsetPx = if (scrollRestored) scrollState.value else initialSeed.scrollOffsetPx,
+        updatedAtEpochMillis = 0L
+    )
+
+    LaunchedEffect(sheetInstanceKey) {
+        val target = initialSeed.scrollOffsetPx
+        if (target > 0) {
+            withFrameNanos { }
+            scrollState.scrollTo(target.coerceAtMost(scrollState.maxValue))
+        }
+        scrollRestored = true
+    }
+
+    LaunchedEffect(sheetInstanceKey, editorDemoMode) {
+        snapshotFlow { buildDraftSnapshot() }
+            .distinctUntilChanged()
+            .collect { snap ->
+                if (!skipFlushOnDispose) {
+                    onDraftChanged(snap, editorDemoMode)
+                }
+            }
+    }
+
+    DisposableEffect(sheetInstanceKey, editorDemoMode) {
+        onDispose {
+            if (!skipFlushOnDispose) {
+                onFlushOnDispose(buildDraftSnapshot(), editorDemoMode)
+            }
+        }
+    }
+
+    val handleMinimize: () -> Unit = {
+        val snap = buildDraftSnapshot()
+        skipFlushOnDispose = true
+        onMinimize(snap, editorDemoMode)
+    }
+
+    val currentSnapshot = buildDraftSnapshot()
+    val isDirty = currentSnapshot.hasUnsavedChanges()
+    val isEditMode = initialSeed.editingRoutineId != null
+
     val blockBadgeBg = MaterialTheme.colorScheme.primaryContainer
     val blockBadgeText = MaterialTheme.colorScheme.onPrimaryContainer
     val exBadgeBg = MaterialTheme.colorScheme.secondaryContainer
@@ -1640,7 +2243,7 @@ private fun DailyRoutineComposerSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleMinimize,
         sheetState = sheetState
     ) {
         Column(
@@ -1654,37 +2257,21 @@ private fun DailyRoutineComposerSheet(
         ) {
             when (pickerMode) {
                 RoutineComposerPickerMode.MAIN -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (original == null) "New Daily Routine" else "Edit Daily Routine",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Combine reusable Complexes and standalone Exercises.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close")
-                        }
-                    }
+                    LibrarySheetHeader(
+                        title = if (isEditMode) "Edit Daily Routine" else "New Daily Routine",
+                        subtitle = "Combine reusable Complexes and standalone Exercises.",
+                        isDirty = isDirty,
+                        isEditMode = isEditMode,
+                        onRequestDiscard = { showDiscardDialog = true },
+                        onMinimize = handleMinimize
+                    )
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .heightIn(max = 460.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(scrollState),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedTextField(
@@ -2060,10 +2647,12 @@ private fun DailyRoutineComposerSheet(
                         onClick = {
                             state.attemptedSubmit = true
                             if (state.canSave) {
+                                skipFlushOnDispose = true
                                 onSave(
                                     state.title.trim(),
                                     state.notes.trim(),
-                                    state.toDailyRoutineItems()
+                                    state.toDailyRoutineItems(),
+                                    initialSeed.editingRoutineId
                                 )
                             }
                         },
@@ -2381,6 +2970,20 @@ private fun DailyRoutineComposerSheet(
             }
         }
     }
+
+    if (showDiscardDialog) {
+        DiscardLibraryDraftDialog(
+            kind = LibraryDraftKind.ROUTINE,
+            title = state.title.ifBlank { initialSeed.originalTitle },
+            isEditMode = isEditMode,
+            onDismiss = { showDiscardDialog = false },
+            onConfirmDiscard = {
+                showDiscardDialog = false
+                skipFlushOnDispose = true
+                onDiscard()
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2388,6 +2991,7 @@ private fun DailyRoutineComposerSheet(
 private fun AvailableBlockCard(
     block: AvailableBlock,
     lastSessionSummary: com.fractanomics.crosstraining.util.LastBlockSessionSummary?,
+    hasUnsavedDraft: Boolean = false,
     onLogBlock: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
@@ -2436,14 +3040,21 @@ private fun AvailableBlockCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = block.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (hasUnsavedDraft) {
+                        LibraryCardDraftPill()
+                    }
+                    Text(
+                        text = block.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 if (!shouldStackCompactActions(fontScale)) {
                     logComplexButton()
@@ -2591,35 +3202,97 @@ private fun AvailableBlockCard(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun QuickCreateBlockSheet(
-    original: AvailableBlock?,
+    sheetInstanceKey: String,
+    initialSeed: ComplexDraftSnapshot,
+    editorDemoMode: Boolean,
     exercises: List<Exercise>,
     onCreateExercise: (String, (Exercise) -> Unit) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (title: String, instructions: String, selectedExerciseIds: List<Long>) -> Unit
+    onDraftChanged: (ComplexDraftSnapshot, Boolean) -> Unit,
+    onFlushOnDispose: (ComplexDraftSnapshot, Boolean) -> Unit,
+    onMinimize: (ComplexDraftSnapshot, Boolean) -> Unit,
+    onDiscard: () -> Unit,
+    onSave: (title: String, instructions: String, selectedExerciseIds: List<Long>, editingComplexId: Long?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember(original?.id) { mutableStateOf(original?.title.orEmpty()) }
-    var instructions by remember(original?.id) { mutableStateOf(original?.instructions.orEmpty()) }
-    var movementQuery by remember(original?.id) { mutableStateOf("") }
-    var newMovementName by remember(original?.id) { mutableStateOf("") }
-    val selectedIds = remember(original?.id) {
+    val scrollState = rememberScrollState()
+    var scrollRestored by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showDiscardDialog by remember(sheetInstanceKey) { mutableStateOf(false) }
+
+    var title by remember(sheetInstanceKey) { mutableStateOf(initialSeed.title) }
+    var instructions by remember(sheetInstanceKey) { mutableStateOf(initialSeed.instructions) }
+    var movementQuery by remember(sheetInstanceKey) { mutableStateOf("") }
+    var newMovementName by remember(sheetInstanceKey) { mutableStateOf("") }
+    val selectedIds = remember(sheetInstanceKey) {
         mutableStateListOf<Long>().apply {
-            addAll(original?.exercises?.map { it.id }.orEmpty())
+            addAll(initialSeed.selectedExerciseIds)
         }
     }
-    var hasInteracted by remember(original?.id) { mutableStateOf(original != null) }
+    val locallyCreatedExercises = remember(sheetInstanceKey) { mutableStateListOf<Exercise>() }
+    var hasInteracted by remember(sheetInstanceKey) {
+        mutableStateOf(initialSeed.editingComplexId != null || initialSeed.hasUnsavedChanges())
+    }
     val canSave = canSaveComplexEditor(title, selectedIds.size)
     val validationError = complexEditorValidationError(title, selectedIds.size, hasInteracted)
 
-    val filteredMovements = remember(exercises, movementQuery) {
+    val allExercises = remember(exercises, locallyCreatedExercises.size) {
+        (exercises + locallyCreatedExercises).distinctBy { it.id }
+    }
+
+    val filteredMovements = remember(allExercises, movementQuery) {
         val needle = movementQuery.trim().lowercase()
-        val sorted = exercises.sortedBy { it.name.lowercase() }
+        val sorted = allExercises.sortedBy { it.name.lowercase() }
         if (needle.isEmpty()) sorted
         else sorted.filter { it.name.lowercase().contains(needle) }
     }
 
+    fun buildDraftSnapshot(): ComplexDraftSnapshot = initialSeed.copy(
+        title = title,
+        instructions = instructions,
+        selectedExerciseIds = selectedIds.toList(),
+        scrollOffsetPx = if (scrollRestored) scrollState.value else initialSeed.scrollOffsetPx,
+        updatedAtEpochMillis = 0L
+    )
+
+    LaunchedEffect(sheetInstanceKey) {
+        val target = initialSeed.scrollOffsetPx
+        if (target > 0) {
+            withFrameNanos { }
+            scrollState.scrollTo(target.coerceAtMost(scrollState.maxValue))
+        }
+        scrollRestored = true
+    }
+
+    LaunchedEffect(sheetInstanceKey, editorDemoMode) {
+        snapshotFlow { buildDraftSnapshot() }
+            .distinctUntilChanged()
+            .collect { snap ->
+                if (!skipFlushOnDispose) {
+                    onDraftChanged(snap, editorDemoMode)
+                }
+            }
+    }
+
+    DisposableEffect(sheetInstanceKey, editorDemoMode) {
+        onDispose {
+            if (!skipFlushOnDispose) {
+                onFlushOnDispose(buildDraftSnapshot(), editorDemoMode)
+            }
+        }
+    }
+
+    val handleMinimize: () -> Unit = {
+        val snap = buildDraftSnapshot()
+        skipFlushOnDispose = true
+        onMinimize(snap, editorDemoMode)
+    }
+
+    val currentSnapshot = buildDraftSnapshot()
+    val isDirty = currentSnapshot.hasUnsavedChanges()
+    val isEditMode = initialSeed.editingComplexId != null
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleMinimize,
         sheetState = sheetState
     ) {
         Column(
@@ -2628,111 +3301,125 @@ private fun QuickCreateBlockSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = if (original == null) "New Complex" else "Edit Complex",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+            LibrarySheetHeader(
+                title = if (isEditMode) "Edit Complex" else "New Complex",
+                isDirty = isDirty,
+                isEditMode = isEditMode,
+                onRequestDiscard = { showDiscardDialog = true },
+                onMinimize = handleMinimize
             )
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = {
-                    title = sanitizeComplexNameInput(it)
-                    hasInteracted = true
-                },
-                label = { Text("Complex Name") },
-                placeholder = { Text("e.g. Clean Complex") },
-                singleLine = false,
-                minLines = 1,
-                maxLines = 2,
-                isError = hasInteracted && title.trim().isEmpty(),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = instructions,
-                onValueChange = { instructions = it },
-                label = { Text("Instructions") },
-                placeholder = { Text("e.g. Every 90s x 6 sets: 1 Clean Pull + 1 Clean + 1 Jerk") },
-                minLines = 3,
-                maxLines = 6,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text(
-                text = "Exercises (${selectedIds.size} selected)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (hasInteracted && selectedIds.isEmpty()) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                }
-            )
-
-            OutlinedTextField(
-                value = movementQuery,
-                onValueChange = { movementQuery = it },
-                placeholder = { Text("Filter exercises...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                filteredMovements.forEach { ex ->
-                    val isSelected = ex.id in selectedIds
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            hasInteracted = true
-                            if (isSelected) selectedIds.remove(ex.id) else selectedIds.add(ex.id)
-                        },
-                        leadingIcon = if (isSelected) {
-                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                        label = { Text(ex.name) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
-                    value = newMovementName,
-                    onValueChange = { newMovementName = it },
-                    placeholder = { Text("New movement name") },
+                    value = title,
+                    onValueChange = {
+                        title = sanitizeComplexNameInput(it)
+                        hasInteracted = true
+                    },
+                    label = { Text("Complex Name") },
+                    placeholder = { Text("e.g. Clean Complex") },
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 2,
+                    isError = hasInteracted && title.trim().isEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = instructions,
+                    onValueChange = { instructions = it },
+                    label = { Text("Instructions") },
+                    placeholder = { Text("e.g. Every 90s x 6 sets: 1 Clean Pull + 1 Clean + 1 Jerk") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Exercises (${selectedIds.size} selected)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (hasInteracted && selectedIds.isEmpty()) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+
+                OutlinedTextField(
+                    value = movementQuery,
+                    onValueChange = { movementQuery = it },
+                    placeholder = { Text("Filter exercises...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
-                    enabled = newMovementName.trim().isNotEmpty(),
-                    onClick = {
-                        val nameToCreate = newMovementName.trim()
-                        newMovementName = ""
-                        onCreateExercise(nameToCreate) { created ->
-                            hasInteracted = true
-                            if (created.id !in selectedIds) {
-                                selectedIds.add(created.id)
-                            }
-                        }
-                    }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("+ Add")
+                    filteredMovements.forEach { ex ->
+                        val isSelected = ex.id in selectedIds
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                hasInteracted = true
+                                if (isSelected) selectedIds.remove(ex.id) else selectedIds.add(ex.id)
+                            },
+                            leadingIcon = if (isSelected) {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text(ex.name) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newMovementName,
+                        onValueChange = { newMovementName = it },
+                        placeholder = { Text("New movement name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        enabled = newMovementName.trim().isNotEmpty(),
+                        onClick = {
+                            val nameToCreate = newMovementName.trim()
+                            newMovementName = ""
+                            onCreateExercise(nameToCreate) { created ->
+                                hasInteracted = true
+                                if (locallyCreatedExercises.none { it.id == created.id }) {
+                                    locallyCreatedExercises.add(created)
+                                }
+                                if (created.id !in selectedIds) {
+                                    selectedIds.add(created.id)
+                                }
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("+ Add")
+                    }
                 }
             }
 
@@ -2745,38 +3432,45 @@ private fun QuickCreateBlockSheet(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Button(
+                enabled = canSave,
+                onClick = {
+                    hasInteracted = true
+                    if (canSave) {
+                        skipFlushOnDispose = true
+                        onSave(
+                            title.trim(),
+                            instructions.trim(),
+                            selectedIds.toList(),
+                            initialSeed.editingComplexId
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
             ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text("Cancel")
-                }
-                Button(
-                    enabled = canSave,
-                    onClick = {
-                        hasInteracted = true
-                        if (canSave) {
-                            onSave(
-                                title.trim(),
-                                instructions.trim(),
-                                selectedIds.toList()
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(if (original == null) "Create Complex" else "Save Complex")
-                }
+                Text(
+                    text = if (isEditMode) "Save Complex" else "Create Complex",
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        DiscardLibraryDraftDialog(
+            kind = LibraryDraftKind.COMPLEX,
+            title = title.ifBlank { initialSeed.originalTitle },
+            isEditMode = isEditMode,
+            onDismiss = { showDiscardDialog = false },
+            onConfirmDiscard = {
+                showDiscardDialog = false
+                skipFlushOnDispose = true
+                onDiscard()
+            }
+        )
     }
 }
 
@@ -2931,26 +3625,97 @@ private fun RoutineBlockCard(
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExerciseEditorDialog(
-    original: Exercise?,
-    onDismiss: () -> Unit,
-    onSave: (Exercise) -> Unit
+private fun ExerciseEditorSheet(
+    sheetInstanceKey: String,
+    initialSeed: ExerciseDraftSnapshot,
+    editorDemoMode: Boolean,
+    onDraftChanged: (ExerciseDraftSnapshot, Boolean) -> Unit,
+    onFlushOnDispose: (ExerciseDraftSnapshot, Boolean) -> Unit,
+    onMinimize: (ExerciseDraftSnapshot, Boolean) -> Unit,
+    onDiscard: () -> Unit,
+    onSave: (name: String, category: ExerciseCategory, metricType: MetricType, editingExerciseId: Long?) -> Unit
 ) {
-    var name by remember { mutableStateOf(original?.name ?: "") }
-    var category by remember { mutableStateOf(original?.category ?: ExerciseCategory.BARBELL) }
-    var metric by remember { mutableStateOf(original?.metricType ?: MetricType.WEIGHT) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showDiscardDialog by remember(sheetInstanceKey) { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (original == null) "New exercise" else "Edit exercise") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var name by remember(sheetInstanceKey) { mutableStateOf(initialSeed.name) }
+    var category by remember(sheetInstanceKey) { mutableStateOf(initialSeed.resolvedCategory()) }
+    var metric by remember(sheetInstanceKey) { mutableStateOf(initialSeed.resolvedMetricType()) }
+
+    fun buildDraftSnapshot(): ExerciseDraftSnapshot = initialSeed.copy(
+        name = name,
+        category = category.name,
+        metricType = metric.name,
+        updatedAtEpochMillis = 0L
+    )
+
+    LaunchedEffect(sheetInstanceKey, editorDemoMode) {
+        snapshotFlow { buildDraftSnapshot() }
+            .distinctUntilChanged()
+            .collect { snap ->
+                if (!skipFlushOnDispose) {
+                    onDraftChanged(snap, editorDemoMode)
+                }
+            }
+    }
+
+    DisposableEffect(sheetInstanceKey, editorDemoMode) {
+        onDispose {
+            if (!skipFlushOnDispose) {
+                onFlushOnDispose(buildDraftSnapshot(), editorDemoMode)
+            }
+        }
+    }
+
+    val handleMinimize: () -> Unit = {
+        val snap = buildDraftSnapshot()
+        skipFlushOnDispose = true
+        onMinimize(snap, editorDemoMode)
+    }
+
+    val currentSnapshot = buildDraftSnapshot()
+    val isDirty = currentSnapshot.hasUnsavedChanges()
+    val isEditMode = initialSeed.editingExerciseId != null
+
+    ModalBottomSheet(
+        onDismissRequest = handleMinimize,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            LibrarySheetHeader(
+                title = if (isEditMode) "Edit Exercise" else "New Exercise",
+                isDirty = isDirty,
+                isEditMode = isEditMode,
+                onRequestDiscard = { showDiscardDialog = true },
+                onMinimize = handleMinimize
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
+                    label = { Text("Exercise Name *") },
+                    placeholder = { Text("e.g. Front Squat") },
                     singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Dropdown(
@@ -2968,31 +3733,41 @@ private fun ExerciseEditorDialog(
                     onSelect = { metric = it }
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
+
+            Button(
+                enabled = name.trim().isNotEmpty(),
                 onClick = {
-                    onSave(
-                        (original ?: Exercise(
-                            name = "",
-                            category = category,
-                            metricType = metric,
-                            unit = metric.defaultUnit,
-                            tracksRepMax = metric.tracksRepMax
-                        )).copy(
-                            name = name.trim(),
-                            category = category,
-                            metricType = metric,
-                            unit = metric.defaultUnit,
-                            tracksRepMax = metric.tracksRepMax
-                        )
-                    )
-                }
-            ) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+                    if (name.trim().isNotEmpty()) {
+                        skipFlushOnDispose = true
+                        onSave(name.trim(), category, metric, initialSeed.editingExerciseId)
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = if (isEditMode) "Save Exercise" else "Create Exercise",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+
+    if (showDiscardDialog) {
+        DiscardLibraryDraftDialog(
+            kind = LibraryDraftKind.EXERCISE,
+            title = name.ifBlank { initialSeed.originalName },
+            isEditMode = isEditMode,
+            onDismiss = { showDiscardDialog = false },
+            onConfirmDiscard = {
+                showDiscardDialog = false
+                skipFlushOnDispose = true
+                onDiscard()
+            }
+        )
+    }
 }
 
 fun formatExerciseSequence(exNames: List<String>, repScheme: String): String {

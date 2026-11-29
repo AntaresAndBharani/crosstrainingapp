@@ -54,6 +54,12 @@ import com.fractanomics.crosstraining.data.ai.WorkoutEntityResolutionResult
 import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftCodec
 import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftSnapshot
 import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutSummary
+import com.fractanomics.crosstraining.ui.draft.ComplexDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.ExerciseDraftSnapshot
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftCodec
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftsSnapshot
+import com.fractanomics.crosstraining.ui.draft.LibraryDraftsSummary
+import com.fractanomics.crosstraining.ui.draft.RoutineDraftSnapshot
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
@@ -428,6 +434,145 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
 
     private var activeDraftPersistJob: Job? = null
 
+    private var realLibraryDraftsCache: LibraryDraftsSnapshot =
+        LibraryDraftCodec.decode(data.readLibraryDraftsJson(false)) ?: LibraryDraftsSnapshot()
+    private var demoLibraryDraftsCache: LibraryDraftsSnapshot =
+        LibraryDraftCodec.decode(data.readLibraryDraftsJson(true)) ?: LibraryDraftsSnapshot()
+
+    private val _libraryDrafts = MutableStateFlow(
+        if (data.demoMode.value) demoLibraryDraftsCache else realLibraryDraftsCache
+    )
+    val libraryDrafts: StateFlow<LibraryDraftsSnapshot> = _libraryDrafts.asStateFlow()
+
+    private val _libraryDraftsSummary = MutableStateFlow(_libraryDrafts.value.toSummary())
+    val libraryDraftsSummary: StateFlow<LibraryDraftsSummary> = _libraryDraftsSummary.asStateFlow()
+
+    private var libraryDraftsPersistJob: Job? = null
+
+    private fun setCurrentLibraryDraftsState(snapshot: LibraryDraftsSnapshot) {
+        val clean = snapshot.normalized()
+        _libraryDrafts.value = clean
+        _libraryDraftsSummary.value = clean.toSummary()
+    }
+
+    private fun setLibraryDraftsCacheForMode(isDemo: Boolean, snapshot: LibraryDraftsSnapshot) {
+        val clean = snapshot.normalized()
+        if (isDemo) demoLibraryDraftsCache = clean else realLibraryDraftsCache = clean
+    }
+
+    private fun getLibraryDraftsCacheForMode(isDemo: Boolean): LibraryDraftsSnapshot =
+        if (isDemo) demoLibraryDraftsCache else realLibraryDraftsCache
+
+    private fun LibraryDraftsSnapshot.withoutTimestamps(): LibraryDraftsSnapshot = copy(
+        routineDraft = routineDraft?.copy(updatedAtEpochMillis = 0L),
+        complexDraft = complexDraft?.copy(updatedAtEpochMillis = 0L),
+        exerciseDraft = exerciseDraft?.copy(updatedAtEpochMillis = 0L)
+    )
+
+    private fun applyLibraryDraftsUpdate(
+        expectedDemoMode: Boolean?,
+        immediateFlush: Boolean,
+        transform: (LibraryDraftsSnapshot, Long) -> LibraryDraftsSnapshot
+    ) {
+        val isDemo = data.demoMode.value
+        if (expectedDemoMode != null && expectedDemoMode != isDemo) return
+        val previous = getLibraryDraftsCacheForMode(isDemo).normalized()
+        val now = System.currentTimeMillis()
+        val next = transform(previous, now).normalized()
+        if (!immediateFlush &&
+            next.withoutTimestamps() == previous.withoutTimestamps() &&
+            (next.isEmpty() || libraryDraftsPersistJob?.isActive == true || data.readLibraryDraftsJson(isDemo) != null)
+        ) {
+            return
+        }
+        setLibraryDraftsCacheForMode(isDemo, next)
+        setCurrentLibraryDraftsState(next)
+        libraryDraftsPersistJob?.cancel()
+        if (next.isEmpty()) {
+            data.clearLibraryDraftsJson(isDemo)
+        } else if (immediateFlush) {
+            data.writeLibraryDraftsJson(isDemo, LibraryDraftCodec.encode(next))
+        } else {
+            libraryDraftsPersistJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(500L)
+                data.writeLibraryDraftsJson(isDemo, LibraryDraftCodec.encode(next))
+            }
+        }
+    }
+
+    fun updateRoutineDraft(snapshot: RoutineDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = false) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(routineDraft = clean)
+        }
+    }
+
+    fun flushRoutineDraftNow(snapshot: RoutineDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = true) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(routineDraft = clean)
+        }
+    }
+
+    fun clearRoutineDraft() {
+        applyLibraryDraftsUpdate(expectedDemoMode = null, immediateFlush = true) { current, _ ->
+            current.copy(routineDraft = null)
+        }
+    }
+
+    fun updateComplexDraft(snapshot: ComplexDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = false) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(complexDraft = clean)
+        }
+    }
+
+    fun flushComplexDraftNow(snapshot: ComplexDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = true) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(complexDraft = clean)
+        }
+    }
+
+    fun clearComplexDraft() {
+        applyLibraryDraftsUpdate(expectedDemoMode = null, immediateFlush = true) { current, _ ->
+            current.copy(complexDraft = null)
+        }
+    }
+
+    fun updateExerciseDraft(snapshot: ExerciseDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = false) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(exerciseDraft = clean)
+        }
+    }
+
+    fun flushExerciseDraftNow(snapshot: ExerciseDraftSnapshot, expectedDemoMode: Boolean? = null) {
+        applyLibraryDraftsUpdate(expectedDemoMode, immediateFlush = true) { current, now ->
+            val clean = snapshot.takeIf { it.hasUnsavedChanges() }?.copy(updatedAtEpochMillis = now)
+            current.copy(exerciseDraft = clean)
+        }
+    }
+
+    fun clearExerciseDraft() {
+        applyLibraryDraftsUpdate(expectedDemoMode = null, immediateFlush = true) { current, _ ->
+            current.copy(exerciseDraft = null)
+        }
+    }
+
+    fun flushLibraryDraftsNow() {
+        val isDemo = data.demoMode.value
+        libraryDraftsPersistJob?.cancel()
+        val current = getLibraryDraftsCacheForMode(isDemo).normalized()
+        setLibraryDraftsCacheForMode(isDemo, current)
+        setCurrentLibraryDraftsState(current)
+        if (current.isEmpty()) {
+            data.clearLibraryDraftsJson(isDemo)
+        } else {
+            data.writeLibraryDraftsJson(isDemo, LibraryDraftCodec.encode(current))
+        }
+    }
+
     private fun setCurrentWorkoutDraftState(snapshot: ActiveWorkoutDraftSnapshot?) {
         _activeWorkoutDraft.value = snapshot
         _activeWorkoutSummary.value = snapshot?.toSummary() ?: ActiveWorkoutSummary()
@@ -537,12 +682,22 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     fun setDemoMode(enabled: Boolean) = viewModelScope.launch {
         if (enabled == data.demoMode.value) return@launch
         flushActiveWorkoutDraftNow()
+        flushLibraryDraftsNow()
         data.setDemoMode(enabled)
         setCurrentWorkoutDraftState(getDraftCacheForMode(enabled))
+        setCurrentLibraryDraftsState(getLibraryDraftsCacheForMode(enabled))
         _activeWorkoutDraftRevision.value += 1
     }
 
-    fun resetDemoData() = viewModelScope.launch { data.resetDemoData() }
+    fun resetDemoData() = viewModelScope.launch {
+        data.resetDemoData()
+        demoLibraryDraftsCache = LibraryDraftsSnapshot()
+        data.clearLibraryDraftsJson(true)
+        if (data.demoMode.value) {
+            libraryDraftsPersistJob?.cancel()
+            setCurrentLibraryDraftsState(LibraryDraftsSnapshot())
+        }
+    }
 
     // --- Theme mode -------------------------------------------------------------
     val themeMode: StateFlow<com.fractanomics.crosstraining.ui.theme.AppThemeMode> = data.themeMode

@@ -221,6 +221,35 @@ open class DataModeManager(
         }
     }
 
+    private fun libraryDraftsKey(demoMode: Boolean): String =
+        if (demoMode) KEY_LIBRARY_DRAFTS_DEMO else KEY_LIBRARY_DRAFTS_REAL
+
+    /** Read serialized library drafts JSON isolated per [demoMode]. */
+    open fun readLibraryDraftsJson(demoMode: Boolean): String? {
+        val key = libraryDraftsKey(demoMode)
+        return prefs?.getString(key, null) ?: inMemoryDraftFallback[key]
+    }
+
+    /** Persist serialized library drafts JSON isolated per [demoMode]. */
+    open fun writeLibraryDraftsJson(demoMode: Boolean, payload: String) {
+        val key = libraryDraftsKey(demoMode)
+        if (prefs != null) {
+            prefs.edit().putString(key, payload).apply()
+        } else {
+            inMemoryDraftFallback[key] = payload
+        }
+    }
+
+    /** Clear serialized library drafts JSON for [demoMode]. */
+    open fun clearLibraryDraftsJson(demoMode: Boolean) {
+        val key = libraryDraftsKey(demoMode)
+        if (prefs != null) {
+            prefs.edit().remove(key).apply()
+        } else {
+            inMemoryDraftFallback.remove(key)
+        }
+    }
+
     private companion object {
         const val KEY_SEED_VERSION = "demoSeedVersion"
         const val KEY_THEME_MODE = "themeMode"
@@ -232,5 +261,7 @@ open class DataModeManager(
         const val KEY_REMEMBER_ME = "rememberMe"
         const val KEY_ACTIVE_WORKOUT_DRAFT_REAL = "active_workout_draft_real"
         const val KEY_ACTIVE_WORKOUT_DRAFT_DEMO = "active_workout_draft_demo"
+        const val KEY_LIBRARY_DRAFTS_REAL = "library_drafts_real"
+        const val KEY_LIBRARY_DRAFTS_DEMO = "library_drafts_demo"
     }
 }
