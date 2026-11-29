@@ -112,17 +112,18 @@ jobs:
           gh pr view "$PR_NUMBER" -R "$REPO" --json number,title,body,url,headRefName,baseRefName,comments > pr_meta.json
           gh pr diff "$PR_NUMBER" -R "$REPO" > pr_diff.txt
 
-      - name: Run PR Review & Auto-Fix (Claude Opus 5.5 High)
+      - name: Run PR Review & Auto-Fix (Claude Opus 5.5 High + Opus Advisor)
         if: steps.meta.outputs.skip != 'true' && steps.meta.outputs.merge_only != 'true'
         id: claude
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.ORCHESTRATION_PAT || secrets.GITHUB_TOKEN }}
+          settings: '{"advisorModel": "opus"}'
           prompt: |
             Read and follow all instructions in .github/workflows/prompts/pr-review.md.
-            Review the PR synchronously in the foreground (do not spawn subagents or background Bash tasks), automatically fix any code/test/script/doc issues you find in the working tree, and write your final output to pr_review_output.json in the repository root.
-          claude_args: '--model claude-opus-5-5 --effort high --permission-mode default --allowedTools "Read,Write,Edit,MultiEdit,Grep,Glob,Bash" --disallowedTools "Agent,Task"'
+            Review the PR synchronously in the foreground (do not spawn subagents or background Bash tasks), consult the server-side Opus advisor on complex architectural or blocking decisions, automatically fix any code/test/script/doc issues you find in the working tree, and write your final output to pr_review_output.json in the repository root.
+          claude_args: '--model claude-opus-5-5 --effort high --advisor opus --permission-mode default --allowedTools "Read,Write,Edit,MultiEdit,Grep,Glob,Bash" --disallowedTools "Agent,Task"'
           additional_permissions: |
             actions: read
 

@@ -80,8 +80,11 @@ Assert-True -Condition ($PrReviewText -match "steps\.meta\.outputs\.skip != 'tru
 Assert-True -Condition (-not ($PrReviewText -match 'setup-java|setup-gradle')) `
             -TestName "static: pr-review.yml stays lightweight without pre-installed JDK/Gradle steps"
 
-Assert-True -Condition ($PrReviewText -match 'uses:\s*anthropics/claude-code-action@v1' -and $PrReviewText -match '--model claude-opus-5-5 --effort high') `
-            -TestName "static: pr-review.yml runs Claude Opus 5.5 High via anthropics/claude-code-action@v1"
+Assert-True -Condition ($PrReviewText -match 'uses:\s*anthropics/claude-code-action@v1' -and $PrReviewText -match '--model claude-opus-5-5 --effort high --advisor opus') `
+            -TestName "static: pr-review.yml runs Claude Opus 5.5 High + Opus Advisor via anthropics/claude-code-action@v1"
+
+Assert-True -Condition ($PrReviewText -match "settings:\s*'.*advisorModel.*opus") `
+            -TestName "static: pr-review.yml configures settings advisorModel opus"
 
 Assert-True -Condition ($PrReviewText -match '--permission-mode default' -and $PrReviewText -match '--disallowedTools "Agent,Task"') `
             -TestName "static: pr-review.yml enforces --permission-mode default and --disallowedTools Agent,Task"
@@ -132,3 +135,6 @@ Assert-True -Condition ($PrReviewPromptText -match 'collectAsStateWithLifecycle'
 
 Assert-True -Condition ($PrReviewPromptText -match 'run_in_background' -and $PrReviewPromptText -match 'Agent') `
             -TestName "static: prompts/pr-review.md prohibits background Bash tasks and subagents in headless CI"
+
+Assert-True -Condition ($PrReviewPromptText -match 'Advisor Mode Guidance' -and $PrReviewPromptText -match '--advisor opus') `
+            -TestName "static: prompts/pr-review.md documents Opus advisor consultation guidance"
