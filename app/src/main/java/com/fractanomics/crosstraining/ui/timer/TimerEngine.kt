@@ -499,9 +499,12 @@ class TimerEngine(
      *
      * - If in [TimerPhase.FINISHED], rewinds to the final work round in a clean paused state (`isRunning = false`)
      *   for multi-round sessions (and EMOM/TABATA/DEATH_BY), keeping single-round AMRAP/TIME_CAP/REST a strict no-op.
+     *   Carry-forward remaining-rounds overrides are cleared so the final round restores the block's original baseline.
      * - If in [TimerPhase.IDLE], [TimerPhase.PREP], or [TimerPhase.TRANSITION], this is a strict no-op.
-     * - For [TimerMode.TABATA] in [TimerPhase.REST], reverts to [TimerPhase.WORK] of the same round.
-     * - Otherwise decrements `currentRound` if `> 1` and restores base duration for that round.
+     * - For [TimerMode.TABATA] in [TimerPhase.REST], reverts to [TimerPhase.WORK] of the same round using the carried
+     *   [TimerSnapshot.remainingRoundsDurationOverrideSeconds] (or the base work duration when none is set).
+     * - Otherwise decrements `currentRound` if `> 1` and re-enters that round at the carried remaining-rounds
+     *   work/rest overrides (or the base durations when none are set), preserving the active block's adjusted pace.
      */
     fun previousRound() {
         val current = _snapshot.value
