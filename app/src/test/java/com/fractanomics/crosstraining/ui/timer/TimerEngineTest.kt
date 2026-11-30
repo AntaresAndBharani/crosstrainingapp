@@ -336,4 +336,77 @@ class TimerEngineTest {
 
         engine.stop()
     }
+
+    @Test
+    fun `test previousRound preserves carry-forward override mid-block and clears when rewinding from FINISHED`() = kotlinx.coroutines.test.runTest {
+        val testDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+        val engine = TimerEngine(context = null, coroutineDispatcher = testDispatcher)
+
+        // 1. EMOM mid-block rewind preserves adjusted block pace
+        val emom = WorkoutTimerConfig(
+            mode = TimerMode.EMOM,
+            intervalSeconds = 180,
+            totalRounds = 5,
+            prepCountdownSeconds = 0
+        )
+        engine.configure(emom)
+        engine.start()
+        engine.skipRound() // R2
+        engine.setRemainingRoundsDuration(210)
+        engine.skipRound() // R3 (210s)
+        engine.skipRound() // R4 (210s)
+        assertEquals(4, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+
+        engine.previousRound() // Back to R3
+        val rewoundEmom = engine.snapshot.value
+        assertEquals(3, rewoundEmom.currentRound)
+        assertEquals(210, rewoundEmom.roundSecondsRemaining)
+        assertEquals(210, rewoundEmom.roundTotalSeconds)
+        assertEquals(210, rewoundEmom.remainingRoundsDurationOverrideSeconds)
+        assertEquals(3 * 210, rewoundEmom.totalSecondsRemaining)
+
+        // 2. TABATA REST -> WORK rewind preserves work/rest overrides; rewind from FINISHED restores original baseline
+        val tabata = WorkoutTimerConfig(
+            mode = TimerMode.TABATA,
+            workSeconds = 10,
+            restSeconds = 5,
+            totalRounds = 3,
+            prepCountdownSeconds = 0
+        )
+        engine.replaceTimer(tabata)
+        engine.setRemainingRoundsDuration(15)
+        engine.setRemainingRoundsRestDuration(8)
+        engine.skipRound() // R1 REST
+        engine.skipRound() // R2 WORK (15s, rest = 8s)
+        engine.skipRound() // R2 REST (8s)
+        assertEquals(TimerPhase.REST, engine.snapshot.value.phase)
+        assertEquals(2, engine.snapshot.value.currentRound)
+
+        engine.previousRound() // Revert to R2 WORK at 15s
+        val rewoundTabata = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, rewoundTabata.phase)
+        assertEquals(2, rewoundTabata.currentRound)
+        assertEquals(15, rewoundTabata.roundSecondsRemaining)
+        assertEquals(15, rewoundTabata.remainingRoundsDurationOverrideSeconds)
+        assertEquals(8, rewoundTabata.remainingRoundsRestOverrideSeconds)
+
+        // Finish block -> previousRound from FINISHED restores final round at original 10s/5s baseline
+        engine.skipRound() // R2 REST
+        engine.skipRound() // R3 WORK
+        engine.skipRound() // R3 REST
+        engine.skipRound() // FINISHED
+        assertEquals(TimerPhase.FINISHED, engine.snapshot.value.phase)
+
+        engine.previousRound()
+        val fromFinished = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, fromFinished.phase)
+        assertEquals(3, fromFinished.currentRound)
+        assertEquals(10, fromFinished.roundSecondsRemaining)
+        assertEquals(5, fromFinished.activeRoundRestSeconds)
+        assertEquals(null, fromFinished.remainingRoundsDurationOverrideSeconds)
+        assertEquals(null, fromFinished.remainingRoundsRestOverrideSeconds)
+
+        engine.stop()
+    }
 }

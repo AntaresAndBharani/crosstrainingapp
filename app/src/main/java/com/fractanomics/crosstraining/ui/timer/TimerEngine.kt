@@ -99,8 +99,8 @@ class TimerEngine(
         _snapshot.value = _snapshot.value.copy(
             queuedStages = sanitizedQueue,
             completedStagesCount = 0,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null
         )
         launchConfiguredStage()
     }
@@ -152,8 +152,8 @@ class TimerEngine(
             activeConfig = config,
             queuedStages = preservedQueue,
             completedStagesCount = preservedCompleted,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             totalSecondsElapsed = 0
         )
         launchConfiguredStage()
@@ -177,8 +177,8 @@ class TimerEngine(
                 totalRounds = current.totalRounds,
                 roundSecondsRemaining = sanitizedTransition,
                 activeRoundRestSeconds = 0,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 queuedStages = queued
             )
             _snapshot.value = current.copy(
@@ -188,8 +188,8 @@ class TimerEngine(
                 roundSecondsElapsed = 0,
                 roundTotalSeconds = sanitizedTransition,
                 activeRoundRestSeconds = 0,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 queuedStages = queued,
                 totalSecondsRemaining = totalRem
             )
@@ -221,9 +221,9 @@ class TimerEngine(
         val clampedTotal = newTotal.coerceIn(minAllowed, 999)
         config = config.copy(totalRounds = clampedTotal)
 
-        val keepOverrides = clampedTotal > current.currentRound && current.phase != TimerPhase.IDLE
-        val nextWorkOverride = if (keepOverrides) current.nextRoundOverrideSeconds else null
-        val nextRestOverride = if (keepOverrides) current.nextRoundRestOverrideSeconds else null
+        val keepOverrides = current.phase != TimerPhase.IDLE
+        val remainingWorkOverride = if (keepOverrides) current.remainingRoundsDurationOverrideSeconds else null
+        val remainingRestOverride = if (keepOverrides) current.remainingRoundsRestOverrideSeconds else null
 
         val recalculatedTotal = if (current.phase == TimerPhase.IDLE) {
             calculateTotalSecondsRemaining(
@@ -233,8 +233,8 @@ class TimerEngine(
                 totalRounds = clampedTotal,
                 roundSecondsRemaining = config.baseWorkDurationSeconds(),
                 activeRoundRestSeconds = config.baseRestDurationSeconds(),
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 queuedStages = current.queuedStages
             )
         } else {
@@ -245,8 +245,8 @@ class TimerEngine(
                 totalRounds = clampedTotal,
                 roundSecondsRemaining = current.roundSecondsRemaining,
                 activeRoundRestSeconds = current.activeRoundRestSeconds,
-                nextRoundOverrideSeconds = nextWorkOverride,
-                nextRoundRestOverrideSeconds = nextRestOverride,
+                remainingRoundsDurationOverrideSeconds = remainingWorkOverride,
+                remainingRoundsRestOverrideSeconds = remainingRestOverride,
                 queuedStages = current.queuedStages
             )
         }
@@ -254,50 +254,67 @@ class TimerEngine(
         _snapshot.value = current.copy(
             totalRounds = clampedTotal,
             activeConfig = config,
-            nextRoundOverrideSeconds = nextWorkOverride,
-            nextRoundRestOverrideSeconds = nextRestOverride,
+            remainingRoundsDurationOverrideSeconds = remainingWorkOverride,
+            remainingRoundsRestOverrideSeconds = remainingRestOverride,
             totalSecondsRemaining = recalculatedTotal
         )
     }
 
-    /** Adjusts the single-round work/duration override for round `currentRound + 1`. */
-    fun adjustNextRoundDuration(deltaSeconds: Int) {
+    /** Adjusts the carry-forward work/interval duration override for all remaining rounds `currentRound + 1..totalRounds`. */
+    fun adjustRemainingRoundsDuration(deltaSeconds: Int) {
         val current = _snapshot.value
-        if (!canEditNextRound(current)) return
-        val baseline = current.nextRoundOverrideSeconds ?: config.baseWorkDurationSeconds().coerceAtLeast(5)
-        setNextRoundDuration(baseline + deltaSeconds)
+        if (!canEditRemainingRounds(current)) return
+        val baseline = current.remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds().coerceAtLeast(5)
+        setRemainingRoundsDuration(baseline + deltaSeconds)
     }
 
-    /** Sets a single-round work/duration override for round `currentRound + 1`, clamped `>= 5s`. */
-    fun setNextRoundDuration(newSeconds: Int) {
+    /** Sets the carry-forward work/interval duration override for all remaining rounds `currentRound + 1..totalRounds`, clamped `>= 5s`. */
+    fun setRemainingRoundsDuration(newSeconds: Int) {
         val current = _snapshot.value
-        if (!canEditNextRound(current)) return
+        if (!canEditRemainingRounds(current)) return
         val clamped = newSeconds.coerceIn(5, 86400)
         val effectiveOverride = if (clamped == config.baseWorkDurationSeconds()) null else clamped
-        updateOverrides(effectiveOverride, current.nextRoundRestOverrideSeconds)
+        updateOverrides(effectiveOverride, current.remainingRoundsRestOverrideSeconds)
     }
 
-    /** Adjusts the single-round Tabata rest override for round `currentRound + 1`. */
-    fun adjustNextRoundRestDuration(deltaSeconds: Int) {
+    /** Adjusts the carry-forward Tabata rest duration override for all remaining rounds `currentRound + 1..totalRounds`. */
+    fun adjustRemainingRoundsRestDuration(deltaSeconds: Int) {
         val current = _snapshot.value
-        if (!canEditNextRound(current) || config.mode != TimerMode.TABATA) return
-        val baseline = current.nextRoundRestOverrideSeconds ?: config.baseRestDurationSeconds()
-        setNextRoundRestDuration(baseline + deltaSeconds)
+        if (!canEditRemainingRounds(current) || config.mode != TimerMode.TABATA) return
+        val baseline = current.remainingRoundsRestOverrideSeconds ?: config.baseRestDurationSeconds()
+        setRemainingRoundsRestDuration(baseline + deltaSeconds)
     }
 
-    /** Sets a single-round Tabata rest override for round `currentRound + 1`, clamped `>= 0s`. */
-    fun setNextRoundRestDuration(newSeconds: Int) {
+    /** Sets the carry-forward Tabata rest duration override for all remaining rounds `currentRound + 1..totalRounds`, clamped `>= 0s`. */
+    fun setRemainingRoundsRestDuration(newSeconds: Int) {
         val current = _snapshot.value
-        if (!canEditNextRound(current) || config.mode != TimerMode.TABATA) return
+        if (!canEditRemainingRounds(current) || config.mode != TimerMode.TABATA) return
         val clamped = newSeconds.coerceIn(0, 3600)
         val effectiveOverride = if (clamped == config.baseRestDurationSeconds()) null else clamped
-        updateOverrides(current.nextRoundOverrideSeconds, effectiveOverride)
+        updateOverrides(current.remainingRoundsDurationOverrideSeconds, effectiveOverride)
     }
 
-    /** Clears pending single-round overrides for `currentRound + 1`. */
-    fun clearNextRoundOverrides() {
+    /** Resets only the remaining-rounds work/interval override back to [config]'s baseline while preserving any rest override. */
+    fun resetRemainingRoundsDuration() {
         val current = _snapshot.value
-        if (current.nextRoundOverrideSeconds == null && current.nextRoundRestOverrideSeconds == null) return
+        if (current.phase !in setOf(TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST)) return
+        if (current.remainingRoundsDurationOverrideSeconds == null) return
+        updateOverrides(nextWork = null, nextRest = current.remainingRoundsRestOverrideSeconds)
+    }
+
+    /** Resets only the remaining-rounds Tabata rest override back to [config]'s baseline while preserving any work override. */
+    fun resetRemainingRoundsRestDuration() {
+        val current = _snapshot.value
+        if (current.phase !in setOf(TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST)) return
+        if (current.remainingRoundsRestOverrideSeconds == null) return
+        updateOverrides(nextWork = current.remainingRoundsDurationOverrideSeconds, nextRest = null)
+    }
+
+    /** Clears both pending carry-forward overrides for remaining rounds `currentRound + 1..totalRounds`. */
+    fun clearRemainingRoundsOverrides() {
+        val current = _snapshot.value
+        if (current.phase !in setOf(TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST)) return
+        if (current.remainingRoundsDurationOverrideSeconds == null && current.remainingRoundsRestOverrideSeconds == null) return
         updateOverrides(nextWork = null, nextRest = null)
     }
 
@@ -319,8 +336,8 @@ class TimerEngine(
             totalRounds = current.totalRounds,
             roundSecondsRemaining = current.roundSecondsRemaining,
             activeRoundRestSeconds = current.activeRoundRestSeconds,
-            nextRoundOverrideSeconds = current.nextRoundOverrideSeconds,
-            nextRoundRestOverrideSeconds = current.nextRoundRestOverrideSeconds,
+            remainingRoundsDurationOverrideSeconds = current.remainingRoundsDurationOverrideSeconds,
+            remainingRoundsRestOverrideSeconds = current.remainingRoundsRestOverrideSeconds,
             queuedStages = sanitized
         )
         _snapshot.value = current.copy(
@@ -359,8 +376,8 @@ class TimerEngine(
                     totalRounds = current.totalRounds,
                     roundSecondsRemaining = newRem,
                     activeRoundRestSeconds = 0,
-                    nextRoundOverrideSeconds = null,
-                    nextRoundRestOverrideSeconds = null,
+                    remainingRoundsDurationOverrideSeconds = null,
+                    remainingRoundsRestOverrideSeconds = null,
                     queuedStages = updatedList
                 )
                 _snapshot.value = current.copy(
@@ -441,8 +458,8 @@ class TimerEngine(
             totalRounds = current.totalRounds,
             roundSecondsRemaining = clamped,
             activeRoundRestSeconds = 0,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             queuedStages = updatedQueue
         )
         _snapshot.value = current.copy(
@@ -510,8 +527,8 @@ class TimerEngine(
                 totalRounds = finalRound,
                 roundSecondsRemaining = roundSecs,
                 activeRoundRestSeconds = restSecs,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 queuedStages = current.queuedStages
             )
             _snapshot.value = current.copy(
@@ -522,8 +539,8 @@ class TimerEngine(
                 roundSecondsElapsed = 0,
                 roundTotalSeconds = roundSecs,
                 activeRoundRestSeconds = restSecs,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 targetRepsCurrentRound = if (config.mode == TimerMode.DEATH_BY) finalRound else 1,
                 totalSecondsRemaining = remainingTotal
             )
@@ -531,7 +548,7 @@ class TimerEngine(
         }
 
         if (config.mode == TimerMode.TABATA && current.phase == TimerPhase.REST) {
-            val workSecs = config.baseWorkDurationSeconds()
+            val workSecs = (current.remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
             val restSecs = current.activeRoundRestSeconds.coerceAtLeast(0)
             val remainingTotal = calculateTotalSecondsRemaining(
                 config = config,
@@ -540,8 +557,8 @@ class TimerEngine(
                 totalRounds = current.totalRounds,
                 roundSecondsRemaining = workSecs,
                 activeRoundRestSeconds = restSecs,
-                nextRoundOverrideSeconds = current.nextRoundOverrideSeconds,
-                nextRoundRestOverrideSeconds = current.nextRoundRestOverrideSeconds,
+                remainingRoundsDurationOverrideSeconds = current.remainingRoundsDurationOverrideSeconds,
+                remainingRoundsRestOverrideSeconds = current.remainingRoundsRestOverrideSeconds,
                 queuedStages = current.queuedStages
             )
             _snapshot.value = current.copy(
@@ -563,8 +580,10 @@ class TimerEngine(
         if (current.currentRound <= 1) return
 
         val prevRound = current.currentRound - 1
-        val roundSecs = config.baseWorkDurationSeconds()
-        val restSecs = config.baseRestDurationSeconds()
+        val carriedWorkOverride = current.remainingRoundsDurationOverrideSeconds
+        val carriedRestOverride = current.remainingRoundsRestOverrideSeconds
+        val roundSecs = (carriedWorkOverride ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
+        val restSecs = (carriedRestOverride ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
         val remainingTotal = calculateTotalSecondsRemaining(
             config = config,
             phase = TimerPhase.WORK,
@@ -572,8 +591,8 @@ class TimerEngine(
             totalRounds = current.totalRounds,
             roundSecondsRemaining = roundSecs,
             activeRoundRestSeconds = restSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = carriedWorkOverride,
+            remainingRoundsRestOverrideSeconds = carriedRestOverride,
             queuedStages = current.queuedStages
         )
         _snapshot.value = current.copy(
@@ -583,8 +602,8 @@ class TimerEngine(
             roundSecondsElapsed = 0,
             roundTotalSeconds = roundSecs,
             activeRoundRestSeconds = restSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = carriedWorkOverride,
+            remainingRoundsRestOverrideSeconds = carriedRestOverride,
             targetRepsCurrentRound = if (config.mode == TimerMode.DEATH_BY) prevRound else 1,
             totalSecondsRemaining = remainingTotal
         )
@@ -611,8 +630,8 @@ class TimerEngine(
             mode = config.mode,
             activeConfig = config,
             activeRoundRestSeconds = config.baseRestDurationSeconds(),
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             queuedStages = queuedStages,
             completedStagesCount = completedCount
         )
@@ -627,7 +646,7 @@ class TimerEngine(
         }
     }
 
-    private fun canEditNextRound(current: TimerSnapshot): Boolean =
+    private fun canEditRemainingRounds(current: TimerSnapshot): Boolean =
         current.phase in setOf(TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST) &&
             current.currentRound < current.totalRounds
 
@@ -640,13 +659,13 @@ class TimerEngine(
             totalRounds = current.totalRounds,
             roundSecondsRemaining = current.roundSecondsRemaining,
             activeRoundRestSeconds = current.activeRoundRestSeconds,
-            nextRoundOverrideSeconds = nextWork,
-            nextRoundRestOverrideSeconds = nextRest,
+            remainingRoundsDurationOverrideSeconds = nextWork,
+            remainingRoundsRestOverrideSeconds = nextRest,
             queuedStages = current.queuedStages
         )
         _snapshot.value = current.copy(
-            nextRoundOverrideSeconds = nextWork,
-            nextRoundRestOverrideSeconds = nextRest,
+            remainingRoundsDurationOverrideSeconds = nextWork,
+            remainingRoundsRestOverrideSeconds = nextRest,
             totalSecondsRemaining = recalculatedTotal
         )
     }
@@ -661,8 +680,8 @@ class TimerEngine(
             totalRounds = config.totalRounds,
             roundSecondsRemaining = config.baseWorkDurationSeconds(),
             activeRoundRestSeconds = config.baseRestDurationSeconds(),
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             queuedStages = current.queuedStages
         )
         _snapshot.value = current.copy(
@@ -680,8 +699,8 @@ class TimerEngine(
             mode = config.mode,
             activeConfig = config,
             activeRoundRestSeconds = config.baseRestDurationSeconds(),
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null
         )
 
         while (prepLeft > 0) {
@@ -717,8 +736,8 @@ class TimerEngine(
             totalRounds = config.totalRounds,
             roundSecondsRemaining = roundSecs,
             activeRoundRestSeconds = restSecs,
-            nextRoundOverrideSeconds = current.nextRoundOverrideSeconds,
-            nextRoundRestOverrideSeconds = current.nextRoundRestOverrideSeconds,
+            remainingRoundsDurationOverrideSeconds = current.remainingRoundsDurationOverrideSeconds,
+            remainingRoundsRestOverrideSeconds = current.remainingRoundsRestOverrideSeconds,
             queuedStages = current.queuedStages
         )
 
@@ -809,8 +828,8 @@ class TimerEngine(
                     totalRounds = current.totalRounds,
                     roundSecondsRemaining = restSecs,
                     activeRoundRestSeconds = 0,
-                    nextRoundOverrideSeconds = current.nextRoundOverrideSeconds,
-                    nextRoundRestOverrideSeconds = current.nextRoundRestOverrideSeconds,
+                    remainingRoundsDurationOverrideSeconds = current.remainingRoundsDurationOverrideSeconds,
+                    remainingRoundsRestOverrideSeconds = current.remainingRoundsRestOverrideSeconds,
                     queuedStages = current.queuedStages
                 )
                 _snapshot.value = current.copy(
@@ -834,8 +853,10 @@ class TimerEngine(
 
     private fun advanceToNextWorkRound(current: TimerSnapshot, elapsedToCarry: Int) {
         val nextRound = current.currentRound + 1
-        val nextWorkSecs = (current.nextRoundOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
-        val nextRestSecs = (current.nextRoundRestOverrideSeconds ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
+        val carriedWorkOverride = current.remainingRoundsDurationOverrideSeconds
+        val carriedRestOverride = current.remainingRoundsRestOverrideSeconds
+        val nextWorkSecs = (carriedWorkOverride ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
+        val nextRestSecs = (carriedRestOverride ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
         val nextTargetReps = if (config.mode == TimerMode.DEATH_BY) nextRound else 1
         val totalRem = calculateTotalSecondsRemaining(
             config = config,
@@ -844,8 +865,8 @@ class TimerEngine(
             totalRounds = current.totalRounds,
             roundSecondsRemaining = nextWorkSecs,
             activeRoundRestSeconds = nextRestSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = carriedWorkOverride,
+            remainingRoundsRestOverrideSeconds = carriedRestOverride,
             queuedStages = current.queuedStages
         )
         _snapshot.value = current.copy(
@@ -855,8 +876,8 @@ class TimerEngine(
             roundSecondsElapsed = 0,
             roundTotalSeconds = nextWorkSecs,
             activeRoundRestSeconds = nextRestSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = carriedWorkOverride,
+            remainingRoundsRestOverrideSeconds = carriedRestOverride,
             targetRepsCurrentRound = nextTargetReps,
             totalSecondsElapsed = elapsedToCarry,
             totalSecondsRemaining = totalRem
@@ -879,8 +900,8 @@ class TimerEngine(
                 totalRounds = current.totalRounds,
                 roundSecondsRemaining = tSecs,
                 activeRoundRestSeconds = 0,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 queuedStages = current.queuedStages
             )
             _snapshot.value = current.copy(
@@ -889,8 +910,8 @@ class TimerEngine(
                 roundSecondsElapsed = 0,
                 roundTotalSeconds = tSecs,
                 activeRoundRestSeconds = 0,
-                nextRoundOverrideSeconds = null,
-                nextRoundRestOverrideSeconds = null,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
                 totalSecondsElapsed = elapsedToCarry,
                 totalSecondsRemaining = totalRem
             )
@@ -934,8 +955,8 @@ class TimerEngine(
             totalRounds = config.totalRounds,
             roundSecondsRemaining = roundSecs,
             activeRoundRestSeconds = restSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             queuedStages = newQueuedStages
         )
 
@@ -954,8 +975,8 @@ class TimerEngine(
             mode = config.mode,
             activeConfig = config,
             activeRoundRestSeconds = restSecs,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null,
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null,
             queuedStages = newQueuedStages,
             completedStagesCount = nextCompletedCount
         )
@@ -976,8 +997,8 @@ class TimerEngine(
             roundSecondsRemaining = 0,
             totalSecondsElapsed = totalElapsedOverride ?: current.totalSecondsElapsed,
             totalSecondsRemaining = 0,
-            nextRoundOverrideSeconds = null,
-            nextRoundRestOverrideSeconds = null
+            remainingRoundsDurationOverrideSeconds = null,
+            remainingRoundsRestOverrideSeconds = null
         )
         if (config.soundEnabled) {
             playBeep(high = true)
@@ -1051,8 +1072,8 @@ class TimerEngine(
             totalRounds: Int,
             roundSecondsRemaining: Int,
             activeRoundRestSeconds: Int,
-            nextRoundOverrideSeconds: Int?,
-            nextRoundRestOverrideSeconds: Int?,
+            remainingRoundsDurationOverrideSeconds: Int?,
+            remainingRoundsRestOverrideSeconds: Int?,
             queuedNextStage: QueuedTimerStage?
         ): Int = calculateTotalSecondsRemaining(
             config = config,
@@ -1061,14 +1082,14 @@ class TimerEngine(
             totalRounds = totalRounds,
             roundSecondsRemaining = roundSecondsRemaining,
             activeRoundRestSeconds = activeRoundRestSeconds,
-            nextRoundOverrideSeconds = nextRoundOverrideSeconds,
-            nextRoundRestOverrideSeconds = nextRoundRestOverrideSeconds,
+            remainingRoundsDurationOverrideSeconds = remainingRoundsDurationOverrideSeconds,
+            remainingRoundsRestOverrideSeconds = remainingRoundsRestOverrideSeconds,
             queuedStages = listOfNotNull(queuedNextStage)
         )
 
         /**
-         * Deterministically computes total seconds remaining across active round, single-round override (`R{c+1}`),
-         * remaining unmodified rounds (`R{c+2}..totalRounds`), and all [queuedStages] + transition countdowns.
+         * Deterministically computes total seconds remaining across the active round, carry-forward
+         * remaining-rounds overrides (`R{c+1}..totalRounds`), and all [queuedStages] + transition countdowns.
          * Excludes [WorkoutTimerConfig.prepCountdownSeconds] during [TimerPhase.PREP] / [TimerPhase.IDLE] for
          * backward compatibility with workout-clock assertions.
          */
@@ -1079,8 +1100,8 @@ class TimerEngine(
             totalRounds: Int,
             roundSecondsRemaining: Int,
             activeRoundRestSeconds: Int,
-            nextRoundOverrideSeconds: Int?,
-            nextRoundRestOverrideSeconds: Int?,
+            remainingRoundsDurationOverrideSeconds: Int?,
+            remainingRoundsRestOverrideSeconds: Int?,
             queuedStages: List<QueuedTimerStage>
         ): Int {
             if (phase == TimerPhase.FINISHED) return 0
@@ -1102,14 +1123,14 @@ class TimerEngine(
 
             fun futureAfter(roundIndex: Int): Int {
                 if (roundIndex >= safeRounds) return 0
-                val nextWork = (nextRoundOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(0)
-                val nextRest = if (config.mode == TimerMode.TABATA) {
-                    (nextRoundRestOverrideSeconds ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
+                val remainingCount = (safeRounds - roundIndex).coerceAtLeast(0)
+                val perRoundWork = (remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(0)
+                val perRoundRest = if (config.mode == TimerMode.TABATA) {
+                    (remainingRoundsRestOverrideSeconds ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
                 } else {
                     0
                 }
-                val afterNextCount = (safeRounds - (roundIndex + 1)).coerceAtLeast(0)
-                return nextWork + nextRest + afterNextCount * config.singleRoundTotalSeconds()
+                return remainingCount * (perRoundWork + perRoundRest)
             }
 
             val activeStageRemaining = when (phase) {
