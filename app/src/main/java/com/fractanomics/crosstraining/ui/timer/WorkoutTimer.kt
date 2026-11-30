@@ -206,8 +206,8 @@ data class TimerSnapshot(
     val mode: TimerMode = TimerMode.EMOM,
     val activeConfig: WorkoutTimerConfig = WorkoutTimerConfig(),
     val activeRoundRestSeconds: Int = 0,
-    val nextRoundOverrideSeconds: Int? = null,
-    val nextRoundRestOverrideSeconds: Int? = null,
+    val remainingRoundsDurationOverrideSeconds: Int? = null,
+    val remainingRoundsRestOverrideSeconds: Int? = null,
     val queuedStages: List<QueuedTimerStage> = emptyList(),
     val completedStagesCount: Int = 0
 ) {

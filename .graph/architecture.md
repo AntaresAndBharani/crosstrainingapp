@@ -697,10 +697,10 @@ Timing tokens appear in handwritten workout text, parsed markdown blocks, and ma
 ### 20. Multi-Mode Rewind Steering Pattern (`TimerEngine.previousRound()`)
 Athletes frequently need to repeat a round or correct a mistaken round advance:
 - `TimerEngine.previousRound()` provides deterministic rewind logic across all timer modes:
-  - **`EMOM`**: If `currentRound > 1`, decrements `currentRound` and resets interval clock to `intervalSeconds`.
-  - **`TABATA`**: Asymmetric phase reversal: if in `REST`, reverts to `WORK` of the same round with full `workSeconds`; if in `WORK` and `currentRound > 1`, decrements round to `WORK` of the previous round.
+  - **`EMOM`**: If `currentRound > 1`, decrements `currentRound` and resets interval clock to the carried remaining-rounds override (`remainingRoundsDurationOverrideSeconds`, SPEC-035) or `intervalSeconds` when none is set.
+  - **`TABATA`**: Asymmetric phase reversal: if in `REST`, reverts to `WORK` of the same round with the full carried work override (or `workSeconds`); if in `WORK` and `currentRound > 1`, decrements round to `WORK` of the previous round, retaining carried work/rest overrides.
   - **`DEATH_BY`**: Decrements `currentRound`, resets round clock to 60s, and synchronizes `targetRepsCurrentRound`.
-  - **`FINISHED`**: Resets state to `WORK` of the final round in a paused state (`isRunning = false`), allowing the athlete to resume and review.
+  - **`FINISHED`**: Resets state to `WORK` of the final round in a paused state (`isRunning = false`), clearing carry-forward overrides so the final round restores the block's original baseline, allowing the athlete to resume and review.
   - **Boundary Guards**: Safely no-ops on Round 1 in `WORK`, or during `IDLE`/`PREP` phases, and ignores single-round modes (`AMRAP`, `TIME_CAP`, `REST`).
 
 ---

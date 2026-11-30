@@ -1,20 +1,39 @@
 package com.fractanomics.crosstraining.ui.timer
 
-/** Pure UI state projection for live round & single-round next-round adjustments. */
+import androidx.compose.runtime.Immutable
+import kotlin.math.abs
+
+/** Pure UI state projection for live round & carry-forward remaining-sets adjustments. */
+@Immutable
 data class LiveAdjustmentUiState(
     val showRoundControls: Boolean = false,
     val canDecrementRounds: Boolean = false,
     val canIncrementRounds: Boolean = false,
-    val canEditNextRound: Boolean = false,
+    val canEditRemainingRounds: Boolean = false,
     val isLastRound: Boolean = false,
+    val nextRoundIndex: Int = 2,
+    val totalRounds: Int = 1,
+    val remainingRoundsCount: Int = 0,
     val stepSeconds: Int = 15,
-    val effectiveNextWorkSeconds: Int = 60,
-    val isNextWorkCustomized: Boolean = false,
-    val showTabataNextRestRow: Boolean = false,
-    val effectiveNextRestSeconds: Int = 0,
-    val isNextRestCustomized: Boolean = false,
+    val baseWorkSeconds: Int = 60,
+    val effectiveRemainingWorkSeconds: Int = 60,
+    val isRemainingWorkCustomized: Boolean = false,
+    val workDeltaFromBaseSeconds: Int = 0,
+    val showTabataRemainingRestRow: Boolean = false,
+    val baseRestSeconds: Int = 0,
+    val effectiveRemainingRestSeconds: Int = 0,
+    val isRemainingRestCustomized: Boolean = false,
+    val restDeltaFromBaseSeconds: Int = 0,
     val lastRoundHint: String? = null
-)
+) {
+    /** Compact range label (`"R4–R9"` for multiple remaining sets, `"R9"` for a single remaining set). */
+    val remainingRangeLabel: String
+        get() = if (nextRoundIndex < totalRounds) "R$nextRoundIndex–R$totalRounds" else "R$nextRoundIndex"
+
+    /** Screen-reader-friendly range text without typographic dash ambiguity. */
+    val remainingRangeSpokenLabel: String
+        get() = if (nextRoundIndex < totalRounds) "R$nextRoundIndex to R$totalRounds" else "R$nextRoundIndex"
+}
 
 /** Curated quick-start stage preset for [NextModeConfigSheet]. */
 data class TimerPresetSpec(
@@ -95,14 +114,23 @@ object ContinuousTimerUiResolver {
         }
     }
 
-    /** Formats compact editable duration labels (`0s`, `60s`, `75s`, `12:00`). */
+    /** Formats compact editable duration labels (`0s`, `60s`, `90s`, `02:00`, `03:15`, `03:30`). */
     fun formatDurationChip(seconds: Int): String {
         val clamped = seconds.coerceAtLeast(0)
         return when {
             clamped == 0 -> "0s"
-            clamped >= 120 && clamped % 60 == 0 -> formatClock(clamped)
+            clamped >= 120 -> formatClock(clamped)
             else -> "${clamped}s"
         }
+    }
+
+    /** Formats a signed baseline delta string (`+30s from 03:00`, `-15s from 03:00`), or `null` when unchanged. */
+    fun formatRemainingOverrideDelta(deltaSeconds: Int, baseSeconds: Int): String? {
+        if (deltaSeconds == 0) return null
+        val sign = if (deltaSeconds > 0) "+" else "-"
+        val absDelta = abs(deltaSeconds)
+        val formattedDelta = if (absDelta >= 120) formatClock(absDelta) else "${absDelta}s"
+        return "$sign$formattedDelta from ${formatDurationChip(baseSeconds)}"
     }
 
     /** Formats quick transition pills (`No wait`, `30s`, `60s`, `90s`, `2m`). */
@@ -236,7 +264,7 @@ object ContinuousTimerUiResolver {
             snapshot.completedStagesCount > 0 ||
             snapshot.phase == TimerPhase.TRANSITION
 
-    /** Computes live round and single-round Next Round adjustment controls availability. */
+    /** Computes live round and carry-forward Remaining Sets adjustment controls availability. */
     fun resolveLiveAdjustmentUiState(snapshot: TimerSnapshot): LiveAdjustmentUiState {
         val showRounds = snapshot.phase in setOf(TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST)
         if (!showRounds) {
@@ -244,9 +272,13 @@ object ContinuousTimerUiResolver {
         }
         val activeCfg = snapshot.activeConfig
         val isLastRound = snapshot.currentRound >= snapshot.totalRounds
-        val canEditNext = !isLastRound
-        val nextWork = snapshot.nextRoundOverrideSeconds ?: activeCfg.baseWorkDurationSeconds()
-        val nextRest = snapshot.nextRoundRestOverrideSeconds ?: activeCfg.baseRestDurationSeconds()
+        val canEditRemaining = !isLastRound
+        val baseWork = activeCfg.baseWorkDurationSeconds()
+        val effectiveWork = snapshot.remainingRoundsDurationOverrideSeconds ?: baseWork
+        val workDelta = effectiveWork - baseWork
+        val baseRest = activeCfg.baseRestDurationSeconds()
+        val effectiveRest = snapshot.remainingRoundsRestOverrideSeconds ?: baseRest
+        val restDelta = effectiveRest - baseRest
         val hint = if (isLastRound) {
             "Last round — tap + on Rounds to add R${snapshot.totalRounds + 1}"
         } else {
@@ -256,14 +288,21 @@ object ContinuousTimerUiResolver {
             showRoundControls = true,
             canDecrementRounds = snapshot.totalRounds > snapshot.currentRound,
             canIncrementRounds = snapshot.totalRounds < 999,
-            canEditNextRound = canEditNext,
+            canEditRemainingRounds = canEditRemaining,
             isLastRound = isLastRound,
+            nextRoundIndex = snapshot.currentRound + 1,
+            totalRounds = snapshot.totalRounds,
+            remainingRoundsCount = (snapshot.totalRounds - snapshot.currentRound).coerceAtLeast(0),
             stepSeconds = activeCfg.mode.liveStepSeconds,
-            effectiveNextWorkSeconds = nextWork,
-            isNextWorkCustomized = snapshot.nextRoundOverrideSeconds != null,
-            showTabataNextRestRow = canEditNext && activeCfg.mode == TimerMode.TABATA,
-            effectiveNextRestSeconds = nextRest,
-            isNextRestCustomized = snapshot.nextRoundRestOverrideSeconds != null,
+            baseWorkSeconds = baseWork,
+            effectiveRemainingWorkSeconds = effectiveWork,
+            isRemainingWorkCustomized = snapshot.remainingRoundsDurationOverrideSeconds != null,
+            workDeltaFromBaseSeconds = workDelta,
+            showTabataRemainingRestRow = canEditRemaining && activeCfg.mode == TimerMode.TABATA,
+            baseRestSeconds = baseRest,
+            effectiveRemainingRestSeconds = effectiveRest,
+            isRemainingRestCustomized = snapshot.remainingRoundsRestOverrideSeconds != null,
+            restDeltaFromBaseSeconds = restDelta,
             lastRoundHint = hint
         )
     }

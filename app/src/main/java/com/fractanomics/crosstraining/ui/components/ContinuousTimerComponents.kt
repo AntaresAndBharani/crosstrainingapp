@@ -3,7 +3,6 @@ package com.fractanomics.crosstraining.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1064,10 +1063,14 @@ fun DurationTapToTypeDialog(
     initialSeconds: Int,
     minSeconds: Int,
     maxSeconds: Int = 3600,
+    helperText: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
-    var typedSeconds by remember(initialSeconds) { mutableIntStateOf(initialSeconds.coerceIn(minSeconds, maxSeconds)) }
+    var typedSeconds by remember(initialSeconds, minSeconds, maxSeconds) {
+        mutableIntStateOf(initialSeconds.coerceIn(minSeconds, maxSeconds))
+    }
+    val clampedPreview = typedSeconds.coerceIn(minSeconds, maxSeconds)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1075,7 +1078,7 @@ fun DurationTapToTypeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Enter duration in seconds (minimum ${minSeconds}s).",
+                    text = helperText ?: "Enter duration in seconds (minimum ${minSeconds}s).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1087,12 +1090,20 @@ fun DurationTapToTypeDialog(
                     maxValue = maxSeconds,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (clampedPreview >= 60) {
+                    Text(
+                        text = "Preview: ${clampedPreview}s (${ContinuousTimerUiResolver.formatClock(clampedPreview)})",
+                        style = tabularStyle(MaterialTheme.typography.labelMedium),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(typedSeconds.coerceIn(minSeconds, maxSeconds))
+                    onConfirm(clampedPreview)
                     onDismiss()
                 },
                 modifier = Modifier.heightIn(min = 48.dp)
@@ -1183,6 +1194,8 @@ private data class NumericDialogTarget(
     val title: String,
     val initialSeconds: Int,
     val minSeconds: Int,
+    val maxSeconds: Int = 3600,
+    val helperText: String? = null,
     val onConfirm: (Int) -> Unit
 )
 
@@ -1473,6 +1486,11 @@ fun ActiveContinuousTimerCard(
                         stepSeconds = 15,
                         currentSeconds = snapshot.roundSecondsRemaining,
                         isCustomized = false,
+                        canDecrement = snapshot.roundSecondsRemaining > 0,
+                        canIncrement = snapshot.roundSecondsRemaining < 3600,
+                        decrementContentDescription = "Decrease transition clock by 15 seconds",
+                        incrementContentDescription = "Increase transition clock by 15 seconds",
+                        valueContentDescription = "Edit transition clock duration, currently ${ContinuousTimerUiResolver.formatDurationChip(snapshot.roundSecondsRemaining)}",
                         onDecrement = { timerEngine.adjustTransitionRemaining(-15) },
                         onIncrement = { timerEngine.adjustTransitionRemaining(15) },
                         onValueClick = {
@@ -1480,6 +1498,7 @@ fun ActiveContinuousTimerCard(
                                 title = "Edit Transition Remaining",
                                 initialSeconds = snapshot.roundSecondsRemaining,
                                 minSeconds = 0,
+                                maxSeconds = 3600,
                                 onConfirm = { secs -> timerEngine.setTransitionRemaining(secs) }
                             )
                         }
@@ -1497,12 +1516,28 @@ fun ActiveContinuousTimerCard(
                         Text("Add Stage to Queue", fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    // Live Rounds + Next-Round Single-Round Adjustment Panel
+                    // Live Rounds + Carry-Forward Remaining-Sets Adjustment Panel
                     val liveState = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(snapshot)
+                    val announceWorkChange: () -> Unit = {
+                        val updated = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(timerEngine.snapshot.value)
+                        val spokenTarget = when {
+                            updated.showTabataRemainingRestRow -> "Remaining work"
+                            updated.remainingRoundsCount <= 1 -> "Remaining set"
+                            else -> "Remaining sets"
+                        }
+                        val formatted = ContinuousTimerUiResolver.formatDurationChip(updated.effectiveRemainingWorkSeconds)
+                        liveAnnouncement = "$spokenTarget ${updated.remainingRangeSpokenLabel} updated to $formatted"
+                    }
+                    val announceRestChange: () -> Unit = {
+                        val updated = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(timerEngine.snapshot.value)
+                        val formatted = ContinuousTimerUiResolver.formatDurationChip(updated.effectiveRemainingRestSeconds)
+                        liveAnnouncement = "Remaining rest ${updated.remainingRangeSpokenLabel} updated to $formatted"
+                    }
+
                     if (liveState.showRoundControls) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1551,39 +1586,118 @@ fun ActiveContinuousTimerCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            } else if (liveState.canEditNextRound) {
-                                val nextRoundNum = snapshot.currentRound + 1
+                            } else if (liveState.canEditRemainingRounds) {
+                                val rangeLabel = liveState.remainingRangeLabel
+                                val rangeSpoken = liveState.remainingRangeSpokenLabel
+                                val isSingleRemaining = liveState.remainingRoundsCount <= 1
+                                val workRowLabel = when {
+                                    liveState.showTabataRemainingRestRow -> "Remaining Work ($rangeLabel)"
+                                    isSingleRemaining -> "Remaining Set ($rangeLabel)"
+                                    else -> "Remaining Sets ($rangeLabel)"
+                                }
+                                val workScopeNoun = when {
+                                    liveState.showTabataRemainingRestRow -> "remaining work"
+                                    isSingleRemaining -> "remaining set"
+                                    else -> "remaining sets"
+                                }
+                                val workDeltaLabel = ContinuousTimerUiResolver.formatRemainingOverrideDelta(
+                                    deltaSeconds = liveState.workDeltaFromBaseSeconds,
+                                    baseSeconds = liveState.baseWorkSeconds
+                                )
+                                val workFormatted = ContinuousTimerUiResolver.formatDurationChip(liveState.effectiveRemainingWorkSeconds)
+                                val workChipDesc = if (workDeltaLabel != null) {
+                                    "Edit $workScopeNoun $rangeSpoken duration, currently $workFormatted, $workDeltaLabel"
+                                } else {
+                                    "Edit $workScopeNoun $rangeSpoken duration, currently $workFormatted"
+                                }
+
                                 LiveStepperRow(
-                                    label = if (liveState.showTabataNextRestRow) "Next Work (R$nextRoundNum)" else "Next Round (R$nextRoundNum)",
+                                    label = workRowLabel,
                                     stepSeconds = liveState.stepSeconds,
-                                    currentSeconds = liveState.effectiveNextWorkSeconds,
-                                    isCustomized = liveState.isNextWorkCustomized,
-                                    onDecrement = { timerEngine.adjustNextRoundDuration(-liveState.stepSeconds) },
-                                    onIncrement = { timerEngine.adjustNextRoundDuration(liveState.stepSeconds) },
+                                    currentSeconds = liveState.effectiveRemainingWorkSeconds,
+                                    isCustomized = liveState.isRemainingWorkCustomized,
+                                    baselineDeltaLabel = workDeltaLabel,
+                                    onResetToBaseline = {
+                                        timerEngine.resetRemainingRoundsDuration()
+                                        announceWorkChange()
+                                    },
+                                    canDecrement = liveState.effectiveRemainingWorkSeconds > 5,
+                                    canIncrement = liveState.effectiveRemainingWorkSeconds < 86400,
+                                    decrementContentDescription = "Decrease $workScopeNoun by ${liveState.stepSeconds} seconds",
+                                    incrementContentDescription = "Increase $workScopeNoun by ${liveState.stepSeconds} seconds",
+                                    valueContentDescription = workChipDesc,
+                                    resetContentDescription = "Reset $workScopeNoun to ${ContinuousTimerUiResolver.formatDurationChip(liveState.baseWorkSeconds)}",
+                                    onDecrement = {
+                                        timerEngine.adjustRemainingRoundsDuration(-liveState.stepSeconds)
+                                        announceWorkChange()
+                                    },
+                                    onIncrement = {
+                                        timerEngine.adjustRemainingRoundsDuration(liveState.stepSeconds)
+                                        announceWorkChange()
+                                    },
                                     onValueClick = {
                                         dialogTarget = NumericDialogTarget(
-                                            title = "Next Round R$nextRoundNum Duration",
-                                            initialSeconds = liveState.effectiveNextWorkSeconds,
+                                            title = workRowLabel,
+                                            initialSeconds = liveState.effectiveRemainingWorkSeconds,
                                             minSeconds = 5,
-                                            onConfirm = { secs -> timerEngine.setNextRoundDuration(secs) }
+                                            maxSeconds = 86400,
+                                            helperText = "Applies to $workScopeNoun $rangeLabel (current set R${snapshot.currentRound} continues unchanged). Minimum 5s.",
+                                            onConfirm = { secs ->
+                                                timerEngine.setRemainingRoundsDuration(secs)
+                                                announceWorkChange()
+                                            }
                                         )
                                     }
                                 )
 
-                                if (liveState.showTabataNextRestRow) {
+                                if (liveState.showTabataRemainingRestRow) {
+                                    val restRowLabel = "Remaining Rest ($rangeLabel)"
+                                    val restDeltaLabel = ContinuousTimerUiResolver.formatRemainingOverrideDelta(
+                                        deltaSeconds = liveState.restDeltaFromBaseSeconds,
+                                        baseSeconds = liveState.baseRestSeconds
+                                    )
+                                    val restFormatted = ContinuousTimerUiResolver.formatDurationChip(liveState.effectiveRemainingRestSeconds)
+                                    val restChipDesc = if (restDeltaLabel != null) {
+                                        "Edit remaining rest $rangeSpoken duration, currently $restFormatted, $restDeltaLabel"
+                                    } else {
+                                        "Edit remaining rest $rangeSpoken duration, currently $restFormatted"
+                                    }
+
                                     LiveStepperRow(
-                                        label = "Next Rest (R$nextRoundNum)",
+                                        label = restRowLabel,
                                         stepSeconds = liveState.stepSeconds,
-                                        currentSeconds = liveState.effectiveNextRestSeconds,
-                                        isCustomized = liveState.isNextRestCustomized,
-                                        onDecrement = { timerEngine.adjustNextRoundRestDuration(-liveState.stepSeconds) },
-                                        onIncrement = { timerEngine.adjustNextRoundRestDuration(liveState.stepSeconds) },
+                                        currentSeconds = liveState.effectiveRemainingRestSeconds,
+                                        isCustomized = liveState.isRemainingRestCustomized,
+                                        baselineDeltaLabel = restDeltaLabel,
+                                        onResetToBaseline = {
+                                            timerEngine.resetRemainingRoundsRestDuration()
+                                            announceRestChange()
+                                        },
+                                        canDecrement = liveState.effectiveRemainingRestSeconds > 0,
+                                        canIncrement = liveState.effectiveRemainingRestSeconds < 3600,
+                                        decrementContentDescription = "Decrease remaining rest by ${liveState.stepSeconds} seconds",
+                                        incrementContentDescription = "Increase remaining rest by ${liveState.stepSeconds} seconds",
+                                        valueContentDescription = restChipDesc,
+                                        resetContentDescription = "Reset remaining rest to ${ContinuousTimerUiResolver.formatDurationChip(liveState.baseRestSeconds)}",
+                                        onDecrement = {
+                                            timerEngine.adjustRemainingRoundsRestDuration(-liveState.stepSeconds)
+                                            announceRestChange()
+                                        },
+                                        onIncrement = {
+                                            timerEngine.adjustRemainingRoundsRestDuration(liveState.stepSeconds)
+                                            announceRestChange()
+                                        },
                                         onValueClick = {
                                             dialogTarget = NumericDialogTarget(
-                                                title = "Next Rest R$nextRoundNum Duration",
-                                                initialSeconds = liveState.effectiveNextRestSeconds,
+                                                title = restRowLabel,
+                                                initialSeconds = liveState.effectiveRemainingRestSeconds,
                                                 minSeconds = 0,
-                                                onConfirm = { secs -> timerEngine.setNextRoundRestDuration(secs) }
+                                                maxSeconds = 3600,
+                                                helperText = "Applies to remaining rest $rangeLabel (current set R${snapshot.currentRound} continues unchanged). Minimum 0s (0s skips Rest).",
+                                                onConfirm = { secs ->
+                                                    timerEngine.setRemainingRoundsRestDuration(secs)
+                                                    announceRestChange()
+                                                }
                                             )
                                         }
                                     )
@@ -1725,6 +1839,8 @@ fun ActiveContinuousTimerCard(
             title = target.title,
             initialSeconds = target.initialSeconds,
             minSeconds = target.minSeconds,
+            maxSeconds = target.maxSeconds,
+            helperText = target.helperText,
             onDismiss = { dialogTarget = null },
             onConfirm = target.onConfirm
         )
@@ -1819,42 +1935,104 @@ private fun LiveStepperRow(
     isCustomized: Boolean,
     onDecrement: () -> Unit,
     onIncrement: () -> Unit,
-    onValueClick: () -> Unit
+    onValueClick: () -> Unit,
+    baselineDeltaLabel: String? = null,
+    onResetToBaseline: (() -> Unit)? = null,
+    canDecrement: Boolean = true,
+    canIncrement: Boolean = true,
+    decrementContentDescription: String = "Decrease $label by $stepSeconds seconds",
+    incrementContentDescription: String = "Increase $label by $stepSeconds seconds",
+    valueContentDescription: String = "Edit $label duration, currently ${ContinuousTimerUiResolver.formatDurationChip(currentSeconds)}",
+    resetContentDescription: String = "Reset $label to original duration"
 ) {
-    Row(
+    val chipContainer = if (isCustomized) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val chipContent = if (isCustomized) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val chipIconTint = if (isCustomized) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val chipBorder = if (isCustomized) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        null
+    }
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (isCustomized) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = "Custom single-round override",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    text = label,
+                    style = tabularStyle(MaterialTheme.typography.labelLarge),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
+                AnimatedVisibility(visible = isCustomized && !baselineDeltaLabel.isNullOrBlank()) {
+                    Text(
+                        text = baselineDeltaLabel.orEmpty(),
+                        style = tabularStyle(MaterialTheme.typography.labelSmall),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isCustomized && onResetToBaseline != null) {
+                TextButton(
+                    onClick = { onResetToBaseline?.invoke() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = resetContentDescription }
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilledTonalButton(
                 onClick = onDecrement,
-                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                enabled = canDecrement,
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = decrementContentDescription },
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
                 Text(
                     text = "-${stepSeconds}s",
-                    style = tabularStyle(MaterialTheme.typography.labelMedium),
+                    style = tabularStyle(MaterialTheme.typography.labelLarge),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false
@@ -1862,42 +2040,53 @@ private fun LiveStepperRow(
             }
 
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                onClick = onValueClick,
+                shape = RoundedCornerShape(10.dp),
+                color = chipContainer,
+                contentColor = chipContent,
+                border = chipBorder,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 60.dp, minHeight = 48.dp)
-                    .clickable(onClick = onValueClick)
+                    .weight(1.2f)
+                    .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = valueContentDescription
+                    }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = ContinuousTimerUiResolver.formatDurationChip(currentSeconds),
-                        style = tabularStyle(MaterialTheme.typography.labelLarge),
+                        style = tabularStyle(MaterialTheme.typography.titleMedium),
                         fontWeight = FontWeight.Bold,
+                        color = chipContent,
                         maxLines = 1,
                         softWrap = false
                     )
-                    Spacer(Modifier.width(3.dp))
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Filled.Edit,
-                        contentDescription = "Edit $label duration",
+                        contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = chipIconTint
                     )
                 }
             }
 
             FilledTonalButton(
                 onClick = onIncrement,
-                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                enabled = canIncrement,
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = incrementContentDescription },
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
                 Text(
                     text = "+${stepSeconds}s",
-                    style = tabularStyle(MaterialTheme.typography.labelMedium),
+                    style = tabularStyle(MaterialTheme.typography.labelLarge),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false

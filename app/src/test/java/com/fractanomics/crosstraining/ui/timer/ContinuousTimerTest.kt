@@ -183,59 +183,110 @@ class ContinuousTimerTest {
     }
 
     @Test
-    fun `group 4 - single-round Next Round overrides apply only to R(c+1) and Tabata 0s rest skips REST`() = runTest {
+    fun `group 4 - carry-forward Remaining Sets overrides persist across all remaining sets, accumulate sequentially, and Tabata 0s rest skips REST`() = runTest {
         val engine = createEngine()
 
-        // 4A: EMOM single-round override
-        val emom = WorkoutTimerConfig(
+        // 4A: User scenario — E3MOM 180s x 9 sets: +30s during Set 3 (210s for Sets 4..9), -15s during Set 6 (195s for Sets 7..9)
+        val e3mom = WorkoutTimerConfig(
             mode = TimerMode.EMOM,
-            intervalSeconds = 10,
-            totalRounds = 4,
+            intervalSeconds = 180,
+            totalRounds = 9,
             prepCountdownSeconds = 0
         )
-        engine.configure(emom)
+        engine.configure(e3mom)
         engine.start()
-        assertEquals(10, engine.snapshot.value.roundSecondsRemaining)
-
-        // Add +15s to R2 (so R2 = 25s); R1 stays at 10s, total remaining reflects +15s
-        engine.adjustNextRoundDuration(15)
-        assertEquals(25, engine.snapshot.value.nextRoundOverrideSeconds)
-        assertEquals(10 + 25 + 10 + 10, engine.snapshot.value.totalSecondsRemaining)
-
-        // Advance to R2 -> consumes override, R2 runs 25s, override cleared for R3!
-        tickSeconds(10)
-        assertEquals(2, engine.snapshot.value.currentRound)
-        assertEquals(25, engine.snapshot.value.roundSecondsRemaining)
-        assertEquals(25, engine.snapshot.value.roundTotalSeconds)
-        assertNull(engine.snapshot.value.nextRoundOverrideSeconds)
-
-        // Advance past R2 (25s) -> R3 uses base 10s!
-        tickSeconds(25)
+        tickSeconds(180 + 180) // Finish R1 and R2 -> enter R3
         assertEquals(3, engine.snapshot.value.currentRound)
-        assertEquals(10, engine.snapshot.value.roundSecondsRemaining)
-        assertEquals(10, engine.snapshot.value.roundTotalSeconds)
+        assertEquals(180, engine.snapshot.value.roundSecondsRemaining)
 
-        // Minimum floor >= 5s check on Next Round override
-        engine.setNextRoundDuration(1)
-        assertEquals(5, engine.snapshot.value.nextRoundOverrideSeconds)
+        tickSeconds(80) // 100s left in R3
+        assertEquals(100, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(100 + 6 * 180, engine.snapshot.value.totalSecondsRemaining)
 
-        // 4B: Tabata Next Work + 0s Next Rest override skips REST in R2 then reverts in R3
+        // Add +30s during Set 3 -> R3 stays untouched; R4..R9 become 210s (+180s total remaining)
+        engine.adjustRemainingRoundsDuration(30)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(100, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(180, engine.snapshot.value.roundTotalSeconds)
+        assertEquals(100 + 6 * 210, engine.snapshot.value.totalSecondsRemaining)
+
+        // Advance through R3 -> R4, R5, R6 all start at 210s while override persists
+        tickSeconds(100)
+        assertEquals(4, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(210, engine.snapshot.value.roundTotalSeconds)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        tickSeconds(210)
+        assertEquals(5, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        tickSeconds(210)
+        assertEquals(6, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        // During Set 6 (100s left), remove 15s -> R6 stays 210s, R7..R9 become 195s (-45s total remaining)
+        tickSeconds(110)
+        assertEquals(100, engine.snapshot.value.roundSecondsRemaining)
+        engine.adjustRemainingRoundsDuration(-15)
+        assertEquals(195, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(100, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(210, engine.snapshot.value.roundTotalSeconds)
+        assertEquals(100 + 3 * 195, engine.snapshot.value.totalSecondsRemaining)
+
+        // Advance through R6 -> R7, R8, R9 all start at 195s
+        tickSeconds(100)
+        assertEquals(7, engine.snapshot.value.currentRound)
+        assertEquals(195, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(195, engine.snapshot.value.roundTotalSeconds)
+
+        tickSeconds(195)
+        assertEquals(8, engine.snapshot.value.currentRound)
+        assertEquals(195, engine.snapshot.value.roundSecondsRemaining)
+
+        tickSeconds(195)
+        assertEquals(9, engine.snapshot.value.currentRound)
+        assertEquals(195, engine.snapshot.value.roundSecondsRemaining)
+
+        tickSeconds(195)
+        assertEquals(TimerPhase.FINISHED, engine.snapshot.value.phase)
+        assertNull(engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        // 4B: Baseline normalization, explicit reset, and 5s clamp check
+        engine.replaceTimer(WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 4, prepCountdownSeconds = 0))
+        engine.adjustRemainingRoundsDuration(15)
+        assertEquals(195, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        engine.adjustRemainingRoundsDuration(-15)
+        assertNull(engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        engine.setRemainingRoundsDuration(210)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        engine.resetRemainingRoundsDuration()
+        assertNull(engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(4 * 180, engine.snapshot.value.totalSecondsRemaining)
+
+        engine.setRemainingRoundsDuration(1)
+        assertEquals(5, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        // 4C: Tabata Work & Rest carry forward across R2..R4, 0s rest skips REST across remaining rounds, and independent rest reset
         val tabata = WorkoutTimerConfig(
             mode = TimerMode.TABATA,
             workSeconds = 10,
             restSeconds = 5,
-            totalRounds = 3,
+            totalRounds = 4,
             prepCountdownSeconds = 0
         )
         engine.replaceTimer(tabata)
         assertEquals(1, engine.snapshot.value.currentRound)
 
-        engine.setNextRoundDuration(12)
-        engine.setNextRoundRestDuration(0)
-        assertEquals(12, engine.snapshot.value.nextRoundOverrideSeconds)
-        assertEquals(0, engine.snapshot.value.nextRoundRestOverrideSeconds)
+        engine.setRemainingRoundsDuration(12)
+        engine.setRemainingRoundsRestDuration(0)
+        assertEquals(12, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(0, engine.snapshot.value.remainingRoundsRestOverrideSeconds)
 
-        // Complete R1 WORK (10s) -> R1 REST (5s) -> enters R2 WORK (12s, rest = 0s, overrides consumed)
+        // R1 keeps base 10s WORK + 5s REST -> enters R2 WORK (12s, rest = 0s)
         tickSeconds(10)
         assertEquals(TimerPhase.REST, engine.snapshot.value.phase)
         assertEquals(1, engine.snapshot.value.currentRound)
@@ -244,21 +295,36 @@ class ContinuousTimerTest {
         assertEquals(2, engine.snapshot.value.currentRound)
         assertEquals(12, engine.snapshot.value.roundSecondsRemaining)
         assertEquals(0, engine.snapshot.value.activeRoundRestSeconds)
-        assertNull(engine.snapshot.value.nextRoundOverrideSeconds)
-        assertNull(engine.snapshot.value.nextRoundRestOverrideSeconds)
 
-        // Complete R2 WORK (12s) -> skips R2 REST directly into R3 WORK (base 10s work, base 5s rest)
+        // Complete R2 WORK (12s) -> skips R2 REST directly into R3 WORK (12s, rest = 0s)
         tickSeconds(12)
         assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
         assertEquals(3, engine.snapshot.value.currentRound)
-        assertEquals(10, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(12, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(0, engine.snapshot.value.activeRoundRestSeconds)
+
+        // Reset only Rest override during R3 -> Work override (12s) stays, R4 gets base 5s REST while R3 skips REST
+        engine.resetRemainingRoundsRestDuration()
+        assertEquals(12, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertNull(engine.snapshot.value.remainingRoundsRestOverrideSeconds)
+
+        tickSeconds(12)
+        assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
+        assertEquals(4, engine.snapshot.value.currentRound)
+        assertEquals(12, engine.snapshot.value.roundSecondsRemaining)
         assertEquals(5, engine.snapshot.value.activeRoundRestSeconds)
+
+        tickSeconds(12)
+        assertEquals(TimerPhase.REST, engine.snapshot.value.phase)
+        assertEquals(5, engine.snapshot.value.roundSecondsRemaining)
+        tickSeconds(5)
+        assertEquals(TimerPhase.FINISHED, engine.snapshot.value.phase)
 
         engine.release()
     }
 
     @Test
-    fun `group 5 - all 6 modes support multi-round execution and adjustTotalRounds clamps and purges overrides`() = runTest {
+    fun `group 5 - all 6 modes support multi-round execution and adjustTotalRounds preserves carry-forward overrides`() = runTest {
         val engine = createEngine()
 
         // Verify AMRAP, TIME_CAP, DEATH_BY, REST, EMOM, TABATA all run multi-round sequentially
@@ -282,25 +348,38 @@ class ContinuousTimerTest {
             assertEquals("${cfg.mode} should finish after round 2", TimerPhase.FINISHED, engine.snapshot.value.phase)
         }
 
-        // Verify lower bound clamp >= currentRound AND purge overrides when shrunk down to currentRound
+        // Verify lower bound clamp >= currentRound AND retain carry-forward pace across shrink/re-expand and final-round +1
         engine.replaceTimer(
             WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 20, totalRounds = 3, prepCountdownSeconds = 0)
         )
         engine.skipRound() // Now at Round 2 of 3
         assertEquals(2, engine.snapshot.value.currentRound)
 
-        engine.setNextRoundDuration(35)
-        assertEquals(35, engine.snapshot.value.nextRoundOverrideSeconds)
+        engine.setRemainingRoundsDuration(35)
+        assertEquals(35, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
 
-        // Attempt to shrink below currentRound -> clamped to currentRound (2) AND purges R3 override
+        // Shrinking down to currentRound (2) preserves carry-forward pace so adding rounds back keeps 35s
         engine.setTotalRounds(1)
         assertEquals(2, engine.snapshot.value.totalRounds)
-        assertNull(engine.snapshot.value.nextRoundOverrideSeconds)
+        assertEquals(35, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
 
-        // Incrementing rounds back to 3 unlocks R3 starting clean at base duration (null override)
-        engine.adjustTotalRounds(1)
+        engine.adjustTotalRounds(1) // 2 -> 3
         assertEquals(3, engine.snapshot.value.totalRounds)
-        assertNull(engine.snapshot.value.nextRoundOverrideSeconds)
+        assertEquals(35, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(20 + 35, engine.snapshot.value.totalSecondsRemaining)
+
+        // Advance to final round 3 (runs 35s), then tap +1 on Rounds -> R4 inherits 35s
+        engine.skipRound()
+        assertEquals(3, engine.snapshot.value.currentRound)
+        assertEquals(35, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(35, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        engine.adjustTotalRounds(1) // 3 -> 4
+        assertEquals(4, engine.snapshot.value.totalRounds)
+        assertEquals(35 + 35, engine.snapshot.value.totalSecondsRemaining)
+        engine.skipRound()
+        assertEquals(4, engine.snapshot.value.currentRound)
+        assertEquals(35, engine.snapshot.value.roundSecondsRemaining)
 
         engine.release()
     }
@@ -381,8 +460,44 @@ class ContinuousTimerTest {
         val lastRoundUi = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(timeCapWorkSnap)
         assertTrue(lastRoundUi.showRoundControls)
         assertFalse(lastRoundUi.canDecrementRounds)
-        assertFalse(lastRoundUi.canEditNextRound)
+        assertFalse(lastRoundUi.canEditRemainingRounds)
         assertEquals("Last round — tap + on Rounds to add R2", lastRoundUi.lastRoundHint)
+
+        // Format chip & delta helpers + multi-round Remaining Sets projection
+        assertEquals("0s", ContinuousTimerUiResolver.formatDurationChip(0))
+        assertEquals("60s", ContinuousTimerUiResolver.formatDurationChip(60))
+        assertEquals("90s", ContinuousTimerUiResolver.formatDurationChip(90))
+        assertEquals("02:00", ContinuousTimerUiResolver.formatDurationChip(120))
+        assertEquals("03:00", ContinuousTimerUiResolver.formatDurationChip(180))
+        assertEquals("03:15", ContinuousTimerUiResolver.formatDurationChip(195))
+        assertEquals("03:30", ContinuousTimerUiResolver.formatDurationChip(210))
+        assertEquals("+30s from 03:00", ContinuousTimerUiResolver.formatRemainingOverrideDelta(30, 180))
+        assertEquals("-15s from 03:00", ContinuousTimerUiResolver.formatRemainingOverrideDelta(-15, 180))
+        assertNull(ContinuousTimerUiResolver.formatRemainingOverrideDelta(0, 180))
+
+        val e3momSnapR3 = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            mode = TimerMode.EMOM,
+            isRunning = true,
+            currentRound = 3,
+            totalRounds = 9,
+            roundSecondsRemaining = 120,
+            roundTotalSeconds = 180,
+            activeConfig = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 9),
+            remainingRoundsDurationOverrideSeconds = 210
+        )
+        val e3momUiR3 = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(e3momSnapR3)
+        assertTrue(e3momUiR3.canEditRemainingRounds)
+        assertEquals("R4–R9", e3momUiR3.remainingRangeLabel)
+        assertEquals("R4 to R9", e3momUiR3.remainingRangeSpokenLabel)
+        assertEquals(6, e3momUiR3.remainingRoundsCount)
+        assertEquals(210, e3momUiR3.effectiveRemainingWorkSeconds)
+        assertEquals(30, e3momUiR3.workDeltaFromBaseSeconds)
+        assertTrue(e3momUiR3.isRemainingWorkCustomized)
+
+        val e3momUiR8 = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(e3momSnapR3.copy(currentRound = 8))
+        assertEquals("R9", e3momUiR8.remainingRangeLabel)
+        assertEquals(1, e3momUiR8.remainingRoundsCount)
 
         // With queued next stage on last round, Skip label becomes "Next Stage" and reset requires confirmation
         val queuedStage = QueuedTimerStage(WorkoutTimerConfig(mode = TimerMode.AMRAP, targetMinutes = 5), transitionSeconds = 60)
@@ -691,6 +806,85 @@ class ContinuousTimerTest {
         assertFalse(block1Snap.activeConfig.isWarmupStage)
         assertEquals("Work", ContinuousTimerUiResolver.resolvePhaseBadgeLabel(block1Snap.phase, block1Snap.activeConfig.isWarmupStage))
         assertEquals("Block 2 of 3 • Front Squat", ContinuousTimerUiResolver.formatStagePositionHeader(block1Snap))
+
+        engine.release()
+    }
+
+    @Test
+    fun `group 13 - carry-forward overrides isolate across queued stages, support PREP, and clear on restartCurrentStage`() = runTest {
+        val engine = createEngine()
+
+        val block1 = WorkoutTimerConfig(
+            mode = TimerMode.EMOM,
+            intervalSeconds = 180,
+            totalRounds = 3,
+            prepCountdownSeconds = 5,
+            workoutLabel = "Block 1"
+        )
+        val block2 = QueuedTimerStage(
+            config = WorkoutTimerConfig(
+                mode = TimerMode.EMOM,
+                intervalSeconds = 180,
+                totalRounds = 2,
+                prepCountdownSeconds = 0,
+                workoutLabel = "Block 2"
+            ),
+            transitionSeconds = 60,
+            id = "stage-2"
+        )
+
+        engine.configureQueue(block1, listOf(block2))
+        engine.start()
+        assertEquals(TimerPhase.PREP, engine.snapshot.value.phase)
+
+        // Adjust during PREP -> R1 keeps baseline 180s while R2..R3 run at 210s; Block 2 remains 2 x 180s
+        engine.adjustRemainingRoundsDuration(30)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+        assertEquals(180 + 2 * 210 + 60 + 2 * 180, engine.snapshot.value.totalSecondsRemaining)
+
+        tickSeconds(5) // PREP completes -> R1 WORK at 180s
+        assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
+        assertEquals(1, engine.snapshot.value.currentRound)
+        assertEquals(180, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(210, engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        tickSeconds(180) // R2 starts at 210s
+        assertEquals(2, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+
+        tickSeconds(210) // R3 starts at 210s
+        assertEquals(3, engine.snapshot.value.currentRound)
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+
+        // Block 1 ends -> enters TRANSITION with overrides cleared -> Block 2 runs clean at 180s
+        tickSeconds(210)
+        assertEquals(TimerPhase.TRANSITION, engine.snapshot.value.phase)
+        assertNull(engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        tickSeconds(60)
+        assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
+        assertEquals("Block 2", engine.snapshot.value.workoutLabel)
+        assertEquals(1, engine.snapshot.value.currentRound)
+        assertEquals(180, engine.snapshot.value.roundSecondsRemaining)
+        assertNull(engine.snapshot.value.remainingRoundsDurationOverrideSeconds)
+
+        tickSeconds(180)
+        assertEquals(2, engine.snapshot.value.currentRound)
+        assertEquals(180, engine.snapshot.value.roundSecondsRemaining)
+
+        // Verify restartCurrentStage restores original baseline (null override) while keeping queued stages
+        engine.replaceTimerQueue(block1.copy(prepCountdownSeconds = 0), listOf(block2))
+        engine.setRemainingRoundsDuration(210)
+        engine.skipRound() // R2 at 210s
+        assertEquals(210, engine.snapshot.value.roundSecondsRemaining)
+        engine.restartCurrentStage()
+
+        val restarted = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, restarted.phase)
+        assertEquals(1, restarted.currentRound)
+        assertEquals(180, restarted.roundSecondsRemaining)
+        assertNull(restarted.remainingRoundsDurationOverrideSeconds)
+        assertEquals("stage-2", restarted.queuedStages.single().id)
 
         engine.release()
     }
