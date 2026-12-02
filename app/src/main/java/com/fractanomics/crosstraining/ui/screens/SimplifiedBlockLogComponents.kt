@@ -29,6 +29,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
@@ -1994,6 +1996,11 @@ internal fun SimplifiedBlockLogCard(
     itemNumber: Int? = null,
     isTimerActive: Boolean = false,
     isTimerUpNext: Boolean = false,
+    showReorderControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -2010,6 +2017,11 @@ internal fun SimplifiedBlockLogCard(
             itemNumber = itemNumber,
             isTimerActive = isTimerActive,
             isTimerUpNext = isTimerUpNext,
+            showReorderControls = showReorderControls,
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
+            onMoveUp = onMoveUp,
+            onMoveDown = onMoveDown,
             onShowUndoSnackbar = onShowUndoSnackbar,
             modifier = modifier
         )
@@ -2019,9 +2031,10 @@ internal fun SimplifiedBlockLogCard(
     val evaluatedChips = blockState.evaluatePrChips(exercises, repMaxes)
     val isDark = isAppDarkTheme()
     val blockAccent = MaterialTheme.colorScheme.primary
+    val blockTitle = blockState.block.title.ifBlank { "Untitled Complex" }
     val headerText = buildString {
         if (itemNumber != null) append("$itemNumber  ")
-        append("COMPLEX: ${blockState.block.title.ifBlank { "Untitled Complex" }}")
+        append("COMPLEX: $blockTitle")
     }
     val cardShape = RoundedCornerShape(16.dp)
     val timerBorder = timerHighlightBorderOrNull(isTimerActive = isTimerActive, isTimerUpNext = isTimerUpNext)
@@ -2052,7 +2065,14 @@ internal fun SimplifiedBlockLogCard(
                 timerContentDesc = "Start timer for ${blockState.block.title}",
                 removeContentDesc = "Remove complex ${blockState.block.title}",
                 onLaunchTimer = onLaunchTimer,
-                onRemove = onRemoveBlock
+                onRemove = onRemoveBlock,
+                showReorderControls = showReorderControls,
+                canMoveUp = canMoveUp,
+                canMoveDown = canMoveDown,
+                moveUpContentDesc = "Move complex $blockTitle up",
+                moveDownContentDesc = "Move complex $blockTitle down",
+                onMoveUp = onMoveUp,
+                onMoveDown = onMoveDown
             )
 
             // Prescription Banner
@@ -2106,6 +2126,11 @@ internal fun SimplifiedExerciseLogCard(
     itemNumber: Int? = null,
     isTimerActive: Boolean = false,
     isTimerUpNext: Boolean = false,
+    showReorderControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val evaluatedChips = blockState.evaluatePrChips(exercises, repMaxes)
@@ -2147,7 +2172,14 @@ internal fun SimplifiedExerciseLogCard(
                 timerContentDesc = "Start timer for $exerciseTitle",
                 removeContentDesc = "Remove exercise $exerciseTitle",
                 onLaunchTimer = onLaunchTimer,
-                onRemove = onRemoveBlock
+                onRemove = onRemoveBlock,
+                showReorderControls = showReorderControls,
+                canMoveUp = canMoveUp,
+                canMoveDown = canMoveDown,
+                moveUpContentDesc = "Move exercise $exerciseTitle up",
+                moveDownContentDesc = "Move exercise $exerciseTitle down",
+                onMoveUp = onMoveUp,
+                onMoveDown = onMoveDown
             )
 
             // Optional Routine Note banner
@@ -2249,44 +2281,133 @@ internal fun SessionItemHeaderRow(
     timerContentDesc: String,
     removeContentDesc: String,
     onLaunchTimer: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    showReorderControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    moveUpContentDesc: String = "Move up",
+    moveDownContentDesc: String = "Move down",
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {}
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = titleColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onLaunchTimer,
-                modifier = Modifier.minimumInteractiveComponentSize()
+    if (showReorderControls) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Filled.Timer,
-                    contentDescription = timerContentDesc,
-                    tint = titleColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onMoveUp,
+                        enabled = canMoveUp,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowUpward,
+                            contentDescription = moveUpContentDesc,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onMoveDown,
+                        enabled = canMoveDown,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDownward,
+                            contentDescription = moveDownContentDesc,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onLaunchTimer,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Filled.Timer,
+                            contentDescription = timerContentDesc,
+                            tint = titleColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = removeContentDesc,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.minimumInteractiveComponentSize()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = removeContentDesc,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
-                )
+                IconButton(
+                    onClick = onLaunchTimer,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        Icons.Filled.Timer,
+                        contentDescription = timerContentDesc,
+                        tint = titleColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = removeContentDesc,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

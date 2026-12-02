@@ -1,5 +1,6 @@
 package com.fractanomics.crosstraining.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -51,8 +52,10 @@ import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
@@ -154,7 +157,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.derivedStateOf
+import com.fractanomics.crosstraining.R
 import com.fractanomics.crosstraining.ui.components.InSessionTimerBar
 import com.fractanomics.crosstraining.ui.components.InSessionTimerSheet
 import com.fractanomics.crosstraining.ui.components.SubBlockInlineTimer
@@ -1022,6 +1028,16 @@ fun SessionEditorBody(
             }
         }
     }
+    val recentlyRemovedItems = remember(key) {
+        mutableStateListOf<RemovedWorkoutItemEntry>().apply {
+            if (isActiveLogTab && persistedDraft != null) {
+                persistedDraft.recentlyRemovedItems
+                    .mapNotNull { it.toRemovedEntry() }
+                    .take(MAX_RECENTLY_REMOVED_WORKOUT_ITEMS)
+                    .forEach(::add)
+            }
+        }
+    }
     // Cold-restart guard: the Log tab restores before Room has emitted `exercises` / `routines`
     // (both start as emptyList()), so legacy exercise/routine references cannot be resolved yet.
     // Track the original snapshot per restored BlockState (identity-keyed) so the auto-save keeps
@@ -1054,6 +1070,9 @@ fun SessionEditorBody(
         mutableStateOf(managedRepMaxIdsOf(initialHydration))
     }
     var simplifiedStructuralDirty by remember(key) { mutableStateOf(false) }
+    var initialSimplifiedUiKeys by remember(key) {
+        mutableStateOf(loadedAvailableBlocks.map { it.uiKey })
+    }
     var initialLegacySignature by remember(key) { mutableStateOf(blocksSignature(blocks)) }
     val currentLegacySignature = blocksSignature(blocks)
     val isDirty by remember(
@@ -1063,6 +1082,7 @@ fun SessionEditorBody(
         title,
         notes,
         simplifiedStructuralDirty,
+        initialSimplifiedUiKeys,
         initialLegacySignature,
         currentLegacySignature
     ) {
@@ -1071,9 +1091,13 @@ fun SessionEditorBody(
                 selectedCycleId != seed.cycleId ||
                 title != seed.title ||
                 notes != seed.notes ||
-                simplifiedStructuralDirty ||
                 currentLegacySignature != initialLegacySignature ||
-                loadedAvailableBlocks.any { it.mutationCount > 0 }
+                isSimplifiedWorkoutStructureOrOrderDirty(
+                    initialUiKeys = initialSimplifiedUiKeys,
+                    currentUiKeys = loadedAvailableBlocks.map { it.uiKey },
+                    hasStickyStructuralChange = simplifiedStructuralDirty,
+                    anyBlockMutated = loadedAvailableBlocks.any { it.mutationCount > 0 }
+                )
         }
     }
     var showDiscardChangesDialog by remember { mutableStateOf(false) }
@@ -1113,6 +1137,8 @@ fun SessionEditorBody(
     var scrollRestored by remember(key) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDiscardActiveDraftDialog by remember { mutableStateOf(false) }
+    var showReorderSheet by remember { mutableStateOf(false) }
+    var showRecentlyRemovedSheet by remember { mutableStateOf(false) }
     var staleBannerDismissed by remember(key) { mutableStateOf(false) }
     var pendingRoutineConflict by remember { mutableStateOf<DailyRoutine?>(null) }
 
@@ -1133,7 +1159,8 @@ fun SessionEditorBody(
                 val snap = blk.toActiveLegacyBlockSnapshot()
                 unresolvedLegacyRefs[blk]?.let { original -> snap.withPreservedLibraryRefs(original) } ?: snap
             },
-            updatedAtEpochMillis = 0L
+            updatedAtEpochMillis = 0L,
+            recentlyRemovedItems = recentlyRemovedItems.map { it.toDraftSnapshot() }
         )
     }
 
@@ -1221,6 +1248,7 @@ fun SessionEditorBody(
         )
         loadedAvailableBlocks.clear()
         blockCardBounds.clear()
+        recentlyRemovedItems.clear()
         loadedAvailableBlocks.addAll(expanded)
         val previousTitle = loadedRoutineTitle
         loadedRoutineId = routine.id
@@ -1269,9 +1297,11 @@ fun SessionEditorBody(
         )
         loadedAvailableBlocks.clear()
         blockCardBounds.clear()
+        recentlyRemovedItems.clear()
         hydrated.simplifiedBlocks.forEach { blockSeed ->
             loadedAvailableBlocks.add(buildHydratedBlockState(blockSeed, exercises, editingSessionTarget.session.id))
         }
+        initialSimplifiedUiKeys = loadedAvailableBlocks.map { it.uiKey }
         val legacySeeds = if (hydrated.residualLegacyBlocks.isNotEmpty()) {
             sessionSeed(editingSessionTarget.copy(blocks = hydrated.residualLegacyBlocks)).blocks
         } else {
@@ -1616,6 +1646,7 @@ fun SessionEditorBody(
     }
 
     val context = LocalContext.current
+    val view = LocalView.current
     val timerEngine = remember { TimerEngineProvider.get(context) }
     val timerSnapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isTimerActive by remember {
@@ -1662,6 +1693,7 @@ fun SessionEditorBody(
                             TimerService.stopService(context)
                         }
                         skipFlushOnDispose = true
+                        recentlyRemovedItems.clear()
                         onDiscardDraft?.invoke()
                         scope.launch { snackbar.showSnackbar("Active workout discarded") }
                     }
@@ -1705,6 +1737,259 @@ fun SessionEditorBody(
             },
             onStartService = {
                 TimerService.startService(context)
+            }
+        )
+    }
+
+    val syncTimerForCurrentOrder: () -> Unit = {
+        val currentEntries = buildSessionTimerBlockEntries(
+            loadedAvailableBlocks = loadedAvailableBlocks,
+            legacyBlocks = blocks
+        )
+        val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(
+            snapshot = timerEngine.snapshot.value,
+            orderedEntries = currentEntries
+        )
+        if (updatedQueue != null) {
+            timerEngine.setQueuedStages(updatedQueue)
+        }
+    }
+
+    val handleMoveSimplifiedItem: (Int, Int) -> Unit = { index, delta ->
+        val moved = moveWorkoutItemByDelta(loadedAvailableBlocks, index, delta)
+        if (moved != null) {
+            val (fromIdx, toIdx) = moved
+            val movedItem = loadedAvailableBlocks.getOrNull(toIdx)
+            val swappedItem = loadedAvailableBlocks.getOrNull(fromIdx)
+            if (movedItem != null) blockCardBounds.remove(movedItem.uiKey)
+            if (swappedItem != null) blockCardBounds.remove(swappedItem.uiKey)
+            if (movedItem != null) pendingScrollTargetKey = movedItem.uiKey
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            syncTimerForCurrentOrder()
+        }
+    }
+
+    val handleApplyReorder: (List<String>) -> Unit = { orderedUiKeys ->
+        if (applyWorkoutItemOrderByKeys(loadedAvailableBlocks, orderedUiKeys)) {
+            loadedAvailableBlocks.forEach { blockCardBounds.remove(it.uiKey) }
+            syncTimerForCurrentOrder()
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar(
+                    message = context.getString(R.string.workout_order_updated),
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
+    val handleRestoreRemovedItem: (String, Boolean) -> Unit = { removalId, showRestoredFeedback ->
+        val outcome = restoreRemovedWorkoutItemById(
+            removalId = removalId,
+            loadedBlocks = loadedAvailableBlocks,
+            legacyBlocks = blocks,
+            recentlyRemoved = recentlyRemovedItems,
+            exercises = exercises,
+            availableBlocks = availableBlocks,
+            routines = routines
+        )
+        when (outcome) {
+            is WorkoutItemRestoreOutcome.RestoredSimplified -> {
+                blockCardBounds.remove(outcome.blockState.uiKey)
+                pendingScrollTargetKey = outcome.blockState.uiKey
+                val restoredEntries = buildSessionTimerBlockEntries(
+                    loadedAvailableBlocks = loadedAvailableBlocks,
+                    legacyBlocks = blocks
+                )
+                val restoredTimerEntry = restoredEntries.firstOrNull {
+                    it.blockKey == outcome.blockState.uiKey
+                }
+                if (restoredTimerEntry != null) {
+                    val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+                        snapshot = timerEngine.snapshot.value,
+                        restoredEntry = restoredTimerEntry,
+                        orderedEntries = restoredEntries,
+                        capturedStage = outcome.removedTimerStage,
+                        isActiveLogTab = isActiveLogTab
+                    )
+                    if (updatedQueue != null) {
+                        timerEngine.setQueuedStages(updatedQueue)
+                    }
+                }
+                if (showRestoredFeedback) {
+                    val titleText = resolveSimplifiedItemTitle(outcome.blockState)
+                    scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(
+                            message = context.getString(R.string.workout_item_restored, titleText),
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            }
+
+            is WorkoutItemRestoreOutcome.RestoredLegacy -> {
+                val snap = outcome.snapshotForRefResolution
+                if (snap != null && snap.hasUnresolvedLibraryRefs(outcome.blockState)) {
+                    unresolvedLegacyRefs[outcome.blockState] = snap
+                }
+                val restoredKey = groupEditorBlocks(blocks).firstNotNullOfOrNull { groupedItem ->
+                    when (groupedItem) {
+                        is EditorBlockItem.Standalone ->
+                            if (groupedItem.index == outcome.restoredIndex) {
+                                legacyEditorItemBlockKey(groupedItem)
+                            } else {
+                                null
+                            }
+                        is EditorBlockItem.SubBlockGroup ->
+                            if (groupedItem.items.any { it.first == outcome.restoredIndex }) {
+                                legacyEditorItemBlockKey(groupedItem)
+                            } else {
+                                null
+                            }
+                    }
+                } ?: "legacy_${outcome.restoredIndex}"
+                blockCardBounds.clear()
+                pendingScrollTargetKey = restoredKey
+                val restoredEntries = buildSessionTimerBlockEntries(
+                    loadedAvailableBlocks = loadedAvailableBlocks,
+                    legacyBlocks = blocks
+                )
+                val restoredTimerEntry = restoredEntries.firstOrNull { it.blockKey == restoredKey }
+                if (restoredTimerEntry != null) {
+                    val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+                        snapshot = timerEngine.snapshot.value,
+                        restoredEntry = restoredTimerEntry,
+                        orderedEntries = restoredEntries,
+                        capturedStage = outcome.removedTimerStage,
+                        isActiveLogTab = isActiveLogTab
+                    )
+                    if (updatedQueue != null) {
+                        timerEngine.setQueuedStages(updatedQueue)
+                    }
+                }
+                if (showRestoredFeedback) {
+                    val titleText = resolveLegacyItemTitle(outcome.blockState, outcome.restoredIndex)
+                    scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(
+                            message = context.getString(R.string.workout_item_restored, titleText),
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            }
+
+            is WorkoutItemRestoreOutcome.DuplicateSavedComplex -> {
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(
+                        message = context.getString(R.string.workout_item_already_present, outcome.displayTitle),
+                        duration = SnackbarDuration.Short
+                    )
+                }
+            }
+
+            WorkoutItemRestoreOutcome.NotFound -> Unit
+        }
+    }
+
+    val handleRemoveSimplifiedItem: (Int) -> Unit = { index ->
+        val target = loadedAvailableBlocks.getOrNull(index)
+        if (target != null) {
+            val timerRemoval = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(
+                snapshot = timerEngine.snapshot.value,
+                removedBlockKey = target.uiKey
+            )
+            if (timerRemoval != null) {
+                timerEngine.setQueuedStages(timerRemoval.first)
+            }
+            val entry = removeSimplifiedWorkoutItem(
+                loadedBlocks = loadedAvailableBlocks,
+                recentlyRemoved = recentlyRemovedItems,
+                index = index,
+                removedTimerStage = timerRemoval?.second
+            )
+            blockCardBounds.remove(target.uiKey)
+            if (entry != null) {
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    val res = snackbar.showSnackbar(
+                        message = context.getString(R.string.workout_item_removed, entry.displayTitle),
+                        actionLabel = context.getString(R.string.workout_action_undo),
+                        duration = SnackbarDuration.Long
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        handleRestoreRemovedItem(entry.removalId, false)
+                    }
+                }
+            }
+        }
+    }
+
+    val handleRemoveLegacyItem: (Int, String) -> Unit = { legacyIndex, legacyBlockKey ->
+        val target = blocks.getOrNull(legacyIndex)
+        if (target != null) {
+            val timerRemoval = if (legacyBlockKey.isNotBlank()) {
+                WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(
+                    snapshot = timerEngine.snapshot.value,
+                    removedBlockKey = legacyBlockKey
+                )
+            } else {
+                null
+            }
+            if (timerRemoval != null) {
+                timerEngine.setQueuedStages(timerRemoval.first)
+            }
+            val preservedSnap = unresolvedLegacyRefs.remove(target)
+            val entry = removeLegacyWorkoutItem(
+                legacyBlocks = blocks,
+                recentlyRemoved = recentlyRemovedItems,
+                index = legacyIndex,
+                preservedLegacySnapshot = preservedSnap,
+                removedTimerStage = timerRemoval?.second
+            )
+            blockCardBounds.remove("legacy_$legacyIndex")
+            if (entry != null) {
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    val res = snackbar.showSnackbar(
+                        message = context.getString(R.string.workout_item_removed, entry.displayTitle),
+                        actionLabel = context.getString(R.string.workout_action_undo),
+                        duration = SnackbarDuration.Long
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        handleRestoreRemovedItem(entry.removalId, false)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showReorderSheet && loadedAvailableBlocks.size >= 2) {
+        ReorderWorkoutItemsSheet(
+            items = loadedAvailableBlocks.toList(),
+            onDismiss = { showReorderSheet = false },
+            onApplyOrder = { orderedUiKeys ->
+                showReorderSheet = false
+                handleApplyReorder(orderedUiKeys)
+            }
+        )
+    }
+
+    if (showRecentlyRemovedSheet && recentlyRemovedItems.isNotEmpty()) {
+        RecentlyRemovedItemsSheet(
+            entries = recentlyRemovedItems.toList(),
+            onDismiss = { showRecentlyRemovedSheet = false },
+            onRestore = { removalId ->
+                handleRestoreRemovedItem(removalId, true)
+                if (recentlyRemovedItems.isEmpty()) {
+                    showRecentlyRemovedSheet = false
+                }
+            },
+            onClearAll = {
+                recentlyRemovedItems.clear()
+                showRecentlyRemovedSheet = false
             }
         )
     }
@@ -1887,7 +2172,10 @@ fun SessionEditorBody(
                             Icon(Icons.Filled.Timer, contentDescription = "Workout Timer Queue")
                         }
                     }
-                    if (isActiveLogTab && isCurrentDraftActive) {
+                    val showOverflow = (isActiveLogTab && isCurrentDraftActive) ||
+                        loadedAvailableBlocks.size >= 2 ||
+                        recentlyRemovedItems.isNotEmpty()
+                    if (showOverflow) {
                         Box {
                             IconButton(onClick = { showOverflowMenu = true }) {
                                 Icon(Icons.Filled.MoreVert, contentDescription = "Workout options")
@@ -1896,26 +2184,65 @@ fun SessionEditorBody(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false }
                             ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Discard workout",
-                                            color = MaterialTheme.colorScheme.error,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showDiscardActiveDraftDialog = true
-                                    }
-                                )
+                                if (loadedAvailableBlocks.size >= 2) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reorder workout") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.SwapVert,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showReorderSheet = true
+                                        }
+                                    )
+                                }
+                                if (recentlyRemovedItems.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(
+                                                    R.string.workout_recently_removed_menu,
+                                                    recentlyRemovedItems.size
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Restore,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showRecentlyRemovedSheet = true
+                                        }
+                                    )
+                                }
+                                if (isActiveLogTab && isCurrentDraftActive) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Discard workout",
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showDiscardActiveDraftDialog = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -2167,16 +2494,40 @@ fun SessionEditorBody(
                 null
             }
 
+            WorkoutOrderAndRecoveryBar(
+                canReorder = loadedAvailableBlocks.size >= 2,
+                removedCount = recentlyRemovedItems.size,
+                onOpenReorder = { showReorderSheet = true },
+                onOpenRecentlyRemoved = { showRecentlyRemovedSheet = true }
+            )
+
             // Loaded Daily Routine / Block / Exercise Cards
+            val showReorderControls = loadedAvailableBlocks.size > 1
             loadedAvailableBlocks.forEachIndexed { idx, availState ->
                 key(availState.uiKey) {
                     val onRemoveItem: () -> Unit = {
-                        loadedAvailableBlocks.remove(availState)
-                        blockCardBounds.remove(availState.uiKey)
-                        if (isEditMode) simplifiedStructuralDirty = true
+                        val liveIdx = loadedAvailableBlocks.indexOfFirst { it.uiKey == availState.uiKey }
+                        if (liveIdx >= 0) {
+                            handleRemoveSimplifiedItem(liveIdx)
+                        }
+                    }
+                    val onMoveItemUp: () -> Unit = {
+                        val liveIdx = loadedAvailableBlocks.indexOfFirst { it.uiKey == availState.uiKey }
+                        if (liveIdx > 0) {
+                            handleMoveSimplifiedItem(liveIdx, -1)
+                        }
+                    }
+                    val onMoveItemDown: () -> Unit = {
+                        val liveIdx = loadedAvailableBlocks.indexOfFirst { it.uiKey == availState.uiKey }
+                        if (liveIdx in 0 until loadedAvailableBlocks.lastIndex) {
+                            handleMoveSimplifiedItem(liveIdx, 1)
+                        }
                     }
                     val onTimerForItem: () -> Unit = {
-                        openTimerQueueForIndex(idx)
+                        val liveIdx = sessionTimerEntries.indexOfFirst { it.blockKey == availState.uiKey }
+                        if (liveIdx >= 0) {
+                            openTimerQueueForIndex(liveIdx)
+                        }
                     }
                     val isCardTimerActive = activeTimerBlockKey == availState.uiKey
                     val isCardTimerUpNext = upNextTimerBlockKey == availState.uiKey
@@ -2226,6 +2577,11 @@ fun SessionEditorBody(
                             itemNumber = idx + 1,
                             isTimerActive = isCardTimerActive,
                             isTimerUpNext = isCardTimerUpNext,
+                            showReorderControls = showReorderControls,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < loadedAvailableBlocks.lastIndex,
+                            onMoveUp = onMoveItemUp,
+                            onMoveDown = onMoveItemDown,
                             modifier = cardModifier
                         )
                     } else {
@@ -2241,6 +2597,11 @@ fun SessionEditorBody(
                             itemNumber = idx + 1,
                             isTimerActive = isCardTimerActive,
                             isTimerUpNext = isCardTimerUpNext,
+                            showReorderControls = showReorderControls,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < loadedAvailableBlocks.lastIndex,
+                            onMoveUp = onMoveItemUp,
+                            onMoveDown = onMoveItemDown,
                             onShowUndoSnackbar = { msg, onUndo ->
                                 scope.launch {
                                     snackbar.currentSnackbarData?.dismiss()
@@ -2304,8 +2665,8 @@ fun SessionEditorBody(
                             routines = routines,
                             canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
                             onRemove = {
-                                blockCardBounds.remove(legacyKey)
-                                blocks.removeAt(item.index)
+                                val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
+                                handleRemoveLegacyItem(liveIdx, legacyKey)
                             },
                             onLaunchTimer = {
                                 val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == legacyKey }
@@ -2445,8 +2806,13 @@ fun SessionEditorBody(
                                         routines = routines,
                                         canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
                                         onRemove = {
-                                            blockCardBounds.remove("legacy_$childIndex")
-                                            blocks.removeAt(childIndex)
+                                            val liveIdx = blocks.indexOf(childBlock).takeIf { it >= 0 } ?: childIndex
+                                            val timerKey = if (item.items.size <= 1) {
+                                                legacyEditorItemBlockKey(item)
+                                            } else {
+                                                ""
+                                            }
+                                            handleRemoveLegacyItem(liveIdx, timerKey)
                                         },
                                         onLaunchTimer = {
                                             val subBlockKey = legacyEditorItemBlockKey(item)
@@ -2623,6 +2989,7 @@ fun SessionEditorBody(
                         )
                     )
                     if (clearAfterSave) {
+                        recentlyRemovedItems.clear()
                         if (isActiveLogTab) {
                             if (LiveSessionDockResolver.shouldStopTimerOnDraftReset(
                                     timerSnapshot = timerSnapshot,

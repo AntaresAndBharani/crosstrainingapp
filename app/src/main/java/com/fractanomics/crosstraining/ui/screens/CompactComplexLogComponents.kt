@@ -266,6 +266,11 @@ internal fun CompactComplexLogCard(
     itemNumber: Int? = null,
     isTimerActive: Boolean = false,
     isTimerUpNext: Boolean = false,
+    showReorderControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -275,9 +280,10 @@ internal fun CompactComplexLogCard(
     val evaluatedChips = blockState.evaluatePrChips(exercises, repMaxes)
     val headerAccent = MaterialTheme.colorScheme.primary
     val cardColor = MaterialTheme.colorScheme.surfaceContainer
+    val blockTitle = blockState.block.title.ifBlank { "Untitled Complex" }
     val headerText = buildString {
         if (itemNumber != null) append("$itemNumber  ")
-        append("COMPLEX: ${blockState.block.title.ifBlank { "Untitled Complex" }}")
+        append("COMPLEX: $blockTitle")
     }
     val cardShape = RoundedCornerShape(16.dp)
     val timerBorder = timerHighlightBorderOrNull(isTimerActive = isTimerActive, isTimerUpNext = isTimerUpNext)
@@ -317,7 +323,14 @@ internal fun CompactComplexLogCard(
                     timerContentDesc = "Start timer for ${blockState.block.title}",
                     removeContentDesc = "Remove complex ${blockState.block.title}",
                     onLaunchTimer = onLaunchTimer,
-                    onRemove = onRemoveBlock
+                    onRemove = onRemoveBlock,
+                    showReorderControls = showReorderControls,
+                    canMoveUp = canMoveUp,
+                    canMoveDown = canMoveDown,
+                    moveUpContentDesc = "Move complex $blockTitle up",
+                    moveDownContentDesc = "Move complex $blockTitle down",
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown
                 )
 
                 if (blockState.block.instructions.isNotBlank()) {

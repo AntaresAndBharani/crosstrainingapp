@@ -14,6 +14,10 @@ import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.TargetMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -300,5 +304,203 @@ class WorkoutTimerQueueBuilderTest {
         assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault(null))
         assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault("{bad json"))
         assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault("{\"schemaVersion\":99}"))
+    }
+
+    @Test
+    fun `syncQueuedStagesForWorkoutReorder permutes linked upcoming stages while pinning manual stages and keeping active stage untouched`() {
+        val entries = listOf(
+            SessionTimerBlockEntry("k1", 0, "Squat", 4),
+            SessionTimerBlockEntry("k3", 1, "Metcon", 5),
+            SessionTimerBlockEntry("k2", 2, "Clean", 3)
+        )
+        val customClean = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.TABATA, workSeconds = 40, restSeconds = 20, totalRounds = 6, workoutLabel = "Clean", sourceBlockKey = "k2"),
+            transitionSeconds = 90,
+            id = "stage-k2"
+        )
+        val manualBreak = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.REST, restSeconds = 120, totalRounds = 1, workoutLabel = "Custom Mobility", sourceBlockKey = null),
+            transitionSeconds = 30,
+            id = "stage-manual"
+        )
+        val stageMetcon = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 5, workoutLabel = "Metcon", sourceBlockKey = "k3"),
+            transitionSeconds = 60,
+            id = "stage-k3"
+        )
+        val activeSnapshot = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            activeConfig = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 4, workoutLabel = "Squat", sourceBlockKey = "k1"),
+            queuedStages = listOf(customClean, manualBreak, stageMetcon)
+        )
+
+        val reordered = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(activeSnapshot, entries)
+        assertNotNull(reordered)
+        // Linked slots (0 and 2) swap to match [k3, k2] while manual slot (1) stays pinned and custom configs/ids stay intact
+        assertEquals(listOf("stage-k3", "stage-manual", "stage-k2"), reordered!!.map { it.id })
+        assertEquals(TimerMode.TABATA, reordered[2].config.mode)
+        assertEquals(90, reordered[2].transitionSeconds)
+
+        // Already matching order -> returns null (no-op)
+        assertNull(
+            WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(
+                activeSnapshot.copy(queuedStages = reordered),
+                entries
+            )
+        )
+
+        // IDLE / FINISHED / unrelated standalone timer -> returns null
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(activeSnapshot.copy(phase = TimerPhase.IDLE), entries))
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(activeSnapshot.copy(phase = TimerPhase.FINISHED), entries))
+    }
+
+    @Test
+    fun `syncQueuedStagesForWorkoutRemoval and Restore handle active Warm-up, mid-queue stages, earlier finished blocks, and standalone timer isolation`() {
+        val entries = listOf(
+            SessionTimerBlockEntry("k1", 0, "Squat", 4),
+            SessionTimerBlockEntry("k2", 1, "Clean", 3),
+            SessionTimerBlockEntry("k3", 2, "Metcon", 5)
+        )
+        val stageK2 = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 120, totalRounds = 3, workoutLabel = "Clean", sourceBlockKey = "k2"),
+            transitionSeconds = 45,
+            id = "stage-k2"
+        )
+        val stageK3 = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 5, workoutLabel = "Metcon", sourceBlockKey = "k3"),
+            transitionSeconds = 60,
+            id = "stage-k3"
+        )
+        val activeOnK1 = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            activeConfig = WorkoutTimerConfig(workoutLabel = "Squat", sourceBlockKey = "k1"),
+            queuedStages = listOf(stageK2, stageK3)
+        )
+
+        // Removing active stage k1 returns null (never interrupts active stage)
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(activeOnK1, "k1"))
+
+        // Removing queued stage k2 captures exact custom stageK2 and leaves [stageK3]
+        val removal = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(activeOnK1, "k2")
+        assertNotNull(removal)
+        assertEquals(listOf("stage-k3"), removal!!.first.map { it.id })
+        assertEquals(stageK2, removal.second)
+
+        // Undoing k2 re-inserts captured stageK2 in exact workout order before stageK3
+        val afterRemoval = activeOnK1.copy(queuedStages = removal.first)
+        val restoredQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+            snapshot = afterRemoval,
+            restoredEntry = entries[1],
+            orderedEntries = entries,
+            capturedStage = removal.second,
+            isActiveLogTab = true
+        )
+        assertNotNull(restoredQueue)
+        assertEquals(listOf("stage-k2", "stage-k3"), restoredQueue!!.map { it.id })
+        assertEquals(45, restoredQueue[0].transitionSeconds)
+
+        // Warm-up running with sole block removed and undone restores queue cleanly
+        val stageK1 = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 180, totalRounds = 4, workoutLabel = "Squat", sourceBlockKey = "k1"),
+            transitionSeconds = 60,
+            id = "stage-k1"
+        )
+        val warmupSoleRemoval = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            activeConfig = WorkoutTimerConfig(
+                mode = TimerMode.TIME_CAP,
+                targetMinutes = 15,
+                workoutLabel = WorkoutTimerQueueBuilder.WARMUP_TITLE,
+                sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+            ),
+            queuedStages = emptyList()
+        )
+        val warmupRestored = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+            snapshot = warmupSoleRemoval,
+            restoredEntry = entries[0],
+            orderedEntries = listOf(entries[0]),
+            capturedStage = stageK1,
+            isActiveLogTab = true
+        )
+        assertNotNull(warmupRestored)
+        assertEquals(listOf("stage-k1"), warmupRestored!!.map { it.id })
+
+        // Already-passed earlier block (index 0) when k2 (index 1) is running and capturedStage == null is NOT re-queued
+        val activeOnK2 = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            activeConfig = WorkoutTimerConfig(workoutLabel = "Clean", sourceBlockKey = "k2"),
+            queuedStages = listOf(stageK3)
+        )
+        assertNull(
+            WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+                snapshot = activeOnK2,
+                restoredEntry = entries[0],
+                orderedEntries = entries,
+                capturedStage = null,
+                isActiveLogTab = true
+            )
+        )
+
+        // Standalone unrelated timer (sourceBlockKey == null) is never mutated
+        val standalone = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            activeConfig = WorkoutTimerConfig(workoutLabel = "Standalone EMOM", sourceBlockKey = null),
+            queuedStages = emptyList()
+        )
+        assertNull(
+            WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+                snapshot = standalone,
+                restoredEntry = entries[1],
+                orderedEntries = entries,
+                capturedStage = stageK2,
+                isActiveLogTab = true
+            )
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `removing sole queued stage mid-TRANSITION transitions TimerEngine cleanly to FINISHED`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val engine = TimerEngine(context = null, coroutineDispatcher = dispatcher)
+        val firstBlock = WorkoutTimerConfig(
+            mode = TimerMode.EMOM,
+            intervalSeconds = 10,
+            totalRounds = 1,
+            prepCountdownSeconds = 0,
+            soundEnabled = false,
+            vibrationEnabled = false,
+            workoutLabel = "Squat",
+            sourceBlockKey = "k1"
+        )
+        val nextStage = QueuedTimerStage(
+            config = WorkoutTimerConfig(
+                mode = TimerMode.EMOM,
+                intervalSeconds = 60,
+                totalRounds = 3,
+                soundEnabled = false,
+                vibrationEnabled = false,
+                workoutLabel = "Clean",
+                sourceBlockKey = "k2"
+            ),
+            transitionSeconds = 30,
+            id = "stage-k2"
+        )
+        engine.configureQueue(firstBlock, listOf(nextStage))
+        engine.start()
+        advanceTimeBy(10_100L)
+        assertEquals(TimerPhase.TRANSITION, engine.snapshot.value.phase)
+
+        val removal = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(engine.snapshot.value, "k2")
+        assertNotNull(removal)
+        assertTrue(removal!!.first.isEmpty())
+        engine.setQueuedStages(removal.first)
+
+        assertEquals(TimerPhase.FINISHED, engine.snapshot.value.phase)
+        assertTrue(engine.snapshot.value.queuedStages.isEmpty())
+        engine.stopAndClearAll()
     }
 }
