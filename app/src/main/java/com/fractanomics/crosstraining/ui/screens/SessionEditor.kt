@@ -1741,7 +1741,19 @@ fun SessionEditorBody(
         )
     }
 
-    val syncTimerForCurrentOrder: () -> Unit = {
+    // Legacy timer keys (`legacy_N` / `legacy_sub_N_*`) are index-based and therefore collide across
+    // editors (e.g. a History `Edit Session` vs. the live `Log Session` draft) while TimerEngine is a
+    // process-wide singleton. Only mutate the shared queue when this editor owns it: the live Log tab,
+    // or a timer that references one of this editor's UUID-based simplified `uiKey`s (FR-017).
+    val ownsLiveTimerQueue: () -> Boolean = {
+        isActiveLogTab || WorkoutTimerQueueBuilder.isTimerQueueLinkedToWorkout(
+            snapshot = timerEngine.snapshot.value,
+            workoutBlockKeys = loadedAvailableBlocks.mapTo(HashSet()) { it.uiKey }
+        )
+    }
+
+    val syncTimerForCurrentOrder: () -> Unit = syncOrder@{
+        if (!ownsLiveTimerQueue()) return@syncOrder
         val currentEntries = buildSessionTimerBlockEntries(
             loadedAvailableBlocks = loadedAvailableBlocks,
             legacyBlocks = blocks
@@ -1804,7 +1816,8 @@ fun SessionEditorBody(
                 val restoredTimerEntry = restoredEntries.firstOrNull {
                     it.blockKey == outcome.blockState.uiKey
                 }
-                if (restoredTimerEntry != null) {
+                // `restoredEntries` also carries index-based legacy keys, so guard ownership here too.
+                if (restoredTimerEntry != null && ownsLiveTimerQueue()) {
                     val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
                         snapshot = timerEngine.snapshot.value,
                         restoredEntry = restoredTimerEntry,
@@ -1856,7 +1869,7 @@ fun SessionEditorBody(
                     legacyBlocks = blocks
                 )
                 val restoredTimerEntry = restoredEntries.firstOrNull { it.blockKey == restoredKey }
-                if (restoredTimerEntry != null) {
+                if (restoredTimerEntry != null && ownsLiveTimerQueue()) {
                     val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
                         snapshot = timerEngine.snapshot.value,
                         restoredEntry = restoredTimerEntry,
@@ -1930,7 +1943,7 @@ fun SessionEditorBody(
     val handleRemoveLegacyItem: (Int, String) -> Unit = { legacyIndex, legacyBlockKey ->
         val target = blocks.getOrNull(legacyIndex)
         if (target != null) {
-            val timerRemoval = if (legacyBlockKey.isNotBlank()) {
+            val timerRemoval = if (legacyBlockKey.isNotBlank() && ownsLiveTimerQueue()) {
                 WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRemoval(
                     snapshot = timerEngine.snapshot.value,
                     removedBlockKey = legacyBlockKey
@@ -2186,7 +2199,7 @@ fun SessionEditorBody(
                             ) {
                                 if (loadedAvailableBlocks.size >= 2) {
                                     DropdownMenuItem(
-                                        text = { Text("Reorder workout") },
+                                        text = { Text(stringResource(R.string.workout_reorder_menu)) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Filled.SwapVert,

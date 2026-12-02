@@ -412,7 +412,7 @@ internal fun WorkoutOrderAndRecoveryBar(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "WORKOUT ORDER",
+            text = stringResource(R.string.workout_order_label),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -764,7 +764,11 @@ internal fun ReorderWorkoutItemsSheet(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                     ) {
-                        Text("Cancel", maxLines = 1, softWrap = false)
+                        Text(
+                            text = stringResource(R.string.workout_action_cancel),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Button(
                         onClick = { onApplyOrder(workingItems.map { it.uiKey }) },

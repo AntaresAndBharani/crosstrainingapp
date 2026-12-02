@@ -24,6 +24,9 @@
     <string name="workout_action_undo">Undo</string>
     <string name="workout_action_restore">Restore</string>
     <string name="workout_action_reorder">Reorder</string>
+    <string name="workout_action_cancel">Cancel</string>
+    <string name="workout_order_label">WORKOUT ORDER</string>
+    <string name="workout_reorder_menu">Reorder workout</string>
     <string name="workout_reorder_title">Reorder Workout</string>
     <string name="workout_reorder_subtitle">Drag handles or tap arrows to set exercise order.</string>
     <string name="workout_reorder_apply">Apply Order</string>
