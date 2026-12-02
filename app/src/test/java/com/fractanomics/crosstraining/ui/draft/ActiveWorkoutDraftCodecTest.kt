@@ -217,4 +217,76 @@ class ActiveWorkoutDraftCodecTest {
         val todaySummary = yesterdayDraft.copy(dateEpochDay = today.toEpochDay()).toSummary(today)
         assertFalse(todaySummary.isStale)
     }
+
+    @Test
+    fun `encode and decode round-trips recentlyRemovedItems and remains backward compatible when omitted`() {
+        val date = LocalDate.of(2026, 12, 2)
+        val removedComplex = ActiveRemovedWorkoutItemSnapshot(
+            removalId = "rem-1",
+            originalIndex = 1,
+            kind = "SIMPLIFIED_COMPLEX",
+            displayTitle = "Snatch Complex",
+            loggedSetsCount = 2,
+            removedAtEpochMillis = 1_764_300_123_000L,
+            loadedBlock = ActiveLoadedBlockSnapshot(
+                uiKey = "removed-ui-1",
+                itemKind = "BLOCK",
+                blockId = 7L,
+                blockTitle = "Snatch Complex",
+                exerciseSections = listOf(
+                    ActiveExerciseSectionSnapshot(
+                        exerciseId = 101L,
+                        exerciseName = "Snatch",
+                        weights = listOf("70", "75"),
+                        repsInputs = listOf("1", "1"),
+                        metricInputs = listOf("", ""),
+                        skippedFlags = listOf(false, false)
+                    )
+                )
+            )
+        )
+        val removedLegacy = ActiveRemovedWorkoutItemSnapshot(
+            removalId = "rem-2",
+            originalIndex = 0,
+            kind = "LEGACY_BLOCK",
+            displayTitle = "Finisher",
+            loggedSetsCount = 1,
+            removedAtEpochMillis = 1_764_300_125_000L,
+            legacyBlock = ActiveLegacyBlockSnapshot(
+                name = "Finisher",
+                kind = BlockKind.METCON.name,
+                resultText = "6:20",
+                sets = listOf(ActiveLegacySetSnapshot(reps = "15", value = "40"))
+            )
+        )
+        val original = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = date.toEpochDay(),
+            title = "Monday Session",
+            loadedBlocks = listOf(
+                ActiveLoadedBlockSnapshot(
+                    uiKey = "keep-1",
+                    itemKind = "EXERCISE",
+                    blockTitle = "Back Squat"
+                )
+            ),
+            recentlyRemovedItems = listOf(removedComplex, removedLegacy)
+        )
+
+        val encoded = ActiveWorkoutDraftCodec.encode(original)
+        val decoded = ActiveWorkoutDraftCodec.decode(encoded)
+
+        assertNotNull(decoded)
+        assertEquals(original, decoded)
+        assertEquals(2, decoded!!.recentlyRemovedItems.size)
+        assertEquals("rem-1", decoded.recentlyRemovedItems[0].removalId)
+        assertEquals("75", decoded.recentlyRemovedItems[0].loadedBlock!!.exerciseSections[0].weights[1])
+        assertEquals("6:20", decoded.recentlyRemovedItems[1].legacyBlock!!.resultText)
+
+        // Legacy v1 JSON lacking recentlyRemovedItems decodes cleanly with emptyList()
+        val legacyJsonWithoutRemoved =
+            """{"schemaVersion":1,"dateEpochDay":${date.toEpochDay()},"title":"Legacy","loadedBlocks":[],"legacyBlocks":[]}"""
+        val legacyDecoded = ActiveWorkoutDraftCodec.decode(legacyJsonWithoutRemoved)
+        assertNotNull(legacyDecoded)
+        assertTrue(legacyDecoded!!.recentlyRemovedItems.isEmpty())
+    }
 }

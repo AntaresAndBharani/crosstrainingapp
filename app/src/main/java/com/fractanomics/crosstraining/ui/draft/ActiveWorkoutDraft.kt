@@ -164,6 +164,18 @@ data class ActiveLegacyBlockSnapshot(
 }
 
 @Immutable
+data class ActiveRemovedWorkoutItemSnapshot(
+    val removalId: String,
+    val originalIndex: Int,
+    val kind: String, // "SIMPLIFIED_COMPLEX", "SIMPLIFIED_EXERCISE", or "LEGACY_BLOCK"
+    val displayTitle: String,
+    val loggedSetsCount: Int = 0,
+    val removedAtEpochMillis: Long = 0L,
+    val loadedBlock: ActiveLoadedBlockSnapshot? = null,
+    val legacyBlock: ActiveLegacyBlockSnapshot? = null
+)
+
+@Immutable
 data class ActiveWorkoutDraftSnapshot(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val selectedCycleId: Long? = null,
@@ -178,7 +190,8 @@ data class ActiveWorkoutDraftSnapshot(
     val scrollOffsetPx: Int = 0,
     val loadedBlocks: List<ActiveLoadedBlockSnapshot> = emptyList(),
     val legacyBlocks: List<ActiveLegacyBlockSnapshot> = emptyList(),
-    val updatedAtEpochMillis: Long = 0L
+    val updatedAtEpochMillis: Long = 0L,
+    val recentlyRemovedItems: List<ActiveRemovedWorkoutItemSnapshot> = emptyList()
 ) {
     fun sessionDate(): LocalDate = LocalDate.ofEpochDay(dateEpochDay)
 

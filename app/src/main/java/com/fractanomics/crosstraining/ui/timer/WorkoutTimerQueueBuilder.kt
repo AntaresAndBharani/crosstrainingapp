@@ -149,4 +149,124 @@ object WorkoutTimerQueueBuilder {
         }
         return startingConfig.stageTotalSeconds() + tailSeconds
     }
+
+    /**
+     * Returns true when an active (non-IDLE, non-FINISHED) timer queue references at least one
+     * block key belonging to the current workout.
+     */
+    fun isTimerQueueLinkedToWorkout(
+        snapshot: TimerSnapshot,
+        workoutBlockKeys: Set<String>
+    ): Boolean {
+        if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return false
+        if (workoutBlockKeys.isEmpty()) return false
+        val activeKey = snapshot.activeConfig.sourceBlockKey
+        if (!activeKey.isNullOrBlank() && activeKey in workoutBlockKeys) return true
+        return snapshot.queuedStages.any { stage ->
+            val key = stage.config.sourceBlockKey
+            !key.isNullOrBlank() && key in workoutBlockKeys
+        }
+    }
+
+    /**
+     * Reorders upcoming workout-linked stages in [TimerSnapshot.queuedStages] to match
+     * [orderedEntries] without modifying [TimerSnapshot.activeConfig] or unlinked/manual stages
+     * (which remain pinned at their original queue indices). Returns `null` when no change applies.
+     */
+    fun syncQueuedStagesForWorkoutReorder(
+        snapshot: TimerSnapshot,
+        orderedEntries: List<SessionTimerBlockEntry>
+    ): List<QueuedTimerStage>? {
+        if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
+        if (snapshot.queuedStages.size <= 1 || orderedEntries.isEmpty()) return null
+
+        val orderByKey = orderedEntries.mapIndexed { index, entry -> entry.blockKey to index }.toMap()
+        val linkedIndices = mutableListOf<Int>()
+        val linkedStages = mutableListOf<QueuedTimerStage>()
+        snapshot.queuedStages.forEachIndexed { idx, stage ->
+            val key = stage.config.sourceBlockKey
+            if (!key.isNullOrBlank() && key in orderByKey) {
+                linkedIndices += idx
+                linkedStages += stage
+            }
+        }
+        if (linkedStages.size <= 1) return null
+
+        val sortedLinked = linkedStages.sortedBy { stage ->
+            orderByKey[stage.config.sourceBlockKey] ?: Int.MAX_VALUE
+        }
+        if (sortedLinked == linkedStages) return null
+
+        val result = snapshot.queuedStages.toMutableList()
+        linkedIndices.forEachIndexed { pos, targetSlot ->
+            result[targetSlot] = sortedLinked[pos]
+        }
+        return result.toList()
+    }
+
+    /**
+     * Removes any upcoming queued stage matching [removedBlockKey] without interrupting
+     * [TimerSnapshot.activeConfig], returning `(updatedStages, capturedStage)` or `null` if absent.
+     */
+    fun syncQueuedStagesForWorkoutRemoval(
+        snapshot: TimerSnapshot,
+        removedBlockKey: String
+    ): Pair<List<QueuedTimerStage>, QueuedTimerStage>? {
+        if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
+        if (removedBlockKey.isBlank()) return null
+        val matched = snapshot.queuedStages.firstOrNull { it.config.sourceBlockKey == removedBlockKey }
+            ?: return null
+        val remaining = snapshot.queuedStages.filterNot { it.config.sourceBlockKey == removedBlockKey }
+        return remaining to matched
+    }
+
+    /**
+     * Re-inserts a restored block's captured (or extrapolated) stage at the queue slot matching its
+     * position in [orderedEntries], without interrupting the active stage or duplicating existing keys.
+     */
+    fun syncQueuedStagesForWorkoutRestore(
+        snapshot: TimerSnapshot,
+        restoredEntry: SessionTimerBlockEntry,
+        orderedEntries: List<SessionTimerBlockEntry>,
+        capturedStage: QueuedTimerStage? = null,
+        isActiveLogTab: Boolean = false
+    ): List<QueuedTimerStage>? {
+        if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
+        if (restoredEntry.blockKey.isBlank()) return null
+        if (snapshot.activeConfig.sourceBlockKey == restoredEntry.blockKey) return null
+        if (snapshot.queuedStages.any { it.config.sourceBlockKey == restoredEntry.blockKey }) return null
+
+        val allKeys = orderedEntries.map { it.blockKey }.toSet()
+        val hasWarmupCapturedLink = isActiveLogTab && snapshot.activeConfig.isWarmupStage && capturedStage != null
+        if (!isTimerQueueLinkedToWorkout(snapshot, allKeys) && !hasWarmupCapturedLink) {
+            return null
+        }
+
+        val orderByKey = orderedEntries.mapIndexed { index, entry -> entry.blockKey to index }.toMap()
+        val restoredIndex = orderByKey[restoredEntry.blockKey] ?: return null
+        val activeIndex = snapshot.activeConfig.sourceBlockKey?.let { orderByKey[it] } ?: -1
+
+        if (capturedStage == null && !snapshot.activeConfig.isWarmupStage && activeIndex >= 0 && restoredIndex <= activeIndex) {
+            return null
+        }
+
+        val stageToInsert = capturedStage ?: buildExtrapolatedStage(
+            entry = restoredEntry,
+            transitionSeconds = DEFAULT_TRANSITION_SECONDS,
+            baseConfig = snapshot.activeConfig
+        )
+
+        val insertAt = snapshot.queuedStages.indexOfFirst { stage ->
+            val keyOrder = stage.config.sourceBlockKey?.let { orderByKey[it] }
+            keyOrder != null && keyOrder > restoredIndex
+        }
+
+        val mutable = snapshot.queuedStages.toMutableList()
+        if (insertAt >= 0) {
+            mutable.add(insertAt, stageToInsert)
+        } else {
+            mutable.add(stageToInsert)
+        }
+        return mutable.toList()
+    }
 }

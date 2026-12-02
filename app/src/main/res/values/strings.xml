@@ -18,4 +18,22 @@
     <string name="complex_applied_shared_weight">Applied %1$s %2$s to all active exercises in Set %3$d</string>
     <string name="complex_set_removed">Set %1$d removed</string>
     <string name="complex_unit_label">Unit: %1$s ▾</string>
+    <string name="workout_item_removed">Removed \"%1$s\"</string>
+    <string name="workout_item_restored">Restored \"%1$s\"</string>
+    <string name="workout_item_already_present">\"%1$s\" is already in this workout</string>
+    <string name="workout_action_undo">Undo</string>
+    <string name="workout_action_restore">Restore</string>
+    <string name="workout_action_reorder">Reorder</string>
+    <string name="workout_action_cancel">Cancel</string>
+    <string name="workout_order_label">WORKOUT ORDER</string>
+    <string name="workout_reorder_menu">Reorder workout</string>
+    <string name="workout_reorder_title">Reorder Workout</string>
+    <string name="workout_reorder_subtitle">Drag handles or tap arrows to set exercise order.</string>
+    <string name="workout_reorder_apply">Apply Order</string>
+    <string name="workout_order_updated">Workout order updated</string>
+    <string name="workout_recently_removed_title">Recently Removed</string>
+    <string name="workout_recently_removed_subtitle">Tap Restore to recover an item with all its logged sets and PRs.</string>
+    <string name="workout_recently_removed_chip">Removed (%1$d)</string>
+    <string name="workout_recently_removed_menu">Recently removed (%1$d)</string>
+    <string name="workout_recently_removed_clear">Clear all</string>
 </resources>

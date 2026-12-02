@@ -54,6 +54,26 @@ object ActiveWorkoutDraftCodec {
         field("updatedAtEpochMillis") { sb.append(s.updatedAtEpochMillis) }
         field("loadedBlocks") { writeArray(sb, s.loadedBlocks) { writeLoadedBlock(sb, it) } }
         field("legacyBlocks") { writeArray(sb, s.legacyBlocks) { writeLegacyBlock(sb, it) } }
+        field("recentlyRemovedItems") {
+            writeArray(sb, s.recentlyRemovedItems) { writeRemovedWorkoutItem(sb, it) }
+        }
+        sb.append('}')
+    }
+
+    private fun writeRemovedWorkoutItem(sb: StringBuilder, item: ActiveRemovedWorkoutItemSnapshot) {
+        sb.append('{')
+        writeKV(sb, "removalId", item.removalId, first = true)
+        writeKVInt(sb, "originalIndex", item.originalIndex)
+        writeKV(sb, "kind", item.kind)
+        writeKV(sb, "displayTitle", item.displayTitle)
+        writeKVInt(sb, "loggedSetsCount", item.loggedSetsCount)
+        writeKVLong(sb, "removedAtEpochMillis", item.removedAtEpochMillis)
+        writeKVRaw(sb, "loadedBlock") {
+            if (item.loadedBlock == null) sb.append("null") else writeLoadedBlock(sb, item.loadedBlock)
+        }
+        writeKVRaw(sb, "legacyBlock") {
+            if (item.legacyBlock == null) sb.append("null") else writeLegacyBlock(sb, item.legacyBlock)
+        }
         sb.append('}')
     }
 
@@ -322,6 +342,11 @@ object ActiveWorkoutDraftCodec {
         val legacyList = (m["legacyBlocks"] as? List<*>)?.mapNotNull {
             (it as? Map<*, *>)?.let(::readLegacyBlock)
         }.orEmpty()
+        val removedList = (m["recentlyRemovedItems"] as? List<*>)?.mapNotNull { raw ->
+            (raw as? Map<*, *>)?.let { itemMap ->
+                runCatching { readRemovedWorkoutItem(itemMap) }.getOrNull()
+            }
+        }.orEmpty()
         return ActiveWorkoutDraftSnapshot(
             schemaVersion = (m["schemaVersion"] as? Number)?.toInt() ?: ActiveWorkoutDraftSnapshot.CURRENT_SCHEMA_VERSION,
             selectedCycleId = (m["selectedCycleId"] as? Number)?.toLong(),
@@ -336,7 +361,25 @@ object ActiveWorkoutDraftCodec {
             scrollOffsetPx = ((m["scrollOffsetPx"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
             loadedBlocks = loadedList,
             legacyBlocks = legacyList,
-            updatedAtEpochMillis = (m["updatedAtEpochMillis"] as? Number)?.toLong() ?: 0L
+            updatedAtEpochMillis = (m["updatedAtEpochMillis"] as? Number)?.toLong() ?: 0L,
+            recentlyRemovedItems = removedList
+        )
+    }
+
+    private fun readRemovedWorkoutItem(m: Map<*, *>): ActiveRemovedWorkoutItemSnapshot? {
+        val removalId = (m["removalId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val loadedBlock = (m["loadedBlock"] as? Map<*, *>)?.let(::readLoadedBlock)
+        val legacyBlock = (m["legacyBlock"] as? Map<*, *>)?.let(::readLegacyBlock)
+        if (loadedBlock == null && legacyBlock == null) return null
+        return ActiveRemovedWorkoutItemSnapshot(
+            removalId = removalId,
+            originalIndex = ((m["originalIndex"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            kind = m["kind"] as? String ?: "SIMPLIFIED_COMPLEX",
+            displayTitle = m["displayTitle"] as? String ?: "",
+            loggedSetsCount = ((m["loggedSetsCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            removedAtEpochMillis = ((m["removedAtEpochMillis"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+            loadedBlock = loadedBlock,
+            legacyBlock = legacyBlock
         )
     }
 
