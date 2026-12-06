@@ -1449,6 +1449,19 @@ object UserCloudSyncManager {
                             }
                         }
                     }
+                    // Every non-null startedAtEpochMillis carried by an incoming session, per (date, title). A local
+                    // timed session whose start is absent here has no remote twin of its own, so it may be paired with
+                    // an incoming session whose start differs (e.g. start time edited on one side) instead of duplicating.
+                    val incomingStartsByDateTitle = HashMap<Pair<LocalDate, String>, MutableSet<Long>>()
+                    incomingSessions.forEach { swbMap ->
+                        @Suppress("UNCHECKED_CAST")
+                        val sMap = swbMap["session"] as? Map<String, Any> ?: return@forEach
+                        val startedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong() ?: return@forEach
+                        val date = (sMap["date"] as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            ?: return@forEach
+                        val titleKey = (sMap["title"] as? String ?: "").trim().lowercase()
+                        incomingStartsByDateTitle.getOrPut(date to titleKey) { mutableSetOf() }.add(startedAt)
+                    }
                     // Pass 2: reconcile every incoming session (exact pair, else timestamp-compatible date/title match).
                     incomingSessions.forEachIndexed { incomingIndex, swbMap ->
                         @Suppress("UNCHECKED_CAST")
@@ -1478,6 +1491,23 @@ object UserCloudSyncManager {
                             val fallback = if (remoteStartedAt != null) {
                                 candidates.firstOrNull { it.session.startedAtEpochMillis == remoteStartedAt }
                                     ?: candidates.firstOrNull { it.session.startedAtEpochMillis == null }
+                                    ?: if (deleted) null else run {
+                                        // Last resort: an unclaimed same-day/title local whose own (different) start
+                                        // has no incoming counterpart — the same workout with an edited start time.
+                                        // Nearest start wins so distinct twins are never cross-paired arbitrarily.
+                                        // Never for tombstones: a remote delete must not hit a different unsynced workout.
+                                        val incomingStarts = incomingStartsByDateTitle[date to title.trim().lowercase()].orEmpty()
+                                        existingSessions
+                                            .filter {
+                                                val localStart = it.session.startedAtEpochMillis
+                                                it.session.id !in claimedLocalSessionIds &&
+                                                    it.session.date == date &&
+                                                    it.session.title.trim().equals(title.trim(), ignoreCase = true) &&
+                                                    localStart != null &&
+                                                    localStart !in incomingStarts
+                                            }
+                                            .minByOrNull { kotlin.math.abs(it.session.startedAtEpochMillis!! - remoteStartedAt) }
+                                    }
                             } else {
                                 candidates.firstOrNull { it.session.startedAtEpochMillis == null }
                                     ?: candidates.firstOrNull()

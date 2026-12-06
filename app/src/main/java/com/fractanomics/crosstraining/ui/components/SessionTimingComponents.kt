@@ -134,38 +134,55 @@ fun SessionTimingSummaryCard(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Icon(
-                    Icons.Filled.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(emptyTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        emptySubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(emptyTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            emptySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!showStartTimer) {
+                        TextButton(
+                            onClick = onEdit,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) { Text("Add time") }
+                    }
                 }
                 if (showStartTimer) {
-                    TextButton(
-                        onClick = onStartTimer,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) { Text("Start timer") }
+                    // Two actions get their own row so the title never collapses to a sliver at 360dp / 1.3x.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = onStartTimer,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) { Text("Start timer") }
+                        TextButton(
+                            onClick = onEdit,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) { Text("Add time") }
+                    }
                 }
-                TextButton(
-                    onClick = onEdit,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) { Text("Add time") }
             }
         }
         return
@@ -223,9 +240,11 @@ fun SessionTimingSummaryCard(
                         ) {
                             Text(
                                 text = summary ?: "Time recorded",
+                                // fill = false keeps the LIVE chip measurable; 2 lines avoid cutting the clock range.
+                                modifier = Modifier.weight(1f, fill = false),
                                 style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TnumFeature),
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (isTimerRunning) {
@@ -419,7 +438,13 @@ private fun MetricTile(
 ) {
     Surface(modifier = modifier, shape = RoundedCornerShape(8.dp), color = container) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = content, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = content,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(
                 value,
                 style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TnumFeature),
@@ -722,7 +747,7 @@ fun ForgottenSaveTimingDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Use timer end ($timerEndLabel)")
+                        Text("Use timer end ($timerEndLabel)", modifier = Modifier.weight(1f))
                         Text(timerDuration, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TnumFeature))
                     }
                 }
@@ -737,7 +762,7 @@ fun ForgottenSaveTimingDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Use now ($nowLabel)")
+                        Text("Use now ($nowLabel)", modifier = Modifier.weight(1f))
                         Text(nowDuration, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TnumFeature))
                     }
                 }

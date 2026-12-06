@@ -721,4 +721,54 @@ class McpRemoteSyncTest {
         assertEquals("Evening local", sessions.getValue(5_000_000L).notes)
         assertEquals("Morning MCP edit", sessions.getValue(1_000_000L).notes)
     }
+
+    @Test
+    fun downloadUserData_editedStartTimeOnRemote_updatesInPlaceWithoutDuplicating() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val d = LocalDate.of(2026, 12, 6)
+        repo.saveSession(
+            Session(
+                cycleId = cycleId,
+                date = d,
+                title = "Snatch Day",
+                notes = "Local",
+                startedAtEpochMillis = 1_000_000L,
+                endedAtEpochMillis = 1_900_000L,
+                durationSeconds = 900
+            ),
+            emptyList()
+        )
+
+        UserCloudSyncManager.documentReaderForTesting = { _, col ->
+            if (col == "sessions") {
+                listOf(
+                    mapOf(
+                        "session" to mapOf(
+                            "id" to 7L,
+                            "cycleId" to cycleId,
+                            "cycleName" to "Strength",
+                            "date" to "2026-12-06",
+                            "title" to "Snatch Day",
+                            "notes" to "Start edited elsewhere",
+                            "startedAtEpochMillis" to 1_300_000L,
+                            "endedAtEpochMillis" to 1_900_000L,
+                            "durationSeconds" to 600,
+                            "updatedAtMillis" to 10_000L
+                        ),
+                        "blocks" to emptyList<Map<String, Any>>()
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        assertTrue(UserCloudSyncManager.downloadUserData(repo, importUnmarkedRemoteRecords = true).isSuccess)
+        val sessions = repo.getAllSessionsWithBlocksOnce()
+        assertEquals(1, sessions.size)
+        val merged = sessions.single().session
+        assertEquals(1_300_000L, merged.startedAtEpochMillis)
+        assertEquals(600, merged.durationSeconds)
+        assertEquals("Start edited elsewhere", merged.notes)
+    }
 }

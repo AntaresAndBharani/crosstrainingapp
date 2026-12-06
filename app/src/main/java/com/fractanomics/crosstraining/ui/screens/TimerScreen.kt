@@ -207,7 +207,10 @@ fun TimerScreen(
                             onClick = {
                                 timerEngine.configureQueue(
                                     draftConfig.asStandaloneQuickTimer(),
-                                    timerEngine.snapshot.value.queuedStages
+                                    // A drawer Quick Timer never records into the Log Session, queued stages included.
+                                    timerEngine.snapshot.value.queuedStages.map {
+                                        it.copy(config = it.config.asStandaloneQuickTimer())
+                                    }
                                 )
                                 timerEngine.start()
                                 requestNotificationAndStartService()

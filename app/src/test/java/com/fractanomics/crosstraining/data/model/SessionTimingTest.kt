@@ -69,14 +69,17 @@ class SessionTimingTest {
         val last = draft.lastTimerActivityEpochMillis!!
         val fifteenMin = 15L * 60L * 1000L
 
-        assertFalse(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin, isTimerRunning = false))
-        assertTrue(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin + 1L, isTimerRunning = false))
-        assertFalse(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin + 60_000L, isTimerRunning = true))
+        // Explicit zone: the cross-midnight branch must not depend on the host time zone.
+        val utc = ZoneOffset.UTC
+        assertFalse(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin, isTimerRunning = false, zone = utc))
+        assertTrue(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin + 1L, isTimerRunning = false, zone = utc))
+        assertFalse(SessionTimingRules.shouldPromptForgottenSave(draft, last + fifteenMin + 60_000L, isTimerRunning = true, zone = utc))
         assertFalse(
             SessionTimingRules.shouldPromptForgottenSave(
                 draft.copy(hasManualTimeOverride = true),
                 last + fifteenMin + 60_000L,
-                isTimerRunning = false
+                isTimerRunning = false,
+                zone = utc
             )
         )
 
