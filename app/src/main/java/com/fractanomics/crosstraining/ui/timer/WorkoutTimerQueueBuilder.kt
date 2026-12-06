@@ -252,7 +252,14 @@ object WorkoutTimerQueueBuilder {
             return null
         }
 
-        val stageToInsert = capturedStage ?: buildExtrapolatedStage(
+        val stageToInsert = capturedStage?.let { captured ->
+            captured.copy(
+                config = captured.config.copy(
+                    soundEnabled = snapshot.activeConfig.soundEnabled,
+                    vibrationEnabled = snapshot.activeConfig.vibrationEnabled
+                )
+            )
+        } ?: buildExtrapolatedStage(
             entry = restoredEntry,
             transitionSeconds = DEFAULT_TRANSITION_SECONDS,
             baseConfig = snapshot.activeConfig

@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +48,7 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +96,7 @@ import com.fractanomics.crosstraining.ui.theme.OchreWarningDark
 import com.fractanomics.crosstraining.ui.theme.OchreWarningLight
 import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
+import com.fractanomics.crosstraining.ui.timer.LiveAlertControlsUiState
 import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerMode
@@ -1101,8 +1106,8 @@ fun NextModeConfigSheet(
 
 fun defaultConfigForMode(
     mode: TimerMode,
-    soundEnabled: Boolean = true,
-    vibrationEnabled: Boolean = true
+    soundEnabled: Boolean = false,
+    vibrationEnabled: Boolean = false
 ): WorkoutTimerConfig = when (mode) {
     TimerMode.EMOM -> WorkoutTimerConfig(
         mode = TimerMode.EMOM,
@@ -1508,6 +1513,23 @@ fun ActiveContinuousTimerCard(
                             )
                         }
                     }
+                }
+
+                val alertControlsState = ContinuousTimerUiResolver.resolveLiveAlertControlsUiState(snapshot)
+                if (alertControlsState.showControls) {
+                    LiveTimerAlertPills(
+                        alertState = alertControlsState,
+                        onToggleSound = {
+                            val nextEnabled = !alertControlsState.soundEnabled
+                            timerEngine.setSoundEnabled(nextEnabled)
+                            liveAnnouncement = if (nextEnabled) "Audio beeps enabled" else "Audio beeps disabled"
+                        },
+                        onToggleVibration = {
+                            val nextEnabled = !alertControlsState.vibrationEnabled
+                            timerEngine.setVibrationEnabled(nextEnabled)
+                            liveAnnouncement = if (nextEnabled) "Vibration enabled" else "Vibration disabled"
+                        }
+                    )
                 }
 
                 if (snapshot.phase == TimerPhase.TRANSITION) {
@@ -2112,6 +2134,98 @@ fun ActiveContinuousTimerCard(
             onStopAndClearAll = {
                 timerEngine.stopAndClearAll()
             }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LiveTimerAlertPills(
+    alertState: LiveAlertControlsUiState,
+    onToggleSound: () -> Unit,
+    onToggleVibration: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(
+            selected = alertState.soundEnabled,
+            onClick = onToggleSound,
+            shape = RoundedCornerShape(999.dp),
+            colors = chipColors,
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = alertState.soundEnabled,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                selectedBorderWidth = 1.5.dp
+            ),
+            leadingIcon = {
+                Icon(
+                    imageVector = if (alertState.soundEnabled) {
+                        Icons.AutoMirrored.Filled.VolumeUp
+                    } else {
+                        Icons.AutoMirrored.Filled.VolumeOff
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            label = {
+                Text(
+                    text = "Audio",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = alertState.soundContentDescription }
+        )
+
+        FilterChip(
+            selected = alertState.vibrationEnabled,
+            onClick = onToggleVibration,
+            shape = RoundedCornerShape(999.dp),
+            colors = chipColors,
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = alertState.vibrationEnabled,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                selectedBorderWidth = 1.5.dp
+            ),
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Vibration,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            label = {
+                Text(
+                    text = "Vibrate",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = alertState.vibrationContentDescription }
         )
     }
 }

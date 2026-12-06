@@ -77,7 +77,14 @@ fun TimerScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var draftConfig by remember { mutableStateOf(timerEngine.currentConfig.asStandaloneQuickTimer()) }
+    var draftConfig by remember {
+        mutableStateOf(
+            timerEngine.currentConfig.asStandaloneQuickTimer().copy(
+                soundEnabled = false,
+                vibrationEnabled = false
+            )
+        )
+    }
     var editingStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var showNextModeSheet by remember { mutableStateOf(false) }
     var continueFromFinishedMode by remember { mutableStateOf(false) }
@@ -85,7 +92,10 @@ fun TimerScreen(
 
     LaunchedEffect(snapshot.phase) {
         if (snapshot.phase == TimerPhase.IDLE) {
-            draftConfig = timerEngine.currentConfig.asStandaloneQuickTimer()
+            draftConfig = timerEngine.currentConfig.asStandaloneQuickTimer().copy(
+                soundEnabled = false,
+                vibrationEnabled = false
+            )
         }
     }
 

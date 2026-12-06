@@ -201,26 +201,35 @@ class WorkoutTimerConfigParserTest {
 
     @Test
     fun `parse inherits baseConfig preferences for sound, vibration, and prep countdown`() {
+        val defaultParsed = WorkoutTimerConfigParser.parse(
+            formatString = "E3MOM",
+            roundCount = 4,
+            workoutLabel = "Quiet Gym Routine"
+        )
+        assertNotNull(defaultParsed)
+        assertFalse(defaultParsed!!.soundEnabled)
+        assertFalse(defaultParsed.vibrationEnabled)
+
         val customBase = WorkoutTimerConfig(
-            soundEnabled = false,
-            vibrationEnabled = false,
+            soundEnabled = true,
+            vibrationEnabled = true,
             prepCountdownSeconds = 5
         )
 
         val config = WorkoutTimerConfigParser.parse(
             formatString = "E3MOM",
             roundCount = 4,
-            workoutLabel = "Quiet Gym Routine",
+            workoutLabel = "Audible Gym Routine",
             baseConfig = customBase
         )
 
         assertNotNull(config)
-        assertFalse(config!!.soundEnabled)
-        assertFalse(config.vibrationEnabled)
+        assertTrue(config!!.soundEnabled)
+        assertTrue(config.vibrationEnabled)
         assertEquals(5, config.prepCountdownSeconds)
         assertEquals(180, config.intervalSeconds)
         assertEquals(4, config.totalRounds)
-        assertEquals("Quiet Gym Routine", config.workoutLabel)
+        assertEquals("Audible Gym Routine", config.workoutLabel)
     }
 
     @Test

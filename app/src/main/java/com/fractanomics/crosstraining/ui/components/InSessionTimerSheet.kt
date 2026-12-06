@@ -122,7 +122,10 @@ fun InSessionTimerSheet(
     val snackbarHostState = remember { SnackbarHostState() }
     var showReorderQueueSheet by remember { mutableStateOf(false) }
 
-    val baseConfig = timerEngine.currentConfig
+    val baseConfig = timerEngine.currentConfig.copy(
+        soundEnabled = false,
+        vibrationEnabled = false
+    )
     val hasSessionBlocks = sessionBlocks.isNotEmpty()
     val safeInitialAnchor: TimerQueueAnchor = if (hasSessionBlocks) {
         when (initialAnchor) {
@@ -175,6 +178,25 @@ fun InSessionTimerSheet(
     }
     var hasCustomizedQueue by remember(sessionBlocks, safeInitialAnchor, showWarmupOption) {
         mutableStateOf(false)
+    }
+    var wasEngineActive by remember { mutableStateOf(isEngineActive) }
+    LaunchedEffect(isEngineActive) {
+        if (wasEngineActive && !isEngineActive) {
+            draftConfig = draftConfig.copy(soundEnabled = false, vibrationEnabled = false)
+            draftQueuedStages = if (hasSessionBlocks) {
+                draftQueuedStages.map { stage ->
+                    stage.copy(
+                        config = stage.config.copy(
+                            soundEnabled = false,
+                            vibrationEnabled = false
+                        )
+                    )
+                }
+            } else {
+                emptyList()
+            }
+        }
+        wasEngineActive = isEngineActive
     }
     var showDefaultsSavedNotice by remember { mutableStateOf(false) }
     LaunchedEffect(showDefaultsSavedNotice) {
@@ -560,7 +582,12 @@ fun InSessionTimerSheet(
                         Text("Audio Beeps", style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = draftConfig.soundEnabled,
-                            onCheckedChange = { draftConfig = draftConfig.copy(soundEnabled = it) }
+                            onCheckedChange = { enabled ->
+                                draftConfig = draftConfig.copy(soundEnabled = enabled)
+                                draftQueuedStages = draftQueuedStages.map { stage ->
+                                    stage.copy(config = stage.config.copy(soundEnabled = enabled))
+                                }
+                            }
                         )
                     }
                     Row(
@@ -571,7 +598,12 @@ fun InSessionTimerSheet(
                         Text("Vibration", style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = draftConfig.vibrationEnabled,
-                            onCheckedChange = { draftConfig = draftConfig.copy(vibrationEnabled = it) }
+                            onCheckedChange = { enabled ->
+                                draftConfig = draftConfig.copy(vibrationEnabled = enabled)
+                                draftQueuedStages = draftQueuedStages.map { stage ->
+                                    stage.copy(config = stage.config.copy(vibrationEnabled = enabled))
+                                }
+                            }
                         )
                     }
 
@@ -638,9 +670,17 @@ fun InSessionTimerSheet(
 
                     Button(
                         onClick = {
+                            val syncedQueue = draftQueuedStages.map { stage ->
+                                stage.copy(
+                                    config = stage.config.copy(
+                                        soundEnabled = draftConfig.soundEnabled,
+                                        vibrationEnabled = draftConfig.vibrationEnabled
+                                    )
+                                ).stamped()
+                            }
                             timerEngine.configureQueue(
                                 draftConfig.stamped(),
-                                draftQueuedStages.map { it.stamped() }
+                                syncedQueue
                             )
                             timerEngine.start()
                             onStartService()
@@ -696,7 +736,17 @@ fun InSessionTimerSheet(
 
                     TimerModeSetupForm(
                         config = draftConfig,
-                        onConfigChange = { draftConfig = it },
+                        onConfigChange = { updated ->
+                            draftConfig = updated
+                            draftQueuedStages = draftQueuedStages.map { stage ->
+                                stage.copy(
+                                    config = stage.config.copy(
+                                        soundEnabled = updated.soundEnabled,
+                                        vibrationEnabled = updated.vibrationEnabled
+                                    )
+                                )
+                            }
+                        },
                         showPrepAndAlertOptions = true
                     )
 
@@ -714,9 +764,17 @@ fun InSessionTimerSheet(
 
                     Button(
                         onClick = {
+                            val syncedQueue = draftQueuedStages.map { stage ->
+                                stage.copy(
+                                    config = stage.config.copy(
+                                        soundEnabled = draftConfig.soundEnabled,
+                                        vibrationEnabled = draftConfig.vibrationEnabled
+                                    )
+                                ).stamped()
+                            }
                             timerEngine.configureQueue(
                                 draftConfig.copy(workoutLabel = prefillTitle).stamped(),
-                                draftQueuedStages.map { it.stamped() }
+                                syncedQueue
                             )
                             timerEngine.start()
                             onStartService()
