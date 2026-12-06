@@ -1725,7 +1725,8 @@ fun ActiveContinuousTimerCard(
                         val updated = ContinuousTimerUiResolver.resolveCurrentIntervalAdjustmentUiState(timerEngine.snapshot.value)
                         if (updated.showControls) {
                             val formatted = ContinuousTimerUiResolver.formatDurationChip(updated.currentRemainingSeconds)
-                            liveAnnouncement = "${updated.label} updated to $formatted"
+                            val spokenTarget = updated.spokenLabel.replaceFirstChar { it.uppercaseChar() }
+                            liveAnnouncement = "$spokenTarget updated to $formatted"
                         }
                     }
 
