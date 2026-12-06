@@ -50,6 +50,16 @@ data class CurrentIntervalAdjustmentUiState(
     val canIncrement: Boolean = false
 )
 
+/** Pure UI state projection for live mid-timer Audio Beeps and Vibration toggle pills. */
+@Immutable
+data class LiveAlertControlsUiState(
+    val showControls: Boolean = false,
+    val soundEnabled: Boolean = false,
+    val vibrationEnabled: Boolean = false,
+    val soundContentDescription: String = "Audio beeps, off",
+    val vibrationContentDescription: String = "Vibration, off"
+)
+
 /** Curated quick-start stage preset for [NextModeConfigSheet]. */
 data class TimerPresetSpec(
     val title: String,
@@ -66,6 +76,25 @@ object ContinuousTimerUiResolver {
     const val CURRENT_INTERVAL_STEP_SECONDS: Int = 15
 
     val QUICK_TRANSITION_SECONDS: List<Int> = listOf(0, 30, 60, 90, 120)
+
+    /** Resolves visibility and accessibility labels for live Audio Beeps & Vibration toggle pills. */
+    fun resolveLiveAlertControlsUiState(snapshot: TimerSnapshot): LiveAlertControlsUiState {
+        val visible = snapshot.phase in setOf(
+            TimerPhase.PREP,
+            TimerPhase.WORK,
+            TimerPhase.REST,
+            TimerPhase.TRANSITION
+        )
+        val sound = snapshot.activeConfig.soundEnabled
+        val vibrate = snapshot.activeConfig.vibrationEnabled
+        return LiveAlertControlsUiState(
+            showControls = visible,
+            soundEnabled = sound,
+            vibrationEnabled = vibrate,
+            soundContentDescription = if (sound) "Audio beeps, on" else "Audio beeps, off",
+            vibrationContentDescription = if (vibrate) "Vibration, on" else "Vibration, off"
+        )
+    }
 
     /** Resolves visibility, context-aware labeling, and bounds for the live current-interval stepper. */
     fun resolveCurrentIntervalAdjustmentUiState(snapshot: TimerSnapshot): CurrentIntervalAdjustmentUiState {

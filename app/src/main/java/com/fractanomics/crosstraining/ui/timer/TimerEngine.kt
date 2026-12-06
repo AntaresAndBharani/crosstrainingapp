@@ -1,12 +1,6 @@
 package com.fractanomics.crosstraining.ui.timer
 
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,24 +26,9 @@ data class RemovedTimerStageSnapshot(
 class TimerEngine(
     private val context: Context? = null,
     private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main,
-    private val clockMillis: () -> Long = { System.currentTimeMillis() }
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val alertController: TimerAlertController = AndroidTimerAlertController(context)
 ) {
-
-    private var toneGenerator: ToneGenerator? = try {
-        ToneGenerator(AudioManager.STREAM_MUSIC, 100)
-    } catch (_: Exception) {
-        null
-    }
-
-    private val vibrator: Vibrator? = context?.let { ctx ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vibratorManager?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
-    }
 
     private val scope = CoroutineScope(coroutineDispatcher + Job())
     private var timerJob: Job? = null
@@ -124,9 +103,13 @@ class TimerEngine(
         ) {
             config = newConfig
             val sanitizedQueue = queuedStages.map {
-                it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0))
+                syncStageAlerts(
+                    stage = it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)),
+                    soundEnabled = newConfig.soundEnabled,
+                    vibrationEnabled = newConfig.vibrationEnabled
+                )
             }
-            resetInternal(queuedStages = sanitizedQueue, resetCompletedStages = true)
+            resetInternal(queuedStages = sanitizedQueue, resetCompletedStages = true, resetAlerts = false)
         }
     }
 
@@ -147,9 +130,15 @@ class TimerEngine(
         queuedStages: List<QueuedTimerStage> = emptyList()
     ) {
         timerJob?.cancel()
+        alertController.stopTone()
+        alertController.cancelVibration()
         config = newConfig
         val sanitizedQueue = queuedStages.map {
-            it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0))
+            syncStageAlerts(
+                stage = it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)),
+                soundEnabled = newConfig.soundEnabled,
+                vibrationEnabled = newConfig.vibrationEnabled
+            )
         }
         _snapshot.value = _snapshot.value.copy(
             queuedStages = sanitizedQueue,
@@ -185,14 +174,56 @@ class TimerEngine(
     }
 
     fun reset() {
-        resetInternal(queuedStages = emptyList(), resetCompletedStages = true)
+        resetInternal(queuedStages = emptyList(), resetCompletedStages = true, resetAlerts = true)
     }
 
     /**
      * Clears queued stages, overrides, completed stage counter, and resets to [TimerPhase.IDLE].
      */
     fun stopAndClearAll() {
-        resetInternal(queuedStages = emptyList(), resetCompletedStages = true)
+        resetInternal(queuedStages = emptyList(), resetCompletedStages = true, resetAlerts = true)
+    }
+
+    /**
+     * Enables or disables audio beeps across the ongoing timer run (active stage + all queued stages).
+     * Turning ON is silent until the next countdown/boundary alert; turning OFF cancels any in-flight tone immediately.
+     */
+    fun setSoundEnabled(enabled: Boolean) {
+        val current = _snapshot.value
+        if (current.phase == TimerPhase.FINISHED) return
+        if (!enabled) {
+            alertController.stopTone()
+        }
+        if (config.soundEnabled == enabled &&
+            current.activeConfig.soundEnabled == enabled &&
+            current.queuedStages.all { it.config.soundEnabled == enabled }
+        ) return
+        config = config.copy(soundEnabled = enabled)
+        _snapshot.value = current.copy(
+            activeConfig = config,
+            queuedStages = current.queuedStages.map { syncStageAlerts(it) }
+        )
+    }
+
+    /**
+     * Enables or disables vibration across the ongoing timer run (active stage + all queued stages).
+     * Turning ON is silent until the next countdown/boundary alert; turning OFF cancels any in-flight vibration immediately.
+     */
+    fun setVibrationEnabled(enabled: Boolean) {
+        val current = _snapshot.value
+        if (current.phase == TimerPhase.FINISHED) return
+        if (!enabled) {
+            alertController.cancelVibration()
+        }
+        if (config.vibrationEnabled == enabled &&
+            current.activeConfig.vibrationEnabled == enabled &&
+            current.queuedStages.all { it.config.vibrationEnabled == enabled }
+        ) return
+        config = config.copy(vibrationEnabled = enabled)
+        _snapshot.value = current.copy(
+            activeConfig = config,
+            queuedStages = current.queuedStages.map { syncStageAlerts(it) }
+        )
     }
 
     /**
@@ -200,9 +231,11 @@ class TimerEngine(
      * and [TimerSnapshot.completedStagesCount].
      */
     fun restartCurrentStage() {
-        val preservedQueue = _snapshot.value.queuedStages
+        val preservedQueue = _snapshot.value.queuedStages.map { syncStageAlerts(it) }
         val preservedCompleted = _snapshot.value.completedStagesCount
         timerJob?.cancel()
+        alertController.stopTone()
+        alertController.cancelVibration()
         _snapshot.value = _snapshot.value.copy(
             activeConfig = config,
             queuedStages = preservedQueue,
@@ -222,9 +255,13 @@ class TimerEngine(
         if (current.phase != TimerPhase.FINISHED) return
 
         timerJob?.cancel()
+        val syncedNext = nextConfig.copy(
+            soundEnabled = config.soundEnabled,
+            vibrationEnabled = config.vibrationEnabled
+        )
         val sanitizedTransition = transitionSeconds.coerceAtLeast(0)
         if (sanitizedTransition > 0) {
-            val queued = listOf(QueuedTimerStage(config = nextConfig, transitionSeconds = sanitizedTransition))
+            val queued = listOf(QueuedTimerStage(config = syncedNext, transitionSeconds = sanitizedTransition))
             val totalRem = calculateTotalSecondsRemaining(
                 config = config,
                 phase = TimerPhase.TRANSITION,
@@ -251,7 +288,7 @@ class TimerEngine(
             timerJob = scope.launch { runTimerLoop() }
         } else {
             promoteToConfig(
-                nextConfig = nextConfig,
+                nextConfig = syncedNext,
                 newQueuedStages = emptyList(),
                 incrementCompletedStages = true,
                 forceRun = true
@@ -377,7 +414,7 @@ class TimerEngine(
     fun setQueuedStages(stages: List<QueuedTimerStage>) {
         val current = _snapshot.value
         val sanitized = stages.map {
-            it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0))
+            syncStageAlerts(it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)))
         }
         if (current.phase == TimerPhase.TRANSITION && sanitized.isEmpty()) {
             _snapshot.value = current.copy(queuedStages = emptyList())
@@ -407,9 +444,11 @@ class TimerEngine(
         val idx = current.queuedStages.indexOfFirst { it.id == stageId }
         if (idx < 0) return
 
-        val sanitizedStage = updated.copy(
-            id = stageId,
-            transitionSeconds = updated.transitionSeconds.coerceAtLeast(0)
+        val sanitizedStage = syncStageAlerts(
+            updated.copy(
+                id = stageId,
+                transitionSeconds = updated.transitionSeconds.coerceAtLeast(0)
+            )
         )
         val updatedList = current.queuedStages.toMutableList().apply {
             set(idx, sanitizedStage)
@@ -569,9 +608,10 @@ class TimerEngine(
     /** Restores a previously removed queued stage (including recovering from TRANSITION -> FINISHED when sole stage was removed). */
     fun restoreQueuedStage(snapshot: RemovedTimerStageSnapshot): Boolean {
         val current = _snapshot.value
-        if (current.queuedStages.any { it.id == snapshot.stage.id }) return false
+        val syncedStage = syncStageAlerts(snapshot.stage)
+        if (current.queuedStages.any { it.id == syncedStage.id }) return false
         if (snapshot.wasDuringTransitionHead && current.phase == TimerPhase.FINISHED && current.queuedStages.isEmpty()) {
-            val restoredQueue = listOf(snapshot.stage)
+            val restoredQueue = listOf(syncedStage)
             val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(1)
             val roundTotal = maxOf(snapshot.transitionRoundTotalSeconds, remSecs)
             val totalRem = calculateTotalSecondsRemaining(
@@ -605,7 +645,7 @@ class TimerEngine(
         }
         val nextQueue = current.queuedStages.toMutableList()
         val targetIdx = snapshot.originalIndex.coerceIn(0, nextQueue.size)
-        nextQueue.add(targetIdx, snapshot.stage)
+        nextQueue.add(targetIdx, syncedStage)
         if (current.phase == TimerPhase.TRANSITION && snapshot.wasDuringTransitionHead && targetIdx == 0) {
             val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(1)
             val roundTotal = maxOf(snapshot.transitionRoundTotalSeconds, remSecs)
@@ -893,8 +933,17 @@ class TimerEngine(
         )
     }
 
-    private fun resetInternal(queuedStages: List<QueuedTimerStage>, resetCompletedStages: Boolean) {
+    private fun resetInternal(
+        queuedStages: List<QueuedTimerStage>,
+        resetCompletedStages: Boolean,
+        resetAlerts: Boolean = false
+    ) {
         timerJob?.cancel()
+        if (resetAlerts) {
+            alertController.stopTone()
+            alertController.cancelVibration()
+            config = config.copy(soundEnabled = false, vibrationEnabled = false)
+        }
         val totalSecs = calculateInitialTotalSeconds(config, queuedStages)
         val roundSecs = calculateInitialRoundSeconds(config)
         val completedCount = if (resetCompletedStages) 0 else _snapshot.value.completedStagesCount
@@ -1228,8 +1277,14 @@ class TimerEngine(
         totalElapsedBase: Int = _snapshot.value.totalSecondsElapsed
     ) {
         val current = _snapshot.value
+        val preservedSound = config.soundEnabled
+        val preservedVibration = config.vibrationEnabled
         timerJob?.cancel()
-        config = nextConfig
+        config = nextConfig.copy(
+            soundEnabled = preservedSound,
+            vibrationEnabled = preservedVibration
+        )
+        val syncedQueuedStages = newQueuedStages.map { syncStageAlerts(it) }
         val nextCompletedCount = if (incrementCompletedStages) current.completedStagesCount + 1 else current.completedStagesCount
         val roundSecs = calculateInitialRoundSeconds(config)
         val restSecs = config.baseRestDurationSeconds()
@@ -1242,7 +1297,7 @@ class TimerEngine(
             activeRoundRestSeconds = restSecs,
             remainingRoundsDurationOverrideSeconds = null,
             remainingRoundsRestOverrideSeconds = null,
-            queuedStages = newQueuedStages
+            queuedStages = syncedQueuedStages
         )
 
         _snapshot.value = TimerSnapshot(
@@ -1262,7 +1317,7 @@ class TimerEngine(
             activeRoundRestSeconds = restSecs,
             remainingRoundsDurationOverrideSeconds = null,
             remainingRoundsRestOverrideSeconds = null,
-            queuedStages = newQueuedStages,
+            queuedStages = syncedQueuedStages,
             completedStagesCount = nextCompletedCount
         )
 
@@ -1305,34 +1360,27 @@ class TimerEngine(
 
     private fun calculateInitialRoundSeconds(cfg: WorkoutTimerConfig): Int = cfg.baseWorkDurationSeconds()
 
+    private fun syncStageAlerts(
+        stage: QueuedTimerStage,
+        soundEnabled: Boolean = config.soundEnabled,
+        vibrationEnabled: Boolean = config.vibrationEnabled
+    ): QueuedTimerStage = stage.copy(
+        config = stage.config.copy(
+            soundEnabled = soundEnabled,
+            vibrationEnabled = vibrationEnabled
+        )
+    )
+
     private fun playBeep(high: Boolean) {
-        try {
-            val type = if (high) ToneGenerator.TONE_CDMA_HIGH_L else ToneGenerator.TONE_PROP_BEEP
-            val duration = if (high) 400 else 200
-            toneGenerator?.startTone(type, duration)
-        } catch (_: Exception) {}
+        alertController.playBeep(high)
     }
 
     private fun vibrateShort() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(100)
-            }
-        } catch (_: Exception) {}
+        alertController.vibrateShort()
     }
 
     private fun vibrateLong() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(500)
-            }
-        } catch (_: Exception) {}
+        alertController.vibrateLong()
     }
 
     fun stop() {
@@ -1341,7 +1389,7 @@ class TimerEngine(
 
     fun release() {
         timerJob?.cancel()
-        toneGenerator?.release()
+        alertController.release()
     }
 
     companion object {

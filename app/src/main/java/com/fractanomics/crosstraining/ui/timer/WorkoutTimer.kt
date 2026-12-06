@@ -62,8 +62,8 @@ data class WorkoutTimerConfig(
     val totalRounds: Int = mode.defaultRounds, // Total rounds (mode-specific default)
     val targetMinutes: Int = 12,        // Target duration in minutes for AMRAP / Time Cap
     val prepCountdownSeconds: Int = 10, // 3-2-1 GO prep countdown
-    val soundEnabled: Boolean = true,
-    val vibrationEnabled: Boolean = true,
+    val soundEnabled: Boolean = false,
+    val vibrationEnabled: Boolean = false,
     val workoutLabel: String = "",
     val targetDurationSeconds: Int? = null, // Optional exact seconds override for setup/presets
     val sourceBlockKey: String? = null, // Originating Log Session block/exercise key for sync

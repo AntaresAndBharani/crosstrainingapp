@@ -2165,7 +2165,10 @@ fun SessionEditorBody(
                             val built = WorkoutTimerQueueBuilder.buildFromAnchor(
                                 entries = sessionTimerEntries,
                                 anchorIndex = targetIndex,
-                                baseConfig = timerEngine.currentConfig
+                                baseConfig = timerEngine.currentConfig.copy(
+                                    soundEnabled = false,
+                                    vibrationEnabled = false
+                                )
                             )
                             if (built != null) {
                                 timerEngine.replaceTimerQueue(

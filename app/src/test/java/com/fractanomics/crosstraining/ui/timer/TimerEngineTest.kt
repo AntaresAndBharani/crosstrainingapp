@@ -2,6 +2,8 @@ package com.fractanomics.crosstraining.ui.timer
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -50,17 +52,26 @@ class TimerEngineTest {
     fun `test TimerEngine exposes currentConfig and updates on configure`() {
         val engine = TimerEngine(context = null)
         assertEquals(TimerMode.EMOM, engine.currentConfig.mode)
+        assertFalse(engine.currentConfig.soundEnabled)
+        assertFalse(engine.currentConfig.vibrationEnabled)
 
         val newConfig = WorkoutTimerConfig(
             mode = TimerMode.TABATA,
             workoutLabel = "Tabata Core",
-            soundEnabled = false
+            soundEnabled = true,
+            vibrationEnabled = true
         )
         engine.configure(newConfig)
 
         assertEquals(newConfig, engine.currentConfig)
+        assertTrue(engine.currentConfig.soundEnabled)
+        assertTrue(engine.currentConfig.vibrationEnabled)
         assertEquals("Tabata Core", engine.snapshot.value.workoutLabel)
         assertEquals(TimerMode.TABATA, engine.snapshot.value.mode)
+
+        engine.reset()
+        assertFalse(engine.currentConfig.soundEnabled)
+        assertFalse(engine.currentConfig.vibrationEnabled)
     }
 
     @Test
