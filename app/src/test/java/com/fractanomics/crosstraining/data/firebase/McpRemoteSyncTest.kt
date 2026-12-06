@@ -588,4 +588,187 @@ class McpRemoteSyncTest {
         assertTrue(repo.getAllRoutinesWithBlocksOnce().isEmpty())
         assertTrue(repo.getAllSessionsWithBlocksOnce().isEmpty())
     }
+
+    @Test
+    fun mcpUpdate_preservesLocalTiming_andFreshDownloadImportsTimingFields() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val d = LocalDate.of(2026, 12, 6)
+        val breakdown = """{"v":1,"segments":[{"k":"WARMUP","l":"Warm-up","s":900}]}"""
+        val sid = repo.saveSession(
+            Session(
+                cycleId = cycleId,
+                date = d,
+                title = "Snatch Day",
+                notes = "Before MCP",
+                startedAtEpochMillis = 1_796_576_700_000L,
+                endedAtEpochMillis = 1_796_579_820_000L,
+                durationSeconds = 3120,
+                timingBreakdownJson = breakdown
+            ),
+            emptyList()
+        )
+
+        UserCloudSyncManager.documentReaderForTesting = { _, col ->
+            if (col == "sessions") {
+                listOf(
+                    mapOf(
+                        "session" to mapOf(
+                            "id" to sid,
+                            "cycleId" to cycleId,
+                            "cycleName" to "Strength",
+                            "date" to "2026-12-06",
+                            "title" to "Snatch Day",
+                            "notes" to "Updated via MCP",
+                            "updatedAtMillis" to 9000L
+                        ),
+                        "blocks" to emptyList<Map<String, Any>>()
+                    ),
+                    mapOf(
+                        "session" to mapOf(
+                            "id" to 99L,
+                            "cycleId" to cycleId,
+                            "cycleName" to "Strength",
+                            "date" to "2026-12-05",
+                            "title" to "Cloud Timed",
+                            "notes" to "From another device",
+                            "startedAtEpochMillis" to 2_000_000L,
+                            "endedAtEpochMillis" to 2_900_000L,
+                            "durationSeconds" to 900,
+                            "timingBreakdownJson" to breakdown,
+                            "updatedAtMillis" to 9000L
+                        ),
+                        "blocks" to emptyList<Map<String, Any>>()
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        assertTrue(UserCloudSyncManager.downloadUserData(repo, importUnmarkedRemoteRecords = true).isSuccess)
+        val all = repo.getAllSessionsWithBlocksOnce().associateBy { it.session.title }
+
+        val updated = all.getValue("Snatch Day").session
+        assertEquals("Updated via MCP", updated.notes)
+        assertEquals(1_796_576_700_000L, updated.startedAtEpochMillis)
+        assertEquals(3120, updated.durationSeconds)
+        assertEquals(breakdown, updated.timingBreakdownJson)
+
+        val imported = all.getValue("Cloud Timed").session
+        assertEquals(2_000_000L, imported.startedAtEpochMillis)
+        assertEquals(2_900_000L, imported.endedAtEpochMillis)
+        assertEquals(900, imported.durationSeconds)
+        assertEquals(breakdown, imported.timingBreakdownJson)
+    }
+
+    @Test
+    fun downloadUserData_matchesDistinctSameDaySessionsByStartedAtEpochMillis() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val d = LocalDate.of(2026, 12, 6)
+        // Evening saved first locally so it precedes Morning in existingSessions
+        repo.saveSession(
+            Session(
+                cycleId = cycleId,
+                date = d,
+                title = "Twice Daily",
+                notes = "Evening local",
+                startedAtEpochMillis = 5_000_000L,
+                endedAtEpochMillis = 5_900_000L,
+                durationSeconds = 900
+            ),
+            emptyList()
+        )
+        repo.saveSession(
+            Session(
+                cycleId = cycleId,
+                date = d,
+                title = "Twice Daily",
+                notes = "Morning local",
+                startedAtEpochMillis = 1_000_000L,
+                endedAtEpochMillis = 1_900_000L,
+                durationSeconds = 900
+            ),
+            emptyList()
+        )
+
+        UserCloudSyncManager.documentReaderForTesting = { _, col ->
+            if (col == "sessions") {
+                listOf(
+                    mapOf(
+                        "session" to mapOf(
+                            "id" to 101L,
+                            "cycleId" to cycleId,
+                            "cycleName" to "Strength",
+                            "date" to "2026-12-06",
+                            "title" to "Twice Daily",
+                            "notes" to "Morning MCP edit",
+                            "startedAtEpochMillis" to 1_000_000L,
+                            "endedAtEpochMillis" to 1_900_000L,
+                            "durationSeconds" to 900,
+                            "updatedAtMillis" to 10_000L
+                        ),
+                        "blocks" to emptyList<Map<String, Any>>()
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        assertTrue(UserCloudSyncManager.downloadUserData(repo, importUnmarkedRemoteRecords = true).isSuccess)
+        val sessions = repo.getAllSessionsWithBlocksOnce().associate { it.session.startedAtEpochMillis to it.session }
+        assertEquals(2, sessions.size)
+        assertEquals("Evening local", sessions.getValue(5_000_000L).notes)
+        assertEquals("Morning MCP edit", sessions.getValue(1_000_000L).notes)
+    }
+
+    @Test
+    fun downloadUserData_editedStartTimeOnRemote_updatesInPlaceWithoutDuplicating() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val d = LocalDate.of(2026, 12, 6)
+        repo.saveSession(
+            Session(
+                cycleId = cycleId,
+                date = d,
+                title = "Snatch Day",
+                notes = "Local",
+                startedAtEpochMillis = 1_000_000L,
+                endedAtEpochMillis = 1_900_000L,
+                durationSeconds = 900
+            ),
+            emptyList()
+        )
+
+        UserCloudSyncManager.documentReaderForTesting = { _, col ->
+            if (col == "sessions") {
+                listOf(
+                    mapOf(
+                        "session" to mapOf(
+                            "id" to 7L,
+                            "cycleId" to cycleId,
+                            "cycleName" to "Strength",
+                            "date" to "2026-12-06",
+                            "title" to "Snatch Day",
+                            "notes" to "Start edited elsewhere",
+                            "startedAtEpochMillis" to 1_300_000L,
+                            "endedAtEpochMillis" to 1_900_000L,
+                            "durationSeconds" to 600,
+                            "updatedAtMillis" to 10_000L
+                        ),
+                        "blocks" to emptyList<Map<String, Any>>()
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        assertTrue(UserCloudSyncManager.downloadUserData(repo, importUnmarkedRemoteRecords = true).isSuccess)
+        val sessions = repo.getAllSessionsWithBlocksOnce()
+        assertEquals(1, sessions.size)
+        val merged = sessions.single().session
+        assertEquals(1_300_000L, merged.startedAtEpochMillis)
+        assertEquals(600, merged.durationSeconds)
+        assertEquals("Start edited elsewhere", merged.notes)
+    }
 }

@@ -19,6 +19,29 @@ enum class TimerMode(
     REST("Rest Timer", "Rest timer between workout sets", defaultRounds = 1, liveStepSeconds = 15)
 }
 
+/**
+ * Where a timer was launched from. Only [LOG_SESSION] timers record into the active workout's
+ * session timing log; drawer Quick Timers ([STANDALONE]) and History edit/copy timers
+ * ([SESSION_EDITOR]) never do.
+ */
+enum class TimerOrigin { STANDALONE, LOG_SESSION, SESSION_EDITOR }
+
+/** Kind of active-time tick emitted by [TimerEngine.activeTicks]. */
+enum class TimerTickKind { WARMUP, STAGE, TRANSITION }
+
+/** One second of active timer time (excludes PREP countdown and paused time). */
+@Immutable
+data class TimerActiveTick(
+    val origin: TimerOrigin,
+    val kind: TimerTickKind,
+    val label: String,
+    val sourceBlockKey: String?,
+    val fromLabel: String?,
+    val toLabel: String?,
+    val deltaSeconds: Int,
+    val wallClockMillis: Long
+)
+
 /** Phases during an active timer execution. */
 enum class TimerPhase(val label: String) {
     IDLE("Idle"),
@@ -43,7 +66,8 @@ data class WorkoutTimerConfig(
     val vibrationEnabled: Boolean = true,
     val workoutLabel: String = "",
     val targetDurationSeconds: Int? = null, // Optional exact seconds override for setup/presets
-    val sourceBlockKey: String? = null // Originating Log Session block/exercise key for sync
+    val sourceBlockKey: String? = null, // Originating Log Session block/exercise key for sync
+    val origin: TimerOrigin = TimerOrigin.STANDALONE
 ) {
     /** Base duration of the active work/countdown segment for a single round (in seconds). */
     fun baseWorkDurationSeconds(): Int = when (mode) {
@@ -113,7 +137,8 @@ data class WorkoutWarmupDefaults(
             soundEnabled = baseConfig.soundEnabled,
             vibrationEnabled = baseConfig.vibrationEnabled,
             workoutLabel = WorkoutTimerQueueBuilder.WARMUP_TITLE,
-            sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+            sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY,
+            origin = baseConfig.origin
         )
     }
 
@@ -223,3 +248,8 @@ data class TimerSnapshot(
     val totalPlannedStages: Int
         get() = completedStagesCount + 1 + queuedStages.size
 }
+
+/** Strips any Log Session linkage so a drawer Quick Timer never inherits a workout block key/label. */
+fun WorkoutTimerConfig.asStandaloneQuickTimer(): WorkoutTimerConfig =
+    if (origin == TimerOrigin.STANDALONE && sourceBlockKey == null) this
+    else copy(origin = TimerOrigin.STANDALONE, sourceBlockKey = null, workoutLabel = "")

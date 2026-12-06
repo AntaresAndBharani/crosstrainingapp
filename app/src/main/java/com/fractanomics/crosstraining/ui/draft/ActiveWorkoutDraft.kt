@@ -191,7 +191,9 @@ data class ActiveWorkoutDraftSnapshot(
     val loadedBlocks: List<ActiveLoadedBlockSnapshot> = emptyList(),
     val legacyBlocks: List<ActiveLegacyBlockSnapshot> = emptyList(),
     val updatedAtEpochMillis: Long = 0L,
-    val recentlyRemovedItems: List<ActiveRemovedWorkoutItemSnapshot> = emptyList()
+    val recentlyRemovedItems: List<ActiveRemovedWorkoutItemSnapshot> = emptyList(),
+    /** Session timing captured from Log Session timers; null for drafts saved before this field existed. */
+    val timingDraft: com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft? = null
 ) {
     fun sessionDate(): LocalDate = LocalDate.ofEpochDay(dateEpochDay)
 
@@ -200,7 +202,8 @@ data class ActiveWorkoutDraftSnapshot(
             legacyBlocks.any { !it.isBlankPlaceholder() } ||
             title.isNotBlank() ||
             notes.isNotBlank() ||
-            loadedRoutineId != null
+            loadedRoutineId != null ||
+            timingDraft?.hasAnyTiming == true
 
     /**
      * True when the draft snapshot holds any state that should survive tab switches or process death,

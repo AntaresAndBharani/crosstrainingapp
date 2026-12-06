@@ -335,4 +335,54 @@ class AppDatabaseMigrationTest {
         assertEquals(1L, newCursor.getLong(4))
         newCursor.close()
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate10To11_addsSessionTimingColumnsAndValidatesSchema() {
+        helper.createDatabase(TEST_DB, 10).apply {
+            val cycleValues = ContentValues().apply {
+                put("id", 1L)
+                put("name", "Strength Cycle")
+                put("startDate", 19000L)
+                putNull("endDate")
+                put("goal", "Base")
+                put("isActive", 1)
+                put("type", "STRENGTH_WEIGHTLIFTING")
+                put("fastDaysOfWeek", 0)
+                put("restDaysOfWeek", 0)
+                putNull("startingWeightKg")
+                putNull("targetWeightKg")
+                put("isBaselineAutoDerived", 0)
+            }
+            insert("cycles", SQLiteDatabase.CONFLICT_REPLACE, cycleValues)
+            val sessionValues = ContentValues().apply {
+                put("id", 10L)
+                put("cycleId", 1L)
+                put("date", 20000L)
+                put("title", "Legacy Session")
+                put("notes", "Pre-v11")
+            }
+            insert("sessions", SQLiteDatabase.CONFLICT_REPLACE, sessionValues)
+            close()
+        }
+
+        val dbV11 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            11,
+            true,
+            AppDatabase.MIGRATION_10_11
+        )
+
+        val cursor = dbV11.query(
+            "SELECT id, title, startedAtEpochMillis, endedAtEpochMillis, durationSeconds, timingBreakdownJson FROM sessions WHERE id = 10"
+        )
+        assertTrue(cursor.moveToFirst())
+        assertEquals(10L, cursor.getLong(0))
+        assertEquals("Legacy Session", cursor.getString(1))
+        assertTrue(cursor.isNull(2))
+        assertTrue(cursor.isNull(3))
+        assertTrue(cursor.isNull(4))
+        assertTrue(cursor.isNull(5))
+        cursor.close()
+    }
 }

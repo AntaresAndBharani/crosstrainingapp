@@ -162,6 +162,89 @@ export interface SessionBlockEntryRecord {
   volumePercentBw?: number | null;
 }
 
+export interface SessionTimingSegmentRecord {
+  kind: "WARMUP" | "STAGE" | "TRANSITION";
+  label: string;
+  elapsedSeconds: number;
+  sourceBlockKey?: string;
+  fromLabel?: string;
+  toLabel?: string;
+}
+
+export interface SessionTimingBreakdown {
+  activeWorkSeconds: number;
+  transitionSeconds: number;
+  untrackedGapSeconds: number;
+  segments: SessionTimingSegmentRecord[];
+}
+
+/** Copies only the Android-recorded timing fields so MCP session rewrites never strip them. */
+export function pickSessionTiming(
+  session?: Partial<SessionWithBlocksRecord["session"]> | null
+): Partial<SessionWithBlocksRecord["session"]> {
+  const out: Partial<SessionWithBlocksRecord["session"]> = {};
+  if (!session) return out;
+  if (session.startedAtEpochMillis !== undefined) out.startedAtEpochMillis = session.startedAtEpochMillis;
+  if (session.endedAtEpochMillis !== undefined) out.endedAtEpochMillis = session.endedAtEpochMillis;
+  if (session.durationSeconds !== undefined) out.durationSeconds = session.durationSeconds;
+  if (session.timingBreakdownJson !== undefined) out.timingBreakdownJson = session.timingBreakdownJson;
+  return out;
+}
+
+/** Decodes `timingBreakdownJson`; returns null for blank or malformed input (never throws). */
+export function parseSessionTimingBreakdown(
+  json: string | null | undefined,
+  durationSeconds?: number | null
+): SessionTimingBreakdown | null {
+  if (!json || !json.trim()) return null;
+  try {
+    const root = JSON.parse(json) as { segments?: unknown };
+    if (!root || !Array.isArray(root.segments)) return null;
+    const segments: SessionTimingSegmentRecord[] = [];
+    for (const raw of root.segments as Array<Record<string, unknown>>) {
+      const kind = raw?.k;
+      const secs = Number(raw?.s);
+      if (kind !== "WARMUP" && kind !== "STAGE" && kind !== "TRANSITION") continue;
+      if (!Number.isFinite(secs) || secs < 0) continue;
+      const seg: SessionTimingSegmentRecord = {
+        kind,
+        label: typeof raw.l === "string" ? raw.l : "",
+        elapsedSeconds: Math.trunc(secs),
+      };
+      if (typeof raw.b === "string") seg.sourceBlockKey = raw.b;
+      if (typeof raw.f === "string") seg.fromLabel = raw.f;
+      if (typeof raw.t === "string") seg.toLabel = raw.t;
+      segments.push(seg);
+    }
+    if (segments.length === 0) return null;
+    const transitionSeconds = segments
+      .filter((s) => s.kind === "TRANSITION")
+      .reduce((a, s) => a + s.elapsedSeconds, 0);
+    const activeWorkSeconds = segments
+      .filter((s) => s.kind !== "TRANSITION")
+      .reduce((a, s) => a + s.elapsedSeconds, 0);
+    const untrackedGapSeconds = Math.max(
+      0,
+      Number(durationSeconds ?? 0) - activeWorkSeconds - transitionSeconds
+    );
+    return { activeWorkSeconds, transitionSeconds, untrackedGapSeconds, segments };
+  } catch {
+    return null;
+  }
+}
+
+function withTimingBreakdown<T extends SessionWithBlocksRecord>(sw: T): T {
+  const s = sw.session;
+  if (!s || (s.timingBreakdownJson == null && s.durationSeconds == null)) return sw;
+  return {
+    ...sw,
+    session: {
+      ...s,
+      timingBreakdown: parseSessionTimingBreakdown(s.timingBreakdownJson, s.durationSeconds),
+    },
+  };
+}
+
 export interface SessionWithBlocksRecord {
   session: {
     id: number;
@@ -173,6 +256,12 @@ export interface SessionWithBlocksRecord {
     notes: string;
     updatedAtMillis?: number;
     deletedAtMillis?: number | null;
+    /** Android-recorded session timing (read-only for MCP; preserved across MCP writes). */
+    startedAtEpochMillis?: number | null;
+    endedAtEpochMillis?: number | null;
+    durationSeconds?: number | null;
+    timingBreakdownJson?: string | null;
+    timingBreakdown?: SessionTimingBreakdown | null;
     bodyWeightKg?: number | null;
     bodyWeightDate?: string | null;
     isBodyWeightEstimated?: boolean;
@@ -1127,7 +1216,8 @@ export class WorkoutDomainService {
           s.session?.cycleId === active.cycleId
       )
       .sort((a, b) => (b.session.date ?? "").localeCompare(a.session.date ?? ""))
-      .slice(0, 10);
+      .slice(0, 10)
+      .map((s) => withTimingBreakdown(s));
 
     return {
       activeCycle: active,
@@ -1176,7 +1266,7 @@ export class WorkoutDomainService {
           volumePercentBw: computePercentBw(volW, unit, bw.weightKg),
         };
       });
-      return {
+      return withTimingBreakdown({
         ...sw,
         session: {
           ...sw.session,
@@ -1185,7 +1275,7 @@ export class WorkoutDomainService {
           isBodyWeightEstimated: bw.isEstimated,
         },
         blocks: enrichedBlocks,
-      };
+      });
     });
   }
 
@@ -2836,6 +2926,7 @@ export class WorkoutDomainService {
             notes: input.notes ?? "",
             updatedAtMillis: now,
             deletedAtMillis: null,
+            ...pickSessionTiming(sessions[existingSessionIdx]?.session),
           },
           blocks,
         };
@@ -3935,6 +4026,7 @@ export class WorkoutDomainService {
             notes: input.notes ?? "",
             updatedAtMillis: Date.now(),
             deletedAtMillis: null,
+            ...pickSessionTiming(sessions[existingIdx]?.session),
           },
           blocks,
         };
@@ -6078,6 +6170,7 @@ export class WorkoutDomainService {
             notes: input.notes ?? "",
             updatedAtMillis: now,
             deletedAtMillis: null,
+            ...pickSessionTiming(sessions[existingSessionIdx]?.session),
           },
           blocks: createdBlocks,
         };

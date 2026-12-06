@@ -111,7 +111,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "Get Active Training Cycle",
       description:
-        "Retrieve the user's currently active training cycle, including its cycleId, cycleName, all active cycle goals, recent workout sessions, and a summary of all known cycles.",
+        "Retrieve the user's currently active training cycle, including its cycleId, cycleName, all active cycle goals, recent workout sessions, and a summary of all known cycles. Recent sessions include optional read-only timing metadata recorded by the Android app when present (`startedAtEpochMillis`, `endedAtEpochMillis`, `durationSeconds`, and a parsed `timingBreakdown` with warm-up/stage/transition seconds).",
       inputSchema: {},
       annotations: READ_ONLY_ANNOTATIONS,
     },
@@ -146,7 +146,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "Get Workout Account Summary",
       description:
-        "Retrieve a consolidated overview of the user's active training cycle, active cycle goals, recent sessions, catalog counts, latest body weight, and latest daily nutrition/fasting log.",
+        "Retrieve a consolidated overview of the user's active training cycle, active cycle goals, recent sessions, catalog counts, latest body weight, and latest daily nutrition/fasting log. Recent sessions include optional read-only `durationSeconds` / `timingBreakdown` when the Android app recorded session timing.",
       inputSchema: {},
       annotations: READ_ONLY_ANNOTATIONS,
     },
@@ -267,7 +267,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "List Workout Sessions",
       description:
-        "List logged or scheduled workout sessions with blocks and sets, optionally filtered by date range, cycleId, or activeCycleOnly.",
+        "List logged or scheduled workout sessions with blocks and sets, optionally filtered by date range, cycleId, or activeCycleOnly. Sessions timed in the Android app include read-only `startedAtEpochMillis`, `endedAtEpochMillis`, `durationSeconds`, and a parsed `timingBreakdown` (`activeWorkSeconds`, `transitionSeconds`, `untrackedGapSeconds`, ordered `segments`); these fields are preserved when sessions are edited through MCP.",
       inputSchema: ListSessionsInputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
     },

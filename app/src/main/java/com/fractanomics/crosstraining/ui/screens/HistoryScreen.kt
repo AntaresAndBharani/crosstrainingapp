@@ -78,7 +78,9 @@ import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.components.EmptyState
+import com.fractanomics.crosstraining.ui.components.HistorySessionTimingBreakdownCard
 import com.fractanomics.crosstraining.ui.components.ScreenList
+import com.fractanomics.crosstraining.ui.components.SessionTimingChip
 import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import com.fractanomics.crosstraining.ui.formatBlockSetToken
 import com.fractanomics.crosstraining.ui.formatLong
@@ -406,6 +408,9 @@ private fun CompactSessionCard(
                         }
                     }
 
+                    // Session timing badge (omitted for untimed sessions)
+                    SessionTimingChip(session = s)
+
                     // Summary chips / text of movements
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         item.blocks.sortedBy { it.block.position }.forEach { bws ->
@@ -465,6 +470,8 @@ private fun CompactSessionCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    HistorySessionTimingBreakdownCard(session = s)
 
                     val hasWeightedBlock = remember(item.blocks, exercisesById, weightUnit) {
                         item.blocks.any { bws ->

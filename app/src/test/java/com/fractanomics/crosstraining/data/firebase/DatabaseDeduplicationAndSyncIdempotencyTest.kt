@@ -542,4 +542,42 @@ class DatabaseDeduplicationAndSyncIdempotencyTest {
         assertTrue(results.all { it.isSuccess })
         assertEquals(1, repo.snapshotCycleGoals().size)
     }
+
+    @Test
+    fun cleanupDuplicateSessions_keepsDistinctTimedSessions_andCoalescesUntimedWithTimed() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val d = LocalDate.of(2026, 12, 6)
+        // Two distinct timed runs with identical title/content stay separate
+        repo.saveSession(
+            Session(cycleId = cycleId, date = d, title = "Metcon", startedAtEpochMillis = 1000L, endedAtEpochMillis = 2000L, durationSeconds = 1),
+            emptyList()
+        )
+        repo.saveSession(
+            Session(cycleId = cycleId, date = d, title = "Metcon", startedAtEpochMillis = 5000L, endedAtEpochMillis = 6000L, durationSeconds = 1),
+            emptyList()
+        )
+        // One untimed copy merges into the first timed bucket while preserving timing
+        repo.saveSession(Session(cycleId = cycleId, date = d, title = "Metcon"), emptyList())
+
+        repo.cleanupDuplicateData()
+        val sessions = repo.getAllSessionsWithBlocksOnce().sortedBy { it.session.startedAtEpochMillis }
+        assertEquals(2, sessions.size)
+        assertEquals(1000L, sessions[0].session.startedAtEpochMillis)
+        assertEquals(5000L, sessions[1].session.startedAtEpochMillis)
+
+        // When primary (lowest id) is untimed and duplicate is timed, merging coalesces timing onto primary
+        val d2 = LocalDate.of(2026, 12, 7)
+        val json = """{"v":1,"segments":[{"k":"STAGE","l":"Squat","s":600}]}"""
+        val id1 = repo.saveSession(Session(cycleId = cycleId, date = d2, title = "Squat"), emptyList())
+        repo.saveSession(
+            Session(cycleId = cycleId, date = d2, title = "Squat", startedAtEpochMillis = 9000L, endedAtEpochMillis = 9600L, durationSeconds = 600, timingBreakdownJson = json),
+            emptyList()
+        )
+        repo.cleanupDuplicateData()
+        val merged = repo.getAllSessionsWithBlocksOnce().single { it.session.date == d2 }
+        assertEquals(id1, merged.session.id)
+        assertEquals(9000L, merged.session.startedAtEpochMillis)
+        assertEquals(600, merged.session.durationSeconds)
+        assertEquals(json, merged.session.timingBreakdownJson)
+    }
 }

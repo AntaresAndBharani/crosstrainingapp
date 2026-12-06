@@ -92,10 +92,12 @@ object BackupCsv {
         }
 
         sb.append("#sessions\n")
-        sb.append(row(listOf("id", "cycleId", "date", "title", "notes")))
+        sb.append(row(listOf("id", "cycleId", "date", "title", "notes", "startedAtEpochMillis", "endedAtEpochMillis", "durationSeconds", "timingBreakdownJson")))
         data.sessions.forEach {
             sb.append(row(listOf(
-                it.id.toString(), it.cycleId.toString(), s(it.date), it.title, it.notes
+                it.id.toString(), it.cycleId.toString(), s(it.date), it.title, it.notes,
+                s(it.startedAtEpochMillis), s(it.endedAtEpochMillis), s(it.durationSeconds),
+                it.timingBreakdownJson.orEmpty()
             )))
         }
 
@@ -232,7 +234,11 @@ object BackupCsv {
                     cycleId = rec.lng(1),
                     date = rec.date(2) ?: LocalDate.now(),
                     title = rec.str(3),
-                    notes = rec.str(4)
+                    notes = rec.str(4),
+                    startedAtEpochMillis = rec.lngOrNull(5),
+                    endedAtEpochMillis = rec.lngOrNull(6),
+                    durationSeconds = rec.intOrNull(7),
+                    timingBreakdownJson = rec.str(8).ifEmpty { null }
                 )
                 "blocks" -> blocks += SessionBlock(
                     id = rec.lng(0),

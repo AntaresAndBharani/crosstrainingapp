@@ -138,6 +138,16 @@ import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
 import com.fractanomics.crosstraining.data.model.RoutineWithBlocks
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
+import com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft
+import com.fractanomics.crosstraining.data.model.ManualTimingResult
+import com.fractanomics.crosstraining.data.model.SessionTimingCodec
+import com.fractanomics.crosstraining.data.model.SessionTimingData
+import com.fractanomics.crosstraining.data.model.SessionTimingFormatter
+import com.fractanomics.crosstraining.data.model.SessionTimingRules
+import com.fractanomics.crosstraining.ui.components.ForgottenSaveTimingDialog
+import com.fractanomics.crosstraining.ui.components.SessionTimeEditDialog
+import com.fractanomics.crosstraining.ui.components.SessionTimingSummaryCard
+import com.fractanomics.crosstraining.ui.timer.TimerOrigin
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.BlockDraft
 import com.fractanomics.crosstraining.ui.RepMaxDraft
@@ -367,7 +377,10 @@ data class SessionSeed(
     val date: LocalDate = LocalDate.now(),
     val title: String = "",
     val notes: String = "",
-    val blocks: List<BlockSeed> = listOf(BlockSeed())
+    val blocks: List<BlockSeed> = listOf(BlockSeed()),
+    val timing: SessionTimingData = SessionTimingData(),
+    /** Original breakdown JSON, retained when it cannot be decoded so Edit never silently drops it. */
+    val timingRawJson: String? = null
 )
 
 fun emptySessionSeed(): SessionSeed = SessionSeed()
@@ -378,6 +391,9 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
         date = dateOverride ?: s.session.date,
         title = s.session.title,
         notes = s.session.notes,
+        // Edit keeps the saved timing; Copy (dateOverride set) always starts untimed.
+        timing = if (dateOverride == null) SessionTimingData.fromSession(s.session) else SessionTimingData(),
+        timingRawJson = if (dateOverride == null) s.session.timingBreakdownJson else null,
         blocks = s.blocks.sortedBy { it.block.position }.map { bws ->
             BlockSeed(
                 name = bws.block.name,
@@ -1016,6 +1032,14 @@ fun SessionEditorBody(
     }
     var showDailyCheckInSheet by remember { mutableStateOf(false) }
 
+    // Session timing: Edit/Copy keep a local copy; the Log tab reads viewModel.activeSessionTiming.
+    var editedTiming by remember(key) { mutableStateOf(seed.timing) }
+    var editedTimingRawJson by remember(key) { mutableStateOf(seed.timingRawJson) }
+    var showTimeEditDialog by remember { mutableStateOf(false) }
+    var showForgottenSaveDialog by remember { mutableStateOf(false) }
+    var forgottenSaveNowMillis by remember { mutableStateOf(0L) }
+    var pendingSaveAfterTimeEdit by remember { mutableStateOf(false) }
+
     val effectiveCycleId = selectedCycleId ?: activeCycle?.id
     val currentCycle = cycles.firstOrNull { it.id == effectiveCycleId } ?: activeCycle
     val isFatLoss = currentCycle?.type == CycleType.FAT_LOSS_BODYBUILDING
@@ -1112,6 +1136,8 @@ fun SessionEditorBody(
         date,
         title,
         notes,
+        editedTiming,
+        editedTimingRawJson,
         simplifiedStructuralDirty,
         initialSimplifiedUiKeys,
         initialLegacySignature,
@@ -1122,6 +1148,8 @@ fun SessionEditorBody(
                 selectedCycleId != seed.cycleId ||
                 title != seed.title ||
                 notes != seed.notes ||
+                editedTiming != seed.timing ||
+                editedTimingRawJson != seed.timingRawJson ||
                 currentLegacySignature != initialLegacySignature ||
                 isSimplifiedWorkoutStructureOrOrderDirty(
                     initialUiKeys = initialSimplifiedUiKeys,
@@ -1695,6 +1723,8 @@ fun SessionEditorBody(
     val context = LocalContext.current
     val view = LocalView.current
     val timerEngine = remember { TimerEngineProvider.get(context) }
+    // Only Log Session timers record into the active workout's session timing log.
+    val timerOrigin = if (isActiveLogTab) TimerOrigin.LOG_SESSION else TimerOrigin.SESSION_EDITOR
     val timerSnapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isTimerActive by remember {
         derivedStateOf { timerSnapshot.phase != TimerPhase.IDLE }
@@ -2138,7 +2168,10 @@ fun SessionEditorBody(
                                 baseConfig = timerEngine.currentConfig
                             )
                             if (built != null) {
-                                timerEngine.replaceTimerQueue(built.startingConfig, built.queuedStages)
+                                timerEngine.replaceTimerQueue(
+                                    built.startingConfig.copy(origin = timerOrigin),
+                                    built.queuedStages.map { it.copy(config = it.config.copy(origin = timerOrigin)) }
+                                )
                                 requestNotificationPermissionAndStartService()
                                 showTimerSheet = true
                             }
@@ -2163,6 +2196,7 @@ fun SessionEditorBody(
 
     if (showTimerSheet) {
         InSessionTimerSheet(
+            timerOrigin = timerOrigin,
             timerEngine = timerEngine,
             onDismiss = { showTimerSheet = false },
             sessionBlocks = sessionTimerEntries,
@@ -2546,6 +2580,43 @@ fun SessionEditorBody(
                         }
                     }
                 }
+            }
+
+            // Session Timing Card (above Daily Check-In Card)
+            if (isActiveLogTab) {
+                LogSessionTimingCard(
+                    viewModel = viewModel,
+                    timerEngine = timerEngine,
+                    onStartTimer = {
+                        if (sessionTimerEntries.isNotEmpty()) openTimerFromTopBar()
+                        else showTimerSheet = true
+                    },
+                    onEdit = {
+                        pendingSaveAfterTimeEdit = false
+                        showTimeEditDialog = true
+                    }
+                )
+            } else {
+                SessionTimingSummaryCard(
+                    timing = editedTiming,
+                    isTimerRunning = false,
+                    showStartTimer = false,
+                    onStartTimer = {},
+                    onEdit = {
+                        pendingSaveAfterTimeEdit = false
+                        showTimeEditDialog = true
+                    },
+                    onClear = {
+                        editedTiming = SessionTimingData()
+                        editedTimingRawJson = null
+                    },
+                    corruptBreakdown = SessionTimingCodec.isCorrupt(editedTimingRawJson),
+                    emptySubtitle = if (isEditMode) {
+                        "Untimed session \u00B7 tap Add time"
+                    } else {
+                        "Copied workout starts untimed"
+                    }
+                )
             }
 
             // Daily Check-In Card (Fasting adherence & Nutrition)
@@ -3052,76 +3123,211 @@ fun SessionEditorBody(
                 saveLabel
             }
 
-            Button(
-                onClick = {
-                    val cycleId = effectiveCycleId
-                    if (cycleId == null) {
-                        scope.launch { snackbar.showSnackbar("Create and select a cycle first (Cycles tab).") }
-                        return@Button
+            fun validateReadyBlockDrafts(): Pair<Long, List<BlockDraft>>? {
+                val cycleId = effectiveCycleId
+                if (cycleId == null) {
+                    scope.launch { snackbar.showSnackbar("Create and select a cycle first (Cycles tab).") }
+                    return null
+                }
+                val availableDrafts = loadedAvailableBlocks.flatMap { it.toBlockDrafts(exercises, repMaxes) }
+                val legacyDrafts = if (loadedAvailableBlocks.isNotEmpty() && blocks.all { it.isBlankLegacyPlaceholder() }) {
+                    emptyList()
+                } else {
+                    blocks.mapNotNull { it.toDraftOrNull() }
+                }
+                val blockDrafts = availableDrafts + legacyDrafts
+                if (blockDrafts.isEmpty()) {
+                    scope.launch { snackbar.showSnackbar("Add at least one complex or exercise with content.") }
+                    return null
+                }
+                return cycleId to blockDrafts
+            }
+
+            fun submitSession(cycleId: Long, blockDrafts: List<BlockDraft>, timing: SessionTimingData?) {
+                val inheritedMap = loadedAvailableBlocks
+                    .mapNotNull { it.inheritedTrackedPrSlotsForParent(exercises) }
+                    .groupBy({ it.first }, { it.second })
+                    .mapValues { (_, lists) -> AvailableBlockCodec.normalizeTrackedPrSlots(lists.flatten()) }
+                val syncTemplateId = if (syncRoutineTemplateChecked) syncTargetRoutine?.id else null
+                val syncTemplateItems = if (syncTemplateId != null) syncTargetItems.orEmpty() else emptyList()
+                val rawBreakdown = if (!isActiveLogTab && timing == null) {
+                    editedTimingRawJson?.takeIf { SessionTimingCodec.isCorrupt(it) }
+                } else {
+                    timing?.let { t ->
+                        t.toBreakdownJson() ?: editedTimingRawJson?.takeIf { SessionTimingCodec.isCorrupt(it) }
                     }
-                    val availableDrafts = loadedAvailableBlocks.flatMap { it.toBlockDrafts(exercises, repMaxes) }
-                    val legacyDrafts = if (loadedAvailableBlocks.isNotEmpty() && blocks.all { it.isBlankLegacyPlaceholder() }) {
-                        emptyList()
-                    } else {
-                        blocks.mapNotNull { it.toDraftOrNull() }
-                    }
-                    val blockDrafts = availableDrafts + legacyDrafts
-                    if (blockDrafts.isEmpty()) {
-                        scope.launch { snackbar.showSnackbar("Add at least one complex or exercise with content.") }
-                        return@Button
-                    }
-                    val inheritedMap = loadedAvailableBlocks
-                        .mapNotNull { it.inheritedTrackedPrSlotsForParent(exercises) }
-                        .groupBy({ it.first }, { it.second })
-                        .mapValues { (_, lists) -> AvailableBlockCodec.normalizeTrackedPrSlots(lists.flatten()) }
-                    val syncTemplateId = if (syncRoutineTemplateChecked) {
-                        syncTargetRoutine?.id
-                    } else {
-                        null
-                    }
-                    val syncTemplateItems = if (syncTemplateId != null) {
-                        syncTargetItems.orEmpty()
-                    } else {
-                        emptyList()
-                    }
-                    onSubmit(
-                        SessionDraft(
-                            cycleId = cycleId,
-                            date = date,
-                            title = title.trim(),
-                            notes = notes.trim(),
-                            blocks = blockDrafts,
-                            reconcileRepMaxes = isEditMode,
-                            managedRepMaxIds = if (isEditMode) managedRepMaxIds else null,
-                            inheritedBlockTrackedPrs = inheritedMap,
-                            syncRoutineTemplateId = syncTemplateId,
-                            syncRoutineTemplateItems = syncTemplateItems
-                        )
+                }
+                onSubmit(
+                    SessionDraft(
+                        cycleId = cycleId,
+                        date = date,
+                        title = title.trim(),
+                        notes = notes.trim(),
+                        blocks = blockDrafts,
+                        reconcileRepMaxes = isEditMode,
+                        managedRepMaxIds = if (isEditMode) managedRepMaxIds else null,
+                        inheritedBlockTrackedPrs = inheritedMap,
+                        syncRoutineTemplateId = syncTemplateId,
+                        syncRoutineTemplateItems = syncTemplateItems,
+                        startedAtEpochMillis = timing?.startedAtEpochMillis,
+                        endedAtEpochMillis = timing?.endedAtEpochMillis,
+                        durationSeconds = timing?.durationSeconds,
+                        timingBreakdownJson = rawBreakdown
                     )
-                    if (clearAfterSave) {
-                        recentlyRemovedItems.clear()
-                        if (isActiveLogTab) {
-                            if (LiveSessionDockResolver.shouldStopTimerOnDraftReset(
-                                    timerSnapshot = timerSnapshot,
-                                    draftBlockKeys = buildCurrentDraftSnapshot().resolveBlockKeys(),
-                                    isSaveCompletion = true
-                                )
-                            ) {
-                                timerEngine.stopAndClearAll()
-                                TimerService.stopService(context)
-                            }
-                            skipFlushOnDispose = true
-                            if (onDiscardDraft != null) {
-                                onDiscardDraft.invoke()
-                            } else {
-                                formKey += 1
-                            }
+                )
+                if (clearAfterSave) {
+                    recentlyRemovedItems.clear()
+                    if (isActiveLogTab) {
+                        if (LiveSessionDockResolver.shouldStopTimerOnDraftReset(
+                                timerSnapshot = timerSnapshot,
+                                draftBlockKeys = buildCurrentDraftSnapshot().resolveBlockKeys(),
+                                isSaveCompletion = true
+                            )
+                        ) {
+                            timerEngine.stopAndClearAll()
+                            TimerService.stopService(context)
+                        }
+                        skipFlushOnDispose = true
+                        if (onDiscardDraft != null) {
+                            onDiscardDraft.invoke()
                         } else {
                             formKey += 1
                         }
-                        scope.launch { snackbar.showSnackbar("Session saved successfully!") }
                     } else {
-                        onBack?.invoke()
+                        formKey += 1
+                    }
+                    scope.launch { snackbar.showSnackbar("Session saved successfully!") }
+                } else {
+                    onBack?.invoke()
+                }
+            }
+
+            if (showTimeEditDialog) {
+                val activeDraft = if (isActiveLogTab) {
+                    viewModel.activeSessionTiming.collectAsStateWithLifecycle().value
+                } else {
+                    ActiveSessionTimingDraft()
+                }
+                val baseTiming = if (isActiveLogTab) {
+                    SessionTimingData(
+                        startedAtEpochMillis = activeDraft.startedAtEpochMillis,
+                        endedAtEpochMillis = activeDraft.endedAtEpochMillis ?: activeDraft.lastTimerActivityEpochMillis,
+                        durationSeconds = activeDraft.durationSeconds,
+                        segments = activeDraft.segments
+                    )
+                } else {
+                    editedTiming
+                }
+                val initStart = baseTiming.startedAtEpochMillis?.let { SessionTimingFormatter.formatClockTime(it) } ?: ""
+                val initEnd = baseTiming.endedAtEpochMillis?.let { SessionTimingFormatter.formatClockTime(it) } ?: ""
+                val initDur = if (initStart.isBlank() && initEnd.isBlank()) {
+                    baseTiming.durationSeconds?.takeIf { it > 0 }?.let { (it / 60).coerceAtLeast(1).toString() } ?: ""
+                } else {
+                    ""
+                }
+                SessionTimeEditDialog(
+                    initialStart = initStart,
+                    initialEnd = initEnd,
+                    initialDurationMinutes = initDur,
+                    baseDate = date,
+                    onDismiss = {
+                        showTimeEditDialog = false
+                        pendingSaveAfterTimeEdit = false
+                    },
+                    onConfirm = { valid ->
+                        showTimeEditDialog = false
+                        val shouldSave = pendingSaveAfterTimeEdit
+                        pendingSaveAfterTimeEdit = false
+                        if (isActiveLogTab) {
+                            val latestDraft = viewModel.activeSessionTiming.value
+                            val updatedDraft = latestDraft.copy(
+                                startedAtEpochMillis = valid.startedAtEpochMillis,
+                                endedAtEpochMillis = valid.endedAtEpochMillis,
+                                durationSeconds = valid.durationSeconds,
+                                hasManualTimeOverride = true
+                            )
+                            viewModel.updateActiveSessionTiming(updatedDraft)
+                            if (shouldSave) {
+                                val ready = validateReadyBlockDrafts()
+                                if (ready != null) {
+                                    submitSession(
+                                        ready.first,
+                                        ready.second,
+                                        SessionTimingRules.finalizeForSave(updatedDraft, System.currentTimeMillis())
+                                            .takeIf { it.hasAnyTiming }
+                                    )
+                                }
+                            }
+                        } else {
+                            editedTiming = editedTiming.copy(
+                                startedAtEpochMillis = valid.startedAtEpochMillis,
+                                endedAtEpochMillis = valid.endedAtEpochMillis,
+                                durationSeconds = valid.durationSeconds
+                            )
+                        }
+                    }
+                )
+            }
+
+            if (showForgottenSaveDialog && isActiveLogTab) {
+                val timingDraft by viewModel.activeSessionTiming.collectAsStateWithLifecycle()
+                val started = timingDraft.startedAtEpochMillis
+                val timerEnd = timingDraft.lastTimerActivityEpochMillis
+                if (started != null && timerEnd != null) {
+                    ForgottenSaveTimingDialog(
+                        startedAtMillis = started,
+                        timerEndMillis = timerEnd,
+                        nowMillis = forgottenSaveNowMillis,
+                        onUseTimerEnd = {
+                            showForgottenSaveDialog = false
+                            val ready = validateReadyBlockDrafts() ?: return@ForgottenSaveTimingDialog
+                            val finalized = SessionTimingRules.finalizeForSave(
+                                timingDraft,
+                                forgottenSaveNowMillis,
+                                chosenEndMillisOverride = timerEnd
+                            ).takeIf { it.hasAnyTiming }
+                            submitSession(ready.first, ready.second, finalized)
+                        },
+                        onUseNow = {
+                            showForgottenSaveDialog = false
+                            val ready = validateReadyBlockDrafts() ?: return@ForgottenSaveTimingDialog
+                            val finalized = SessionTimingRules.finalizeForSave(
+                                timingDraft,
+                                forgottenSaveNowMillis
+                            ).takeIf { it.hasAnyTiming }
+                            submitSession(ready.first, ready.second, finalized)
+                        },
+                        onCustom = {
+                            showForgottenSaveDialog = false
+                            pendingSaveAfterTimeEdit = true
+                            showTimeEditDialog = true
+                        },
+                        onDismiss = { showForgottenSaveDialog = false }
+                    )
+                } else {
+                    showForgottenSaveDialog = false
+                }
+            }
+
+            Button(
+                onClick = {
+                    val ready = validateReadyBlockDrafts() ?: return@Button
+                    val (cycleId, blockDrafts) = ready
+                    if (isActiveLogTab) {
+                        val now = System.currentTimeMillis()
+                        val timingDraft = viewModel.activeSessionTiming.value
+                        val logTimerRunning = timerSnapshot.isRunning &&
+                            LiveSessionDockResolver.isLogSessionTimer(timerSnapshot)
+                        if (SessionTimingRules.shouldPromptForgottenSave(timingDraft, now, logTimerRunning)) {
+                            forgottenSaveNowMillis = now
+                            showForgottenSaveDialog = true
+                            return@Button
+                        }
+                        val finalized = SessionTimingRules.finalizeForSave(timingDraft, now)
+                            .takeIf { it.hasAnyTiming }
+                        submitSession(cycleId, blockDrafts, finalized)
+                    } else {
+                        submitSession(cycleId, blockDrafts, editedTiming.takeIf { it.hasAnyTiming })
                     }
                 },
                 modifier = Modifier
@@ -3898,5 +4104,49 @@ fun SessionEditorScreen(
         onSubmit = { draft ->
             if (copy) viewModel.saveSession(draft) else viewModel.updateSession(sessionId, draft)
         }
+    )
+}
+
+@Composable
+private fun LogSessionTimingCard(
+    viewModel: AppViewModel,
+    timerEngine: TimerEngine,
+    onStartTimer: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val draft by viewModel.activeSessionTiming.collectAsStateWithLifecycle()
+    val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
+    val isRunning = snapshot.isRunning && LiveSessionDockResolver.isLogSessionTimer(snapshot)
+    val displayTiming = if (draft.hasManualTimeOverride) {
+        SessionTimingData(
+            startedAtEpochMillis = draft.startedAtEpochMillis,
+            endedAtEpochMillis = draft.endedAtEpochMillis,
+            durationSeconds = draft.durationSeconds,
+            segments = draft.segments
+        )
+    } else if (draft.startedAtEpochMillis != null) {
+        val started = draft.startedAtEpochMillis!!
+        val endOrLatest = if (isRunning) {
+            maxOf(draft.lastTimerActivityEpochMillis ?: started, System.currentTimeMillis())
+        } else {
+            draft.lastTimerActivityEpochMillis ?: started
+        }
+        val wallSec = ((endOrLatest - started) / 1000L).toInt().coerceAtLeast(0)
+        SessionTimingData(
+            startedAtEpochMillis = started,
+            endedAtEpochMillis = if (isRunning) null else draft.lastTimerActivityEpochMillis,
+            durationSeconds = maxOf(wallSec, draft.trackedSeconds),
+            segments = draft.segments
+        )
+    } else {
+        SessionTimingData(durationSeconds = draft.durationSeconds, segments = draft.segments)
+    }
+    SessionTimingSummaryCard(
+        timing = displayTiming,
+        isTimerRunning = isRunning,
+        showStartTimer = true,
+        onStartTimer = onStartTimer,
+        onEdit = onEdit,
+        onClear = { viewModel.clearActiveSessionTiming() }
     )
 }

@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion10() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion11() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 10", Regex("""version\s*=\s*10""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 11", Regex("""version\s*=\s*11""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -175,5 +175,22 @@ class RoomSchemaExportTest {
         assertTrue("Schema 10.json must contain startingWeightKg in cycles", content10.contains("\"columnName\": \"startingWeightKg\""))
         assertTrue("Schema 10.json must contain targetWeightKg in cycles", content10.contains("\"columnName\": \"targetWeightKg\""))
         assertTrue("Schema 10.json must contain isBaselineAutoDerived in cycles", content10.contains("\"columnName\": \"isBaselineAutoDerived\""))
+
+        // Now verify 11.json
+        val candidatePaths11 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/11.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/11.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/11.json")
+        )
+        val schemaFile11 = candidatePaths11.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 11.json must exist in schemas directory", schemaFile11)
+
+        val content11 = schemaFile11!!.readText()
+        assertTrue("Schema 11.json must have formatVersion 1", content11.contains("\"formatVersion\": 1"))
+        assertTrue("Schema 11.json must specify database version 11", content11.contains("\"version\": 11"))
+        assertTrue("Schema 11.json must contain startedAtEpochMillis in sessions", content11.contains("\"columnName\": \"startedAtEpochMillis\""))
+        assertTrue("Schema 11.json must contain endedAtEpochMillis in sessions", content11.contains("\"columnName\": \"endedAtEpochMillis\""))
+        assertTrue("Schema 11.json must contain durationSeconds in sessions", content11.contains("\"columnName\": \"durationSeconds\""))
+        assertTrue("Schema 11.json must contain timingBreakdownJson in sessions", content11.contains("\"columnName\": \"timingBreakdownJson\""))
     }
 }

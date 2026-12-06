@@ -3,6 +3,7 @@ package com.fractanomics.crosstraining.ui.draft
 import androidx.compose.runtime.Immutable
 import com.fractanomics.crosstraining.ui.navigation.BottomDestination
 import com.fractanomics.crosstraining.ui.navigation.DrawerItem
+import com.fractanomics.crosstraining.ui.timer.TimerOrigin
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerSnapshot
 
@@ -43,15 +44,23 @@ object LiveSessionDockResolver {
         timerSourceBlockKey = timerSnapshot.activeConfig.sourceBlockKey,
         timerQueuedBlockKeys = timerSnapshot.queuedStages
             .mapNotNull { it.config.sourceBlockKey?.takeIf(String::isNotBlank) }
-            .toSet()
+            .toSet(),
+        isTimerLogSessionOrigin = isLogSessionTimer(timerSnapshot)
     )
+
+    /** True when the active or any queued stage was launched from the Log Session editor. */
+    fun isLogSessionTimer(timerSnapshot: TimerSnapshot): Boolean =
+        timerSnapshot.phase != TimerPhase.IDLE &&
+            (timerSnapshot.activeConfig.origin == TimerOrigin.LOG_SESSION ||
+                timerSnapshot.queuedStages.any { it.config.origin == TimerOrigin.LOG_SESSION })
 
     fun resolve(
         currentRoute: String?,
         summary: ActiveWorkoutSummary,
         isTimerActive: Boolean,
         timerSourceBlockKey: String?,
-        timerQueuedBlockKeys: Set<String> = emptySet()
+        timerQueuedBlockKeys: Set<String> = emptySet(),
+        isTimerLogSessionOrigin: Boolean = false
     ): LiveDockUiState {
         val isOnLog = currentRoute == BottomDestination.LOG.route
         val isOnTimer = currentRoute == DrawerItem.TIMER.route
@@ -59,7 +68,8 @@ object LiveSessionDockResolver {
 
         val isTimerLinkedToWorkout = isTimerActive &&
             isWorkoutActive &&
-            ((!timerSourceBlockKey.isNullOrBlank() && timerSourceBlockKey in summary.blockKeys) ||
+            (isTimerLogSessionOrigin ||
+                (!timerSourceBlockKey.isNullOrBlank() && timerSourceBlockKey in summary.blockKeys) ||
                 timerQueuedBlockKeys.any { it in summary.blockKeys })
 
         val mode = when {
@@ -119,6 +129,9 @@ object LiveSessionDockResolver {
     ): Boolean {
         if (timerSnapshot.phase == TimerPhase.IDLE) return false
         if (isSaveCompletion && timerSnapshot.phase == TimerPhase.FINISHED) return true
+        // Timers launched from the Log Session editor belong to this draft by definition, even a
+        // solo Warm-up or ad-hoc stage that carries no draft block key.
+        if (isLogSessionTimer(timerSnapshot)) return true
         // A draft with no blocks owns no timers: never treat an unrelated block-linked
         // timer (e.g. one started from a History editor) as belonging to this draft.
         if (draftBlockKeys.isEmpty()) return false

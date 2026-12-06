@@ -28,5 +28,12 @@ data class Session(
     val cycleId: Long,
     val date: LocalDate,
     val title: String = "",
-    val notes: String = ""
+    val notes: String = "",
+    /** Wall-clock start (epoch millis) of the timed workout, or null for untimed sessions. */
+    val startedAtEpochMillis: Long? = null,
+    val endedAtEpochMillis: Long? = null,
+    /** Wall-clock (or manually entered) total duration in seconds. */
+    val durationSeconds: Int? = null,
+    /** Compact JSON of ordered stage/transition segments (see SessionTimingCodec). */
+    val timingBreakdownJson: String? = null
 )

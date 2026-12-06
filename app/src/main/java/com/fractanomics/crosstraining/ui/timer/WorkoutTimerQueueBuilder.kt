@@ -103,7 +103,8 @@ object WorkoutTimerQueueBuilder {
             soundEnabled = baseConfig.soundEnabled,
             vibrationEnabled = baseConfig.vibrationEnabled,
             workoutLabel = anchorEntry.title.trim(),
-            sourceBlockKey = anchorEntry.blockKey
+            sourceBlockKey = anchorEntry.blockKey,
+            origin = baseConfig.origin
         )
 
         val queuedStages = entries.drop(safeAnchor + 1).map { entry ->
@@ -134,7 +135,8 @@ object WorkoutTimerQueueBuilder {
             soundEnabled = baseConfig.soundEnabled,
             vibrationEnabled = baseConfig.vibrationEnabled,
             workoutLabel = entry.title.trim(),
-            sourceBlockKey = entry.blockKey
+            sourceBlockKey = entry.blockKey,
+            origin = baseConfig.origin
         ),
         transitionSeconds = transitionSeconds.coerceAtLeast(0)
     )

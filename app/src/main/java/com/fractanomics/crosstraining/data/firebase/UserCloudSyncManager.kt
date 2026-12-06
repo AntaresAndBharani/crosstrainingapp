@@ -707,6 +707,12 @@ object UserCloudSyncManager {
                                     "title" to swb.session.title,
                                     "notes" to swb.session.notes
                                 )
+                                swb.session.startedAtEpochMillis?.let { sessionMap["startedAtEpochMillis"] = it }
+                                swb.session.endedAtEpochMillis?.let { sessionMap["endedAtEpochMillis"] = it }
+                                swb.session.durationSeconds?.let { sessionMap["durationSeconds"] = it }
+                                swb.session.timingBreakdownJson?.takeIf { it.isNotBlank() }?.let {
+                                    sessionMap["timingBreakdownJson"] = it
+                                }
                                 if (cycleName != null) {
                                     sessionMap["cycleName"] = cycleName
                                 }
@@ -1353,7 +1359,13 @@ object UserCloudSyncManager {
                         val dateStr = sMap["date"] as? String ?: return@forEach
                         val date = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return@forEach
                         val title = (sMap["title"] as? String) ?: ""
-                        val key = Triple(date, title.trim().lowercase(), remoteSessionContentSignature(swbMap))
+                        // Distinct timed workouts (different startedAt) with identical content stay separate.
+                        val timingSuffix = (sMap["startedAtEpochMillis"] as? Number)?.toLong()?.let { "@$it" } ?: ""
+                        val key = Triple(
+                            date,
+                            title.trim().lowercase(),
+                            remoteSessionContentSignature(swbMap) + timingSuffix
+                        )
                         val existing = deduplicatedSessions[key]
                         if (existing == null) {
                             deduplicatedSessions[key] = swbMap
@@ -1377,17 +1389,20 @@ object UserCloudSyncManager {
                     // distinct same-titled remote session is never collapsed onto (or overwrites) the first.
                     val claimedLocalSessionIds = mutableSetOf<Long>()
                     // Pass 1: pair incoming sessions with the local session of identical date/title/content
-                    // first, so a stamped (edited) remote session can only fall back to a local session that
-                    // has no exact remote counterpart — independent of remote list order.
+                    // first (matching exact non-null startedAtEpochMillis before falling back to untimed/compatible
+                    // rows), so same-day identical workouts with distinct start timestamps never collapse.
                     val exactPairByIncomingIndex = HashMap<Int, Long>()
                     run {
                         val exerciseNamesById = repo.getAllExercisesOnce().associate { it.id to it.name }
                         val localSignatures = existingSessions.associate {
                             it.session.id to remoteSessionContentSignature(localSessionAsRemotePayload(it, exerciseNamesById))
                         }
+                        // Pass 1A: exact timestamp match first when both remote and local carry startedAtEpochMillis.
                         incomingSessions.forEachIndexed { incomingIndex, swbMap ->
                             @Suppress("UNCHECKED_CAST")
                             val sMap = swbMap["session"] as? Map<String, Any> ?: return@forEachIndexed
+                            val remoteStartedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong()
+                                ?: return@forEachIndexed
                             val date = (sMap["date"] as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                                 ?: return@forEachIndexed
                             val title = (sMap["title"] as? String ?: "").trim()
@@ -1396,14 +1411,58 @@ object UserCloudSyncManager {
                                 it.session.id !in claimedLocalSessionIds &&
                                     it.session.date == date &&
                                     it.session.title.trim().equals(title, ignoreCase = true) &&
-                                    localSignatures[it.session.id] == signature
+                                    localSignatures[it.session.id] == signature &&
+                                    it.session.startedAtEpochMillis == remoteStartedAt
                             }?.let {
                                 exactPairByIncomingIndex[incomingIndex] = it.session.id
                                 claimedLocalSessionIds.add(it.session.id)
                             }
                         }
+                        // Pass 1B: remaining exact-signature matches without conflicting non-null start timestamps.
+                        incomingSessions.forEachIndexed { incomingIndex, swbMap ->
+                            if (incomingIndex in exactPairByIncomingIndex) return@forEachIndexed
+                            @Suppress("UNCHECKED_CAST")
+                            val sMap = swbMap["session"] as? Map<String, Any> ?: return@forEachIndexed
+                            val date = (sMap["date"] as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                                ?: return@forEachIndexed
+                            val title = (sMap["title"] as? String ?: "").trim()
+                            val signature = remoteSessionContentSignature(swbMap)
+                            val remoteStartedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong()
+                            val candidates = existingSessions.filter {
+                                it.session.id !in claimedLocalSessionIds &&
+                                    it.session.date == date &&
+                                    it.session.title.trim().equals(title, ignoreCase = true) &&
+                                    localSignatures[it.session.id] == signature &&
+                                    (remoteStartedAt == null ||
+                                        it.session.startedAtEpochMillis == null ||
+                                        it.session.startedAtEpochMillis == remoteStartedAt)
+                            }
+                            val matched = if (remoteStartedAt != null) {
+                                candidates.firstOrNull { it.session.startedAtEpochMillis == null }
+                            } else {
+                                candidates.firstOrNull { it.session.startedAtEpochMillis == null }
+                                    ?: candidates.firstOrNull()
+                            }
+                            matched?.let {
+                                exactPairByIncomingIndex[incomingIndex] = it.session.id
+                                claimedLocalSessionIds.add(it.session.id)
+                            }
+                        }
                     }
-                    // Pass 2: reconcile every incoming session (exact pair, else first unclaimed date/title match).
+                    // Every non-null startedAtEpochMillis carried by an incoming session, per (date, title). A local
+                    // timed session whose start is absent here has no remote twin of its own, so it may be paired with
+                    // an incoming session whose start differs (e.g. start time edited on one side) instead of duplicating.
+                    val incomingStartsByDateTitle = HashMap<Pair<LocalDate, String>, MutableSet<Long>>()
+                    incomingSessions.forEach { swbMap ->
+                        @Suppress("UNCHECKED_CAST")
+                        val sMap = swbMap["session"] as? Map<String, Any> ?: return@forEach
+                        val startedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong() ?: return@forEach
+                        val date = (sMap["date"] as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            ?: return@forEach
+                        val titleKey = (sMap["title"] as? String ?: "").trim().lowercase()
+                        incomingStartsByDateTitle.getOrPut(date to titleKey) { mutableSetOf() }.add(startedAt)
+                    }
+                    // Pass 2: reconcile every incoming session (exact pair, else timestamp-compatible date/title match).
                     incomingSessions.forEachIndexed { incomingIndex, swbMap ->
                         @Suppress("UNCHECKED_CAST")
                         val sMap = swbMap["session"] as? Map<String, Any> ?: return@forEachIndexed
@@ -1417,14 +1476,43 @@ object UserCloudSyncManager {
                         val hasRemoteUpdateTimestamp = sMap["updatedAtMillis"] != null || deleted
 
                         val exactLocalId = exactPairByIncomingIndex[incomingIndex]
+                        val remoteStartedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong()
                         val existingIndex = if (exactLocalId != null) {
                             existingSessions.indexOfFirst { it.session.id == exactLocalId }
                         } else {
-                            existingSessions.indexOfFirst {
+                            val candidates = existingSessions.filter {
                                 it.session.id !in claimedLocalSessionIds &&
                                     it.session.date == date &&
-                                    it.session.title.trim().equals(title.trim(), ignoreCase = true)
+                                    it.session.title.trim().equals(title.trim(), ignoreCase = true) &&
+                                    (remoteStartedAt == null ||
+                                        it.session.startedAtEpochMillis == null ||
+                                        it.session.startedAtEpochMillis == remoteStartedAt)
                             }
+                            val fallback = if (remoteStartedAt != null) {
+                                candidates.firstOrNull { it.session.startedAtEpochMillis == remoteStartedAt }
+                                    ?: candidates.firstOrNull { it.session.startedAtEpochMillis == null }
+                                    ?: if (deleted) null else run {
+                                        // Last resort: an unclaimed same-day/title local whose own (different) start
+                                        // has no incoming counterpart — the same workout with an edited start time.
+                                        // Nearest start wins so distinct twins are never cross-paired arbitrarily.
+                                        // Never for tombstones: a remote delete must not hit a different unsynced workout.
+                                        val incomingStarts = incomingStartsByDateTitle[date to title.trim().lowercase()].orEmpty()
+                                        existingSessions
+                                            .filter {
+                                                val localStart = it.session.startedAtEpochMillis
+                                                it.session.id !in claimedLocalSessionIds &&
+                                                    it.session.date == date &&
+                                                    it.session.title.trim().equals(title.trim(), ignoreCase = true) &&
+                                                    localStart != null &&
+                                                    localStart !in incomingStarts
+                                            }
+                                            .minByOrNull { kotlin.math.abs(it.session.startedAtEpochMillis!! - remoteStartedAt) }
+                                    }
+                            } else {
+                                candidates.firstOrNull { it.session.startedAtEpochMillis == null }
+                                    ?: candidates.firstOrNull()
+                            }
+                            fallback?.let { ex -> existingSessions.indexOfFirst { it.session.id == ex.session.id } } ?: -1
                         }
                         val existingSession = if (existingIndex >= 0) existingSessions[existingIndex] else null
                         existingSession?.let { claimedLocalSessionIds.add(it.session.id) }
@@ -1505,14 +1593,37 @@ object UserCloudSyncManager {
                                 }
                                 com.fractanomics.crosstraining.data.BlockInsert(block = block, sets = sets)
                             }
+                            val remoteStartedAt = (sMap["startedAtEpochMillis"] as? Number)?.toLong()
+                            val remoteEndedAt = (sMap["endedAtEpochMillis"] as? Number)?.toLong()
+                            val remoteDuration = (sMap["durationSeconds"] as? Number)?.toInt()
+                            val remoteTimingJson = (sMap["timingBreakdownJson"] as? String)?.takeIf { it.isNotBlank() }
                             if (existingSession == null) {
-                                val newSession = Session(id = 0, cycleId = cycleId, date = date, title = title, notes = notes)
+                                val newSession = Session(
+                                    id = 0,
+                                    cycleId = cycleId,
+                                    date = date,
+                                    title = title,
+                                    notes = notes,
+                                    startedAtEpochMillis = remoteStartedAt,
+                                    endedAtEpochMillis = remoteEndedAt,
+                                    durationSeconds = remoteDuration,
+                                    timingBreakdownJson = remoteTimingJson
+                                )
                                 val savedId = repo.saveSession(newSession, blockInserts)
                                 claimedLocalSessionIds.add(savedId)
                                 repo.sessionById(savedId)?.let { existingSessions.add(it) }
                                     ?: existingSessions.add(SessionWithBlocks(newSession.copy(id = savedId), emptyList()))
                             } else {
-                                val updatedSession = existingSession.session.copy(cycleId = cycleId, title = title, notes = notes)
+                                // Remote edits (e.g. MCP) that omit timing must never wipe local timing.
+                                val updatedSession = existingSession.session.copy(
+                                    cycleId = cycleId,
+                                    title = title,
+                                    notes = notes,
+                                    startedAtEpochMillis = remoteStartedAt ?: existingSession.session.startedAtEpochMillis,
+                                    endedAtEpochMillis = remoteEndedAt ?: existingSession.session.endedAtEpochMillis,
+                                    durationSeconds = remoteDuration ?: existingSession.session.durationSeconds,
+                                    timingBreakdownJson = remoteTimingJson ?: existingSession.session.timingBreakdownJson
+                                )
                                 repo.updateSession(updatedSession, blockInserts)
                                 repo.sessionById(updatedSession.id)?.let { existingSessions[existingIndex] = it }
                             }

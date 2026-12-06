@@ -1,7 +1,10 @@
 package com.fractanomics.crosstraining.ui.draft
 
 import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft
 import com.fractanomics.crosstraining.data.model.MetricType
+import com.fractanomics.crosstraining.data.model.SessionTimingSegment
+import com.fractanomics.crosstraining.data.model.SessionTimingSegmentKind
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.TargetMode
 import org.junit.Assert.assertEquals
@@ -328,5 +331,25 @@ class ActiveWorkoutDraftCodecTest {
         assertTrue(decoded!!.hasPersistableState())
         assertFalse(decoded.toSummary(today).isActive)
         assertEquals("Back Squat", decoded.recentlyRemovedItems.single().displayTitle)
+    }
+
+    @Test
+    fun `timingDraft round-trips inside ActiveWorkoutDraftSnapshot and activates draft`() {
+        val today = LocalDate.of(2026, 12, 6)
+        val timing = ActiveSessionTimingDraft(
+            startedAtEpochMillis = 1_796_576_700_000L,
+            endedAtEpochMillis = null,
+            durationSeconds = null,
+            lastTimerActivityEpochMillis = 1_796_577_600_000L,
+            hasManualTimeOverride = false,
+            segments = listOf(
+                SessionTimingSegment(SessionTimingSegmentKind.WARMUP, "Warm-up", 900, "__workout_warmup__")
+            )
+        )
+        val draft = ActiveWorkoutDraftSnapshot(dateEpochDay = today.toEpochDay(), timingDraft = timing)
+        assertTrue(draft.isMeaningfullyActive())
+        val decoded = ActiveWorkoutDraftCodec.decode(ActiveWorkoutDraftCodec.encode(draft))
+        assertNotNull(decoded)
+        assertEquals(timing, decoded!!.timingDraft)
     }
 }

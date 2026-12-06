@@ -59,6 +59,7 @@ import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
 import com.fractanomics.crosstraining.ui.timer.NotificationPermissionHelper
 import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
+import com.fractanomics.crosstraining.ui.timer.asStandaloneQuickTimer
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerService
@@ -76,7 +77,7 @@ fun TimerScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var draftConfig by remember { mutableStateOf(timerEngine.currentConfig) }
+    var draftConfig by remember { mutableStateOf(timerEngine.currentConfig.asStandaloneQuickTimer()) }
     var editingStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var showNextModeSheet by remember { mutableStateOf(false) }
     var continueFromFinishedMode by remember { mutableStateOf(false) }
@@ -84,7 +85,7 @@ fun TimerScreen(
 
     LaunchedEffect(snapshot.phase) {
         if (snapshot.phase == TimerPhase.IDLE) {
-            draftConfig = timerEngine.currentConfig
+            draftConfig = timerEngine.currentConfig.asStandaloneQuickTimer()
         }
     }
 
@@ -204,7 +205,13 @@ fun TimerScreen(
 
                         Button(
                             onClick = {
-                                timerEngine.configureQueue(draftConfig, timerEngine.snapshot.value.queuedStages)
+                                timerEngine.configureQueue(
+                                    draftConfig.asStandaloneQuickTimer(),
+                                    // A drawer Quick Timer never records into the Log Session, queued stages included.
+                                    timerEngine.snapshot.value.queuedStages.map {
+                                        it.copy(config = it.config.asStandaloneQuickTimer())
+                                    }
+                                )
                                 timerEngine.start()
                                 requestNotificationAndStartService()
                             },
