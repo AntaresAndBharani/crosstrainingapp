@@ -35,6 +35,21 @@ data class LiveAdjustmentUiState(
         get() = if (nextRoundIndex < totalRounds) "R$nextRoundIndex to R$totalRounds" else "R$nextRoundIndex"
 }
 
+/** Pure UI state projection for live current-interval remaining-time adjustments (`WORK` / `REST`). */
+@Immutable
+data class CurrentIntervalAdjustmentUiState(
+    val showControls: Boolean = false,
+    val label: String = "Current Interval",
+    val spokenLabel: String = "current interval",
+    val dialogTitle: String = "Edit Current Interval",
+    val stepSeconds: Int = ContinuousTimerUiResolver.CURRENT_INTERVAL_STEP_SECONDS,
+    val currentRemainingSeconds: Int = 0,
+    val minSeconds: Int = TimerEngine.MIN_CURRENT_INTERVAL_SECONDS,
+    val maxSeconds: Int = TimerEngine.MAX_CURRENT_INTERVAL_SECONDS,
+    val canDecrement: Boolean = false,
+    val canIncrement: Boolean = false
+)
+
 /** Curated quick-start stage preset for [NextModeConfigSheet]. */
 data class TimerPresetSpec(
     val title: String,
@@ -48,7 +63,43 @@ data class TimerPresetSpec(
  */
 object ContinuousTimerUiResolver {
 
+    const val CURRENT_INTERVAL_STEP_SECONDS: Int = 15
+
     val QUICK_TRANSITION_SECONDS: List<Int> = listOf(0, 30, 60, 90, 120)
+
+    /** Resolves visibility, context-aware labeling, and bounds for the live current-interval stepper. */
+    fun resolveCurrentIntervalAdjustmentUiState(snapshot: TimerSnapshot): CurrentIntervalAdjustmentUiState {
+        val isActiveInterval = snapshot.phase == TimerPhase.WORK || snapshot.phase == TimerPhase.REST
+        if (!isActiveInterval) {
+            return CurrentIntervalAdjustmentUiState(showControls = false)
+        }
+
+        val (baseLabel, baseSpoken) = when {
+            snapshot.phase == TimerPhase.REST -> "Current Rest" to "current rest"
+            snapshot.activeConfig.isWarmupStage -> "Current Warm-up" to "current warm-up"
+            snapshot.mode == TimerMode.TABATA -> "Current Work" to "current work"
+            snapshot.mode == TimerMode.REST -> "Current Rest" to "current rest"
+            else -> "Current Interval" to "current interval"
+        }
+
+        val showRoundSuffix = snapshot.totalRounds > 1
+        val label = if (showRoundSuffix) "$baseLabel (R${snapshot.currentRound})" else baseLabel
+        val spokenLabel = if (showRoundSuffix) "$baseSpoken round ${snapshot.currentRound}" else baseSpoken
+        val remaining = snapshot.roundSecondsRemaining.coerceAtLeast(0)
+
+        return CurrentIntervalAdjustmentUiState(
+            showControls = true,
+            label = label,
+            spokenLabel = spokenLabel,
+            dialogTitle = "Edit $baseLabel",
+            stepSeconds = CURRENT_INTERVAL_STEP_SECONDS,
+            currentRemainingSeconds = remaining,
+            minSeconds = TimerEngine.MIN_CURRENT_INTERVAL_SECONDS,
+            maxSeconds = TimerEngine.MAX_CURRENT_INTERVAL_SECONDS,
+            canDecrement = remaining > TimerEngine.MIN_CURRENT_INTERVAL_SECONDS,
+            canIncrement = remaining < TimerEngine.MAX_CURRENT_INTERVAL_SECONDS
+        )
+    }
 
     val WARMUP_TIME_CAP_PRESET_MINUTES: List<Int> = listOf(5, 10, 15, 20)
 
