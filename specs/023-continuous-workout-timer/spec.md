@@ -128,5 +128,5 @@ As an athlete viewing the timer on a narrow phone (`360dp`) or with enlarged acc
 
 ## Assumptions
 
-- Timer audio (`ToneGenerator`) and vibration (`Vibrator`) implementations in `TimerEngine` are safely guarded against null/headless JVM environments (`isReturnDefaultValues = true` in `app/build.gradle.kts`), matching existing engine tests.
+- Timer audio (`ToneGenerator`) and vibration (`Vibrator`) implementations (encapsulated in `AndroidTimerAlertController` behind the `TimerAlertController` seam injected into `TimerEngine`) are safely guarded against null/headless JVM environments (`isReturnDefaultValues = true` in `app/build.gradle.kts`), matching existing engine tests.
 - Workout presets (`Presets`) on `NextModeConfigSheet` can reuse quick sensible presets (e.g. `EMOM 10m`, `AMRAP 10m`, `Tabata 4m`, `Rest 2m`, `Time Cap 12m`, `Death By`) cleanly alongside full 6-mode parameter selection without requiring Room database schema changes (per Constitution Principle V).

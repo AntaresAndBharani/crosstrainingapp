@@ -33,8 +33,8 @@ No Room / database schema changes are introduced (offline-first in-memory & fore
 - `targetMinutes: Int = 12`
 - `targetDurationSeconds: Int? = null` *(Allows exact non-minute setup/presets, e.g. 90s AMRAP or 45s REST without losing `targetMinutes` compatibility)*
 - `prepCountdownSeconds: Int = 10`
-- `soundEnabled: Boolean = true`
-- `vibrationEnabled: Boolean = true`
+- `soundEnabled: Boolean = false` *(default-off since PR #740; toggled live run-wide via `TimerEngine.setSoundEnabled`)*
+- `vibrationEnabled: Boolean = false` *(default-off since PR #740; toggled live run-wide via `TimerEngine.setVibrationEnabled`)*
 - `workoutLabel: String = ""`
 - **Pure methods**:
   - `baseWorkDurationSeconds(): Int` (clamped `>= 5` for active work intervals)
