@@ -19,7 +19,7 @@
   - **Density (`7/10`):** Compact Analytics Standard — high information clarity per viewport without cramped touch targets
 
 ### Stack Reconciliation Note (`ui-ux-pro-max`)
-Per the `ui-ux-pro-max` Query Contract, generic web `--design-system` suggestions (CSS variables, `#F97316` energy-orange palette, GSAP web `ScrollTrigger` snippets, `cursor-pointer` / hover-only patterns, and web font CSS imports) were **intentionally excluded**. All visual rules below reconcile verified `ui-ux-pro-max` outputs (`--stack jetpack-compose`, `--domain web` app-interface guidelines, `--domain chart`, `--domain ux`) with CrossTraining's existing native Material 3 tokens (`Color.kt`, `Theme.kt`, `Type.kt`), `.agents/rules/03_compose_ui_standards.md`, and `.specify/memory/constitution.md`.
+Per the `ui-ux-pro-max` Query Contract, generic web `--design-system` suggestions (CSS variables, `#F97316` energy-orange palette, GSAP web `ScrollTrigger` snippets, `cursor-pointer` / hover-only patterns, and web font CSS imports) were **intentionally excluded**. All visual rules below reconcile verified `ui-ux-pro-max` outputs (`--stack jetpack-compose`, `--domain web` app-interface guidelines, `--domain chart`, `--domain ux`) with CrossTraining's existing native Material 3 tokens (`Color.kt`, `Theme.kt`, `Type.kt`), `.agents/rules/03_compose_ui_standards.md`, and `.agents/rules/01_stack_and_architecture.md`.
 
 ---
 
@@ -102,7 +102,7 @@ Source of truth: [`Type.kt`](file:///c:/Users/rogal/workspaces/ws-gym/crosstrain
 
 ## 6. Architecture, State & Analytics Constraints
 
-Aligned with [`.agents/rules/03_compose_ui_standards.md`](file:///c:/Users/rogal/workspaces/ws-gym/crosstrainingapp/.agents/rules/03_compose_ui_standards.md) and [`.specify/memory/constitution.md`](file:///c:/Users/rogal/workspaces/ws-gym/crosstrainingapp/.specify/memory/constitution.md):
+Aligned with [`.agents/rules/03_compose_ui_standards.md`](../../.agents/rules/03_compose_ui_standards.md) and [`.agents/rules/01_stack_and_architecture.md`](../../.agents/rules/01_stack_and_architecture.md):
 
 1. **MVVM & Unidirectional Data Flow (UDF):** `Composable → ViewModel → Repository → Room/Firebase`. Keep screen composables stateless where practical (`uiState` in, `onAction` out), collecting `StateFlow` with `collectAsStateWithLifecycle()`.
 2. **State Annotations & Memoization:** Mark UI state models `@Immutable` or `@Stable`. Use `remember` (keyed appropriately) for heavy derivations and `derivedStateOf` for rapidly changing states.
