@@ -3,6 +3,7 @@ package com.fractanomics.crosstraining.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +41,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -50,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +77,7 @@ import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private sealed class QueueSheetEditTarget {
     data class EditPreStart(val stage: QueuedTimerStage) : QueueSheetEditTarget()
@@ -106,6 +113,9 @@ fun InSessionTimerSheet(
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isEngineActive = snapshot.phase != TimerPhase.IDLE
     var editTarget by remember { mutableStateOf<QueueSheetEditTarget?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showReorderQueueSheet by remember { mutableStateOf(false) }
 
     val baseConfig = timerEngine.currentConfig
     val hasSessionBlocks = sessionBlocks.isNotEmpty()
@@ -173,19 +183,79 @@ fun InSessionTimerSheet(
     val transitionContainer = resolveTransitionContainerColor()
     val transitionContent = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
 
+    fun removeLiveStageWithUndo(stageId: String) {
+        val removed = timerEngine.removeQueuedStageWithSnapshot(stageId) ?: return
+        val title = removed.stage.config.workoutLabel.ifBlank { removed.stage.config.mode.label }
+        coroutineScope.launch {
+            if (snackbarHostState.showUndoSnackbar("Removed $title", duration = SnackbarDuration.Long)) {
+                val wasFinished = timerEngine.snapshot.value.phase == TimerPhase.FINISHED
+                if (timerEngine.restoreQueuedStage(removed) && wasFinished && removed.transitionWasRunning) {
+                    onStartService()
+                }
+            }
+        }
+    }
+
+    fun removePreStartStageWithUndo(stageId: String) {
+        val idx = draftQueuedStages.indexOfFirst { it.id == stageId }
+        if (idx < 0) return
+        val removedStage = draftQueuedStages[idx]
+        draftQueuedStages = draftQueuedStages.filterNot { it.id == stageId }
+        if (!hasSessionBlocks) {
+            timerEngine.setQueuedStages(draftQueuedStages)
+        }
+        hasCustomizedQueue = true
+        val title = removedStage.config.workoutLabel.ifBlank { removedStage.config.mode.label }
+        coroutineScope.launch {
+            if (snackbarHostState.showUndoSnackbar("Removed $title", duration = SnackbarDuration.Long)) {
+                val restoredDraft = draftQueuedStages.toMutableList().apply {
+                    if (none { it.id == removedStage.id }) {
+                        add(idx.coerceIn(0, size), removedStage)
+                    }
+                }.toList()
+                draftQueuedStages = restoredDraft
+                if (timerEngine.snapshot.value.phase != TimerPhase.IDLE) {
+                    val liveQueue = timerEngine.snapshot.value.queuedStages
+                    if (liveQueue.none { it.id == removedStage.id }) {
+                        val updatedLive = liveQueue.toMutableList().apply {
+                            add(idx.coerceIn(0, size), removedStage)
+                        }.toList()
+                        timerEngine.setQueuedStages(updatedLive)
+                    }
+                } else if (!hasSessionBlocks) {
+                    timerEngine.setQueuedStages(restoredDraft)
+                }
+            }
+        }
+    }
+
+    fun movePreStartStage(stageId: String, delta: Int) {
+        val mutable = draftQueuedStages.toMutableList()
+        val idx = mutable.indexOfFirst { it.id == stageId }
+        if (idx < 0) return
+        if (moveListItemByDelta(mutable, idx, delta) != null) {
+            draftQueuedStages = mutable.toList()
+            if (!hasSessionBlocks) {
+                timerEngine.setQueuedStages(draftQueuedStages)
+            }
+            hasCustomizedQueue = true
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             // Sheet Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -266,16 +336,18 @@ fun InSessionTimerSheet(
                     onEditQueuedStage = { stage ->
                         editTarget = QueueSheetEditTarget.EditLive(stage)
                     },
-                    onRemoveQueuedStage = { stageId ->
-                        timerEngine.removeQueuedStage(stageId)
-                    },
+                    onRemoveQueuedStage = ::removeLiveStageWithUndo,
                     onAddQueuedStage = { fromFinished ->
                         editTarget = if (fromFinished) {
                             QueueSheetEditTarget.ContinueFromFinished
                         } else {
                             QueueSheetEditTarget.AddLive
                         }
-                    }
+                    },
+                    onMoveQueuedStage = { stageId, delta ->
+                        timerEngine.moveQueuedStage(stageId, delta)
+                    },
+                    onOpenReorderQueue = { showReorderQueueSheet = true }
                 )
             } else if (hasSessionBlocks) {
                 // Routine-aware Block Anchor Strip + Starting Configurator + Extrapolated Queue Timeline
@@ -539,13 +611,12 @@ fun InSessionTimerSheet(
                         startingConfig = draftConfig,
                         queuedStages = draftQueuedStages,
                         onEditStage = { stage -> editTarget = QueueSheetEditTarget.EditPreStart(stage) },
-                        onRemoveStage = { stageId ->
-                            draftQueuedStages = draftQueuedStages.filterNot { it.id == stageId }
-                            hasCustomizedQueue = true
-                        },
+                        onRemoveStage = ::removePreStartStageWithUndo,
                         onAddStage = { editTarget = QueueSheetEditTarget.AddPreStart },
                         showResetDefaults = hasCustomizedQueue,
-                        onResetDefaults = { reAnchorTo(selectedAnchor, warmupDefaults) }
+                        onResetDefaults = { reAnchorTo(selectedAnchor, warmupDefaults) },
+                        onMoveStage = ::movePreStartStage,
+                        onOpenReorderQueue = { showReorderQueueSheet = true }
                     )
 
                     val totalBlocksCount = 1 + draftQueuedStages.size
@@ -627,11 +698,10 @@ fun InSessionTimerSheet(
                         startingConfig = draftConfig,
                         queuedStages = draftQueuedStages,
                         onEditStage = { stage -> editTarget = QueueSheetEditTarget.EditPreStart(stage) },
-                        onRemoveStage = { stageId ->
-                            draftQueuedStages = draftQueuedStages.filterNot { it.id == stageId }
-                            timerEngine.setQueuedStages(draftQueuedStages)
-                        },
-                        onAddStage = { editTarget = QueueSheetEditTarget.AddPreStart }
+                        onRemoveStage = ::removePreStartStageWithUndo,
+                        onAddStage = { editTarget = QueueSheetEditTarget.AddPreStart },
+                        onMoveStage = ::movePreStartStage,
+                        onOpenReorderQueue = { showReorderQueueSheet = true }
                     )
 
                     Button(
@@ -656,6 +726,15 @@ fun InSessionTimerSheet(
             }
 
             Spacer(Modifier.height(16.dp))
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 
@@ -715,16 +794,65 @@ fun InSessionTimerSheet(
             onClearStage = {
                 when (activeEditTarget) {
                     is QueueSheetEditTarget.EditPreStart -> {
-                        draftQueuedStages = draftQueuedStages.filterNot { it.id == activeEditTarget.stage.id }
-                        if (!hasSessionBlocks) {
-                            timerEngine.setQueuedStages(draftQueuedStages)
-                        }
-                        hasCustomizedQueue = true
+                        removePreStartStageWithUndo(activeEditTarget.stage.id)
                     }
                     is QueueSheetEditTarget.EditLive -> {
-                        timerEngine.removeQueuedStage(activeEditTarget.stage.id)
+                        removeLiveStageWithUndo(activeEditTarget.stage.id)
                     }
                     else -> {}
+                }
+            }
+        )
+    }
+
+    if (showReorderQueueSheet) {
+        val currentQueue = if (isEngineActive) snapshot.queuedStages else draftQueuedStages
+        val reorderRows = currentQueue.map { stage ->
+            val title = stage.config.workoutLabel.ifBlank { stage.config.mode.label }
+            val transitionSummary = if (stage.transitionSeconds <= 0) {
+                "0s transition"
+            } else {
+                "${ContinuousTimerUiResolver.formatClock(stage.transitionSeconds)} transition"
+            }
+            ReorderableRowItem(
+                key = stage.id,
+                title = title,
+                badgeLabel = stage.config.mode.label.uppercase(),
+                badgeTone = RecoveryBadgeTone.PRIMARY,
+                subtitle = "$transitionSummary · ${ContinuousTimerUiResolver.formatCompactModeSummary(stage.config.copy(workoutLabel = ""))}"
+            )
+        }
+        ReorderItemsSheet(
+            title = "Reorder Timer Queue",
+            subtitle = "Drag handles or tap arrows to set upcoming block order.",
+            items = reorderRows,
+            onDismiss = { showReorderQueueSheet = false },
+            onApplyOrder = { orderedIds ->
+                if (isEngineActive) {
+                    timerEngine.reorderQueuedStages(orderedIds)
+                } else {
+                    val byId = draftQueuedStages.associateBy { it.id }
+                    val seen = HashSet<String>(orderedIds.size)
+                    val reordered = buildList {
+                        orderedIds.forEach { id ->
+                            if (seen.add(id)) {
+                                byId[id]?.let { add(it) }
+                            }
+                        }
+                        draftQueuedStages.forEach { existing ->
+                            if (seen.add(existing.id)) add(existing)
+                        }
+                    }
+                    draftQueuedStages = reordered
+                    if (!hasSessionBlocks) {
+                        timerEngine.setQueuedStages(reordered)
+                    }
+                    hasCustomizedQueue = true
+                }
+                showReorderQueueSheet = false
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Timer queue updated", duration = SnackbarDuration.Short)
                 }
             }
         )

@@ -30,6 +30,7 @@ import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.DailyRoutineItemType
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
 import com.fractanomics.crosstraining.util.TrackedPrSlot
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,95 @@ data class BlockInsert(
     fun effectiveRepMaxes(): List<RepMax> =
         if (newRepMaxes.isNotEmpty()) newRepMaxes else listOfNotNull(newRepMax)
 }
+
+/**
+ * Lossless snapshot of a deleted [SessionWithBlocks] plus all [RepMax] rows linked to it prior to
+ * deletion so Undo can restore the session, blocks, sets, and PR attribution atomically.
+ */
+data class DeletedSessionBackup(
+    val sessionWithBlocks: SessionWithBlocks,
+    val linkedRepMaxes: List<RepMax>
+)
+
+/**
+ * Lossless snapshot of a deleted [Routine] (`AvailableBlock` or `DailyRoutine`), its [RoutineBlock]
+ * items, and any [SessionBlock.id] values referencing `routineId` prior to `ON DELETE SET NULL`.
+ */
+data class DeletedRoutineBackup(
+    val routine: Routine,
+    val blocks: List<RoutineBlock>,
+    val linkedSessionBlockIds: List<Long> = emptyList()
+)
+
+data class ExerciseDeleteImpact(
+    val repMaxCount: Int,
+    val cycleGoalCount: Int,
+    val routineUsageCount: Int,
+    /**
+     * Logged sessions whose blocks reference the exercise via `SessionBlock.mainExerciseId`
+     * (`ON DELETE SET NULL`, not re-linked by Undo) or `SessionBlock.exerciseIdsCsv`.
+     */
+    val sessionUsageCount: Int = 0
+) {
+    val hasImpact: Boolean
+        get() = repMaxCount > 0 || cycleGoalCount > 0 || routineUsageCount > 0 || sessionUsageCount > 0
+}
+
+data class CycleDeleteImpact(
+    val sessionCount: Int,
+    val goalCount: Int
+)
+
+/**
+ * Computes the blast radius of deleting [exerciseId]. Any non-zero count routes deletion through the
+ * destructive confirmation dialog instead of the lossless Undo path, because `ON DELETE CASCADE`
+ * (RepMax, CycleGoal) and `ON DELETE SET NULL` (`Routine.mainExerciseId`, `SessionBlock.mainExerciseId`)
+ * links are not restored by [Repository.restoreExercisePreservingId].
+ */
+internal fun computeExerciseDeleteImpact(
+    exerciseId: Long,
+    repMaxes: List<RepMax>,
+    cycleGoals: List<CycleGoal>,
+    routinesWithBlocks: List<RoutineWithBlocks>,
+    sessions: List<SessionWithBlocks> = emptyList()
+): ExerciseDeleteImpact {
+    if (exerciseId <= 0L) {
+        return ExerciseDeleteImpact(repMaxCount = 0, cycleGoalCount = 0, routineUsageCount = 0, sessionUsageCount = 0)
+    }
+    val repMaxCount = repMaxes.count { it.exerciseId == exerciseId }
+    val cycleGoalCount = cycleGoals.count { it.exerciseId == exerciseId }
+    val sessionUsageCount = sessions.count { swb ->
+        swb.blocks.any { bws ->
+            bws.block.mainExerciseId == exerciseId ||
+                RoutineTargetCodec.parseExerciseIdsPreservingOrder(bws.block.exerciseIdsCsv).contains(exerciseId)
+        }
+    }
+    val routineUsageCount = routinesWithBlocks.count { rwb ->
+        rwb.routine.mainExerciseId == exerciseId || rwb.blocks.any { block ->
+            val csvMatch = RoutineTargetCodec.parseExerciseIdsPreservingOrder(block.exerciseIdsCsv)
+                .contains(exerciseId)
+            val drMatch = DailyRoutineCodec.decodeItemHeader(block.notes)
+                ?.takeIf { it.itemType == DailyRoutineItemType.EXERCISE }
+                ?.refId == exerciseId
+            csvMatch || drMatch
+        }
+    }
+    return ExerciseDeleteImpact(
+        repMaxCount = repMaxCount,
+        cycleGoalCount = cycleGoalCount,
+        routineUsageCount = routineUsageCount,
+        sessionUsageCount = sessionUsageCount
+    )
+}
+
+internal fun computeCycleDeleteImpact(
+    cycleId: Long,
+    sessions: List<SessionWithBlocks>,
+    cycleGoals: List<CycleGoal>
+): CycleDeleteImpact = CycleDeleteImpact(
+    sessionCount = sessions.count { it.session.cycleId == cycleId },
+    goalCount = cycleGoals.count { it.cycleId == cycleId }
+)
 
 /**
  * Single point of access to the persistence layer. Hides the DAOs from the UI
@@ -235,6 +325,22 @@ class Repository(
         }
 
     suspend fun deleteExercise(exercise: Exercise) = exerciseDao.delete(exercise)
+
+    /**
+     * Re-inserts a deleted unreferenced [Exercise], preserving its original primary key when possible
+     * and avoiding overwrites if an exercise with the same name already exists.
+     */
+    suspend fun restoreExercisePreservingId(exercise: Exercise): Long = withDatabaseTransaction {
+        exerciseDao.byId(exercise.id)?.let { return@withDatabaseTransaction it.id }
+        val trimmed = exercise.name.trim()
+        exerciseDao.byName(trimmed)?.let { return@withDatabaseTransaction it.id }
+        if (exercise.id > 0L) {
+            exerciseDao.insertAllReplace(listOf(exercise.copy(name = trimmed)))
+            exerciseDao.byId(exercise.id)?.id ?: exerciseDao.byName(trimmed)?.id ?: exercise.id
+        } else {
+            exerciseDao.insert(exercise.copy(name = trimmed))
+        }
+    }
 
     /**
      * Returns the exercise with [name], creating it if it does not exist yet.
@@ -818,6 +924,61 @@ class Repository(
 
     suspend fun deleteRoutine(routine: Routine) = routineDao.delete(routine)
 
+    /**
+     * Captures child [RoutineBlock] rows and referencing [SessionBlock] IDs before deleting [routine]
+     * so Undo can restore the original `routine.id` and re-establish session block links.
+     */
+    suspend fun deleteRoutineCapturingBackup(routine: Routine): DeletedRoutineBackup =
+        withDatabaseTransaction {
+            val withBlocks = routineDao.getAllWithBlocksOnce().firstOrNull { it.routine.id == routine.id }
+            val capturedRoutine = withBlocks?.routine ?: routine
+            val capturedBlocks = withBlocks?.blocks.orEmpty().sortedBy { it.position }
+            val linkedSessionBlockIds = blockDao.getAllBlocksOnce()
+                .filter { it.routineId == capturedRoutine.id }
+                .map { it.id }
+            routineDao.delete(capturedRoutine)
+            DeletedRoutineBackup(
+                routine = capturedRoutine,
+                blocks = capturedBlocks,
+                linkedSessionBlockIds = linkedSessionBlockIds
+            )
+        }
+
+    /**
+     * Restores a [DeletedRoutineBackup] atomically, preserving its original `routine.id` when the DAO
+     * honors explicit primary keys (`OnConflictStrategy.REPLACE`) and re-linking orphaned session blocks.
+     */
+    suspend fun restoreRoutineBackup(backup: DeletedRoutineBackup): Long =
+        withDatabaseTransaction {
+            val originalRoutine = backup.routine
+            routineDao.byId(originalRoutine.id)?.let { return@withDatabaseTransaction it.id }
+            val safeMainExerciseId = originalRoutine.mainExerciseId?.takeIf { exerciseDao.byId(it) != null }
+            val sanitizedRoutine = originalRoutine.copy(mainExerciseId = safeMainExerciseId)
+            val insertedId = routineDao.insert(sanitizedRoutine)
+            val resolvedId = if (originalRoutine.id > 0L && routineDao.byId(originalRoutine.id) != null) {
+                originalRoutine.id
+            } else {
+                insertedId
+            }
+            routineDao.deleteBlocksForRoutine(resolvedId)
+            if (backup.blocks.isNotEmpty()) {
+                routineDao.insertBlocks(
+                    backup.blocks.sortedBy { it.position }.mapIndexed { idx, b ->
+                        b.copy(id = 0, routineId = resolvedId, position = idx)
+                    }
+                )
+            }
+            if (backup.linkedSessionBlockIds.isNotEmpty()) {
+                val idSet = backup.linkedSessionBlockIds.toSet()
+                blockDao.getAllBlocksOnce().forEach { sb ->
+                    if (sb.id in idSet && sb.routineId == null) {
+                        blockDao.updateBlock(sb.copy(routineId = resolvedId))
+                    }
+                }
+            }
+            resolvedId
+        }
+
     // --- Sessions -------------------------------------------------------------
     fun sessionsForCycle(cycleId: Long): Flow<List<SessionWithBlocks>> =
         sessionDao.observeByCycle(cycleId)
@@ -825,6 +986,97 @@ class Repository(
     val allSessions: Flow<List<SessionWithBlocks>> = sessionDao.observeAll()
 
     suspend fun deleteSession(session: Session) = sessionDao.deleteSession(session)
+
+    /**
+     * Deletes a session inside a transaction while capturing a lossless [DeletedSessionBackup] of the
+     * session, its blocks/sets, and all [RepMax] rows whose `sessionId`/`blockId` would be nulled.
+     */
+    suspend fun deleteSessionCapturingBackup(sessionId: Long): DeletedSessionBackup? =
+        withDatabaseTransaction {
+            val swb = sessionDao.getByIdOnce(sessionId) ?: return@withDatabaseTransaction null
+            val linkedRepMaxes = repMaxDao.getAllOnce().filter { it.sessionId == sessionId }
+            sessionDao.deleteSession(swb.session)
+            DeletedSessionBackup(
+                sessionWithBlocks = swb,
+                linkedRepMaxes = linkedRepMaxes
+            )
+        }
+
+    /**
+     * Atomically restores a previously deleted session (`DeletedSessionBackup`), preserving original IDs
+     * when supported and re-attaching [RepMax.sessionId] and [RepMax.blockId] attribution.
+     */
+    suspend fun restoreDeletedSession(backup: DeletedSessionBackup): Long =
+        withDatabaseTransaction {
+            val originalSession = backup.sessionWithBlocks.session
+            sessionDao.getByIdOnce(originalSession.id)?.let { return@withDatabaseTransaction it.session.id }
+
+            cycleDao.byId(originalSession.cycleId) ?: return@withDatabaseTransaction 0L
+            sessionDao.insertSessions(listOf(originalSession))
+            val resolvedSessionId = if (originalSession.id > 0L && sessionDao.getByIdOnce(originalSession.id) != null) {
+                originalSession.id
+            } else {
+                sessionDao.getAllSessionsOnce().maxByOrNull { it.id }?.id ?: originalSession.id
+            }
+
+            val sortedBlockEntries = backup.sessionWithBlocks.blocks.sortedBy { it.block.position }
+            val oldToNewBlockId = linkedMapOf<Long, Long>()
+            if (sortedBlockEntries.isNotEmpty()) {
+                val blocksToInsert = sortedBlockEntries.map { entry ->
+                    val blk = entry.block
+                    val safeRoutineId = blk.routineId?.takeIf { routineDao.byId(it) != null }
+                    val safeMainExerciseId = blk.mainExerciseId?.takeIf { exerciseDao.byId(it) != null }
+                    if (resolvedSessionId == originalSession.id) {
+                        blk.copy(routineId = safeRoutineId, mainExerciseId = safeMainExerciseId)
+                    } else {
+                        blk.copy(
+                            id = 0,
+                            sessionId = resolvedSessionId,
+                            routineId = safeRoutineId,
+                            mainExerciseId = safeMainExerciseId
+                        )
+                    }
+                }
+                if (resolvedSessionId == originalSession.id) {
+                    blockDao.insertBlocks(blocksToInsert)
+                    blocksToInsert.forEach { oldToNewBlockId[it.id] = it.id }
+                } else {
+                    blocksToInsert.forEachIndexed { idx, blk ->
+                        val newId = blockDao.insertBlock(blk)
+                        oldToNewBlockId[sortedBlockEntries[idx].block.id] = newId
+                    }
+                }
+            }
+
+            val setsToInsert = sortedBlockEntries.flatMap { entry ->
+                val targetBlockId = oldToNewBlockId[entry.block.id] ?: entry.block.id
+                entry.sets.sortedBy { it.position }.map { set ->
+                    if (resolvedSessionId == originalSession.id && targetBlockId == entry.block.id) {
+                        set
+                    } else {
+                        set.copy(id = 0, blockId = targetBlockId)
+                    }
+                }
+            }
+            if (setsToInsert.isNotEmpty()) {
+                blockDao.insertSets(setsToInsert)
+            }
+
+            if (backup.linkedRepMaxes.isNotEmpty()) {
+                val liveById = repMaxDao.getAllOnce().associateBy { it.id }
+                backup.linkedRepMaxes.forEach { oldRm ->
+                    val live = liveById[oldRm.id] ?: return@forEach
+                    val restoredBlockId = oldRm.blockId?.let { oldToNewBlockId[it] }
+                    repMaxDao.update(
+                        live.copy(
+                            sessionId = resolvedSessionId,
+                            blockId = restoredBlockId
+                        )
+                    )
+                }
+            }
+            resolvedSessionId
+        }
 
     suspend fun sessionById(id: Long): SessionWithBlocks? = sessionDao.getByIdOnce(id)
 

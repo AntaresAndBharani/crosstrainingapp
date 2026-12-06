@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -48,6 +49,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -63,6 +66,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
@@ -82,8 +86,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fractanomics.crosstraining.ui.components.RecoveryBadgeTone
+import com.fractanomics.crosstraining.ui.components.ReorderItemsSheet
+import com.fractanomics.crosstraining.ui.components.ReorderableRowItem
+import com.fractanomics.crosstraining.ui.components.SelectedMovementOrderSection
+import com.fractanomics.crosstraining.ui.components.moveListItemByDelta
 import com.fractanomics.crosstraining.ui.components.resolveTransitionAccentColor
 import com.fractanomics.crosstraining.ui.components.resolveTransitionContainerColor
+import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.data.model.BlockKind
@@ -120,6 +130,7 @@ import com.fractanomics.crosstraining.util.TrackedPrSlot
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 internal enum class SessionItemKind {
     BLOCK,
@@ -175,6 +186,17 @@ internal data class RemovedExerciseSetSlice(
 internal data class RemovedComplexSetSnapshot(
     val setIndex: Int,
     val perExerciseSlices: List<RemovedExerciseSetSlice>
+)
+
+internal data class RemovedExerciseSetSnapshot(
+    val exerciseId: Long,
+    val setIndex: Int,
+    val weight: String,
+    val perSetRep: Int,
+    val repsInput: String,
+    val metricInput: String,
+    val groupIndex: Int?,
+    val skipped: Boolean
 )
 
 private data class CachedExerciseMetricInputs(
@@ -680,13 +702,43 @@ internal class LoadedAvailableBlockState(
         mutationCount += 1
     }
 
-    fun removeSet(exState: LoadedAvailableBlockExerciseState, setIndex: Int) {
-        if (exState.weights.size <= 1 || setIndex !in exState.weights.indices) return
+    fun removeSet(exState: LoadedAvailableBlockExerciseState, setIndex: Int): RemovedExerciseSetSnapshot? {
+        if (exState.weights.size <= 1 || setIndex !in exState.weights.indices) return null
+        val snapshot = RemovedExerciseSetSnapshot(
+            exerciseId = exState.exerciseId,
+            setIndex = setIndex,
+            weight = exState.weights.getOrNull(setIndex).orEmpty(),
+            perSetRep = exState.perSetReps.getOrNull(setIndex) ?: exState.defaultReps.coerceAtLeast(1),
+            repsInput = exState.repsInputs.getOrNull(setIndex).orEmpty(),
+            metricInput = exState.metricInputs.getOrNull(setIndex).orEmpty(),
+            groupIndex = exState.groupIndices.getOrNull(setIndex),
+            skipped = exState.skippedFlags.getOrNull(setIndex) ?: false
+        )
         exState.weights.removeAt(setIndex)
         if (setIndex in exState.perSetReps.indices) exState.perSetReps.removeAt(setIndex)
         if (setIndex in exState.repsInputs.indices) exState.repsInputs.removeAt(setIndex)
         if (setIndex in exState.metricInputs.indices) exState.metricInputs.removeAt(setIndex)
         if (setIndex in exState.groupIndices.indices) exState.groupIndices.removeAt(setIndex)
+        if (setIndex in exState.skippedFlags.indices) exState.skippedFlags.removeAt(setIndex)
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+        return snapshot
+    }
+
+    fun restoreRemovedSet(
+        exState: LoadedAvailableBlockExerciseState,
+        snapshot: RemovedExerciseSetSnapshot
+    ) {
+        val targetIdx = snapshot.setIndex.coerceIn(0, exState.weights.size)
+        exState.weights.add(targetIdx, snapshot.weight)
+        exState.perSetReps.add(targetIdx.coerceIn(0, exState.perSetReps.size), snapshot.perSetRep.coerceAtLeast(1))
+        exState.repsInputs.add(targetIdx.coerceIn(0, exState.repsInputs.size), snapshot.repsInput)
+        exState.metricInputs.add(targetIdx.coerceIn(0, exState.metricInputs.size), snapshot.metricInput)
+        exState.groupIndices.add(targetIdx.coerceIn(0, exState.groupIndices.size), snapshot.groupIndex)
+        while (exState.skippedFlags.size < targetIdx) {
+            exState.skippedFlags.add(false)
+        }
+        exState.skippedFlags.add(targetIdx, snapshot.skipped)
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
     }
@@ -1520,7 +1572,8 @@ internal fun buildCustomAvailableBlockState(
 internal fun buildHydratedBlockState(
     seed: HydratedAvailableBlockSeed,
     exercises: List<Exercise>,
-    editingSessionId: Long
+    editingSessionId: Long?,
+    isEditMode: Boolean = true
 ): LoadedAvailableBlockState {
     val byId = exercises.associateBy { it.id }
     val byLowerName = exercises.associateBy { it.name.trim().lowercase() }
@@ -1702,9 +1755,9 @@ internal fun buildHydratedBlockState(
         block = effectiveBlock,
         exerciseStates = exStates,
         initialTrackedPrs = combinedSlots,
-        isEditMode = true,
-        editingSessionId = editingSessionId,
-        initialPersistedRepMaxes = seed.persistedRepMaxes,
+        isEditMode = isEditMode,
+        editingSessionId = if (isEditMode) editingSessionId else null,
+        initialPersistedRepMaxes = if (isEditMode) seed.persistedRepMaxes else emptyList(),
         rawFormat = seed.rawFormat,
         rawScheme = seed.rawScheme,
         rawSection = seed.rawSection,
@@ -2097,7 +2150,8 @@ internal fun SimplifiedBlockLogCard(
                     exState = exState,
                     blockState = blockState,
                     weightUnit = weightUnit,
-                    showExerciseHeading = true
+                    showExerciseHeading = true,
+                    onShowUndoSnackbar = onShowUndoSnackbar
                 )
             }
 
@@ -2131,6 +2185,7 @@ internal fun SimplifiedExerciseLogCard(
     canMoveDown: Boolean = false,
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
+    onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val evaluatedChips = blockState.evaluatePrChips(exercises, repMaxes)
@@ -2204,7 +2259,8 @@ internal fun SimplifiedExerciseLogCard(
                     exState = section,
                     blockState = blockState,
                     weightUnit = weightUnit,
-                    showExerciseHeading = false
+                    showExerciseHeading = false,
+                    onShowUndoSnackbar = onShowUndoSnackbar
                 )
             }
 
@@ -2431,7 +2487,8 @@ private fun SessionExerciseSetTilesSection(
     exState: LoadedAvailableBlockExerciseState,
     blockState: LoadedAvailableBlockState,
     weightUnit: String,
-    showExerciseHeading: Boolean
+    showExerciseHeading: Boolean,
+    onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val fontScale = LocalConfiguration.current.fontScale
     Column(
@@ -2508,7 +2565,14 @@ private fun SessionExerciseSetTilesSection(
                             canRemove = canRemove,
                             onRepsChange = { updated -> blockState.updateSetReps(exState, idx, updated) },
                             onWeightChange = { updated -> blockState.updateSetWeight(exState, idx, updated) },
-                            onRemove = { blockState.removeSet(exState, idx) },
+                            onRemove = {
+                                val snapshot = blockState.removeSet(exState, idx)
+                                if (snapshot != null) {
+                                    onShowUndoSnackbar("Removed $setLabel") {
+                                        blockState.restoreRemovedSet(exState, snapshot)
+                                    }
+                                }
+                            },
                             modifier = Modifier.width(tileWidth)
                         )
                     } else {
@@ -2518,7 +2582,14 @@ private fun SessionExerciseSetTilesSection(
                             unit = exState.activeMetric.compactUnit,
                             canRemove = canRemove,
                             onValueChange = { updated -> blockState.updateSetMetricValue(exState, idx, updated) },
-                            onRemove = { blockState.removeSet(exState, idx) },
+                            onRemove = {
+                                val snapshot = blockState.removeSet(exState, idx)
+                                if (snapshot != null) {
+                                    onShowUndoSnackbar("Removed $setLabel") {
+                                        blockState.restoreRemovedSet(exState, snapshot)
+                                    }
+                                }
+                            },
                             modifier = Modifier.width(tileWidth)
                         )
                     }
@@ -2946,67 +3017,86 @@ internal fun AddBlockToSessionSheet(
     // `availableBlocks` / `alreadyLoadedIds`, so keying on it would reset the active tab (and discard
     // an in-progress Custom Complex form) whenever a background sync or library save emits mid-sheet.
     var selectedTab by remember { mutableStateOf(initialTab) }
+    val sheetSnackbar = remember { SnackbarHostState() }
+    val sheetScope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Add Complex to Session",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Add Complex to Session",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                TabRow(selectedTabIndex = selectedTab.ordinal) {
+                    Tab(
+                        selected = selectedTab == AddBlockSheetTab.SAVED_BLOCKS,
+                        onClick = { selectedTab = AddBlockSheetTab.SAVED_BLOCKS },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        text = {
+                            Text(
+                                text = "Saved Complexes (${availableBlocks.size})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == AddBlockSheetTab.CUSTOM_BLOCK,
+                        onClick = { selectedTab = AddBlockSheetTab.CUSTOM_BLOCK },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        text = {
+                            Text(
+                                text = "Custom Complex",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+
+                when (selectedTab) {
+                    AddBlockSheetTab.SAVED_BLOCKS -> SavedBlocksTabBody(
+                        availableBlocks = availableBlocks,
+                        alreadyLoadedIds = alreadyLoadedIds,
+                        onSwitchToCustom = { selectedTab = AddBlockSheetTab.CUSTOM_BLOCK },
+                        onDismiss = onDismiss,
+                        onConfirmSavedBlocks = onConfirmSavedBlocks
+                    )
+
+                    AddBlockSheetTab.CUSTOM_BLOCK -> CustomBlockTabBody(
+                        exercises = exercises,
+                        onDismiss = onDismiss,
+                        onCreateExercise = onCreateExercise,
+                        onShowUndoSnackbar = { msg, onUndo ->
+                            sheetScope.launch {
+                                if (sheetSnackbar.showUndoSnackbar(msg)) {
+                                    onUndo()
+                                }
+                            }
+                        },
+                        onConfirmCustomBlock = onConfirmCustomBlock
+                    )
+                }
+            }
+            SnackbarHost(
+                hostState = sheetSnackbar,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
             )
-
-            TabRow(selectedTabIndex = selectedTab.ordinal) {
-                Tab(
-                    selected = selectedTab == AddBlockSheetTab.SAVED_BLOCKS,
-                    onClick = { selectedTab = AddBlockSheetTab.SAVED_BLOCKS },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    text = {
-                        Text(
-                            text = "Saved Complexes (${availableBlocks.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-                Tab(
-                    selected = selectedTab == AddBlockSheetTab.CUSTOM_BLOCK,
-                    onClick = { selectedTab = AddBlockSheetTab.CUSTOM_BLOCK },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    text = {
-                        Text(
-                            text = "Custom Complex",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-            }
-
-            when (selectedTab) {
-                AddBlockSheetTab.SAVED_BLOCKS -> SavedBlocksTabBody(
-                    availableBlocks = availableBlocks,
-                    alreadyLoadedIds = alreadyLoadedIds,
-                    onSwitchToCustom = { selectedTab = AddBlockSheetTab.CUSTOM_BLOCK },
-                    onDismiss = onDismiss,
-                    onConfirmSavedBlocks = onConfirmSavedBlocks
-                )
-
-                AddBlockSheetTab.CUSTOM_BLOCK -> CustomBlockTabBody(
-                    exercises = exercises,
-                    onDismiss = onDismiss,
-                    onCreateExercise = onCreateExercise,
-                    onConfirmCustomBlock = onConfirmCustomBlock
-                )
-            }
         }
     }
 }
@@ -3201,6 +3291,7 @@ private fun CustomBlockTabBody(
     exercises: List<Exercise>,
     onDismiss: () -> Unit,
     onCreateExercise: (name: String, onCreated: (Exercise) -> Unit) -> Unit,
+    onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit,
     onConfirmCustomBlock: (
         rawTitle: String,
         instructions: String,
@@ -3217,6 +3308,7 @@ private fun CustomBlockTabBody(
     val locallyCreatedExercises = remember { mutableStateListOf<Exercise>() }
     var saveToLibrary by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var showMovementReorderSheet by remember { mutableStateOf(false) }
 
     val allExercises = remember(exercises, locallyCreatedExercises.size) {
         (exercises + locallyCreatedExercises).distinctBy { it.id }
@@ -3266,6 +3358,22 @@ private fun CustomBlockTabBody(
 
         HorizontalDivider()
 
+        SelectedMovementOrderSection(
+            orderedExercises = selectedExercises,
+            onMoveDelta = { idx, delta -> moveListItemByDelta(selectedExerciseIds, idx, delta) },
+            onOpenReorderSheet = { showMovementReorderSheet = true },
+            onRemoveAt = { idx ->
+                val removedId = selectedExerciseIds.getOrNull(idx) ?: return@SelectedMovementOrderSection
+                val removedName = selectedExercises.getOrNull(idx)?.name ?: "movement"
+                selectedExerciseIds.removeAt(idx)
+                onShowUndoSnackbar("Removed \"$removedName\"") {
+                    if (removedId !in selectedExerciseIds) {
+                        selectedExerciseIds.add(idx.coerceIn(0, selectedExerciseIds.size), removedId)
+                    }
+                }
+            }
+        )
+
         Text(
             text = "Exercises (${selectedExerciseIds.size} selected)",
             style = MaterialTheme.typography.titleSmall,
@@ -3312,12 +3420,51 @@ private fun CustomBlockTabBody(
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            if (isSelected) selectedExerciseIds.remove(ex.id) else selectedExerciseIds.add(ex.id)
+                            if (isSelected) {
+                                val oldIdx = selectedExerciseIds.indexOf(ex.id)
+                                if (oldIdx >= 0) {
+                                    selectedExerciseIds.removeAt(oldIdx)
+                                    onShowUndoSnackbar("Removed \"${ex.name}\"") {
+                                        if (ex.id !in selectedExerciseIds) {
+                                            selectedExerciseIds.add(
+                                                oldIdx.coerceIn(0, selectedExerciseIds.size),
+                                                ex.id
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                selectedExerciseIds.add(ex.id)
+                            }
                         },
                         label = { Text(ex.name) }
                     )
                 }
             }
+        }
+
+        if (showMovementReorderSheet && selectedExercises.size >= 2) {
+            ReorderItemsSheet(
+                title = "Reorder Movements",
+                subtitle = "Drag handles or tap arrows to set complex movement sequence.",
+                items = selectedExercises.map { ex ->
+                    ReorderableRowItem(
+                        key = ex.id.toString(),
+                        title = ex.name,
+                        badgeLabel = ex.category.label,
+                        badgeTone = RecoveryBadgeTone.TERTIARY
+                    )
+                },
+                onDismiss = { showMovementReorderSheet = false },
+                onApplyOrder = { orderedKeys ->
+                    showMovementReorderSheet = false
+                    val reorderedIds = orderedKeys.mapNotNull { it.toLongOrNull() }
+                        .filter { it in selectedExerciseIds }
+                    val remaining = selectedExerciseIds.filterNot { it in reorderedIds }
+                    selectedExerciseIds.clear()
+                    selectedExerciseIds.addAll(reorderedIds + remaining)
+                }
+            )
         }
 
         Row(

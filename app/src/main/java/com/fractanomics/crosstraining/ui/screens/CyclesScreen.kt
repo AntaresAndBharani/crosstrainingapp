@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -48,10 +49,13 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
+import com.fractanomics.crosstraining.data.computeCycleDeleteImpact
 import com.fractanomics.crosstraining.data.model.Cycle
 import com.fractanomics.crosstraining.data.model.CycleGoal
 import com.fractanomics.crosstraining.data.model.CycleType
@@ -90,6 +95,7 @@ import com.fractanomics.crosstraining.data.model.WeightEntry
 import com.fractanomics.crosstraining.data.model.WeightSubcycleType
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.components.DateField
+import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialog
 import com.fractanomics.crosstraining.ui.components.EmptyState
 import com.fractanomics.crosstraining.ui.components.ScreenList
 import com.fractanomics.crosstraining.ui.formatLong
@@ -110,14 +116,19 @@ fun CyclesScreen(
 ) {
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
     val allGoals by viewModel.cycleGoals.collectAsStateWithLifecycle()
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var editing by remember { mutableStateOf<Cycle?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var pendingDeleteCycle by remember { mutableStateOf<Cycle?>(null) }
 
     Scaffold(
         modifier = Modifier.padding(bottom = outerPadding.calculateBottomPadding()),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -177,11 +188,35 @@ fun CyclesScreen(
                         userRole = userRole,
                         onActivate = { viewModel.activateCycle(cycle.id) },
                         onEdit = { editing = cycle; showEditor = true },
-                        onDelete = { viewModel.deleteCycle(cycle) }
+                        onDelete = { pendingDeleteCycle = cycle }
                     )
                 }
             }
         }
+    }
+
+    val cycleToDelete = pendingDeleteCycle
+    if (cycleToDelete != null) {
+        val impact = remember(cycleToDelete.id, sessions, allGoals) {
+            computeCycleDeleteImpact(cycleToDelete.id, sessions, allGoals)
+        }
+        DestructiveConfirmationDialog(
+            title = "Delete \"${cycleToDelete.name}\"?",
+            body = "Deleting this training cycle cascades permanently across all data assigned to it. This cannot be undone.",
+            blastRadiusItems = listOf(
+                "${impact.sessionCount} ${if (impact.sessionCount == 1) "logged session" else "logged sessions"} and all recorded sets",
+                "${impact.goalCount} ${if (impact.goalCount == 1) "cycle goal" else "cycle goals"}"
+            ),
+            confirmLabel = "Delete Cycle",
+            onConfirm = {
+                pendingDeleteCycle = null
+                viewModel.deleteCycle(cycleToDelete)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Deleted cycle \"${cycleToDelete.name}\"")
+                }
+            },
+            onDismiss = { pendingDeleteCycle = null }
+        )
     }
 
     if (showEditor) {
@@ -1202,7 +1237,7 @@ private fun CollapsedGoalSummaryCard(
             ) {
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Delete,
@@ -1213,7 +1248,7 @@ private fun CollapsedGoalSummaryCard(
                 }
                 IconButton(
                     onClick = onExpand,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
@@ -1344,9 +1379,18 @@ fun CycleEditorDialog(
         }
     }
 
+    var lastRemovedGoal by remember { mutableStateOf<Pair<Int, GoalDraftState>?>(null) }
+
     fun applyGoalDrafts(updated: List<GoalDraftState>) {
         goalDrafts.clear()
         goalDrafts.addAll(updated)
+        cardBoundsMap.keys.retainAll(0 until goalDrafts.size)
+    }
+
+    fun removeGoalDraftWithUndo(index: Int) {
+        val removed = goalDrafts.getOrNull(index) ?: return
+        lastRemovedGoal = index to removed
+        goalDrafts.removeAt(index)
         cardBoundsMap.keys.retainAll(0 until goalDrafts.size)
     }
 
@@ -1618,6 +1662,46 @@ fun CycleEditorDialog(
                     }
                 }
 
+                val removedGoalEntry = lastRemovedGoal
+                if (removedGoalEntry != null) {
+                    val (removedIdx, removedGoal) = removedGoalEntry
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Removed ${removedGoal.exercise?.name ?: "goal"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val insertAt = removedIdx.coerceIn(0, goalDrafts.size)
+                                    goalDrafts.add(insertAt, removedGoal)
+                                    lastRemovedGoal = null
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text("Undo", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 if (goalDrafts.isEmpty()) {
                     Text(
                         text = "No movement goals in this cycle yet. Tap + Movement to add a target.",
@@ -1645,10 +1729,7 @@ fun CycleEditorDialog(
                                     requestScrollToGoalCard(expandedIndex)
                                 }
                             },
-                            onDelete = {
-                                goalDrafts.removeAt(index)
-                                cardBoundsMap.keys.retainAll(0 until goalDrafts.size)
-                            },
+                            onDelete = { removeGoalDraftWithUndo(index) },
                             modifier = cardPositionModifier
                         )
                     } else {
@@ -1706,11 +1787,8 @@ fun CycleEditorDialog(
                                             )
                                         }
                                         IconButton(
-                                            onClick = {
-                                                goalDrafts.removeAt(index)
-                                                cardBoundsMap.keys.retainAll(0 until goalDrafts.size)
-                                            },
-                                            modifier = Modifier.size(36.dp)
+                                            onClick = { removeGoalDraftWithUndo(index) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Delete,

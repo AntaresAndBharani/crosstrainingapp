@@ -1,5 +1,6 @@
 package com.fractanomics.crosstraining.ui.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -71,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -419,6 +423,8 @@ fun WorkoutQueueTimelinePreview(
     onAddStage: () -> Unit,
     showResetDefaults: Boolean = false,
     onResetDefaults: (() -> Unit)? = null,
+    onMoveStage: ((String, Int) -> Unit)? = null,
+    onOpenReorderQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val totalQueueSeconds = remember(startingConfig, queuedStages) {
@@ -453,6 +459,16 @@ fun WorkoutQueueTimelinePreview(
             )
         }
 
+        if (queuedStages.size >= 2 && onOpenReorderQueue != null) {
+            OrderAndRecoveryChipBar(
+                sectionLabel = "QUEUE ORDER (${queuedStages.size})",
+                canReorder = true,
+                removedCount = 0,
+                onOpenReorder = onOpenReorderQueue,
+                onOpenRecentlyRemoved = {}
+            )
+        }
+
         if (queuedStages.isEmpty()) {
             Text(
                 text = "No remaining blocks after this stage. You can still add a custom finisher or rest stage below.",
@@ -460,13 +476,19 @@ fun WorkoutQueueTimelinePreview(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
+            val showMoveControls = queuedStages.size >= 2 && onMoveStage != null
             queuedStages.forEachIndexed { idx, stage ->
                 key(stage.id) {
                     QueueTimelineStageCard(
                         positionInQueue = idx + 1,
                         stage = stage,
                         onEdit = { onEditStage(stage) },
-                        onRemove = { onRemoveStage(stage.id) }
+                        onRemove = { onRemoveStage(stage.id) },
+                        showMoveControls = showMoveControls,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < queuedStages.lastIndex,
+                        onMoveUp = { onMoveStage?.invoke(stage.id, -1) },
+                        onMoveDown = { onMoveStage?.invoke(stage.id, +1) }
                     )
                 }
             }
@@ -512,8 +534,14 @@ private fun QueueTimelineStageCard(
     stage: QueuedTimerStage,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
+    showMoveControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     val transitionAccent = resolveTransitionAccentColor()
     val transitionContainer = resolveTransitionContainerColor()
     val transitionTextColor = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
@@ -550,16 +578,86 @@ private fun QueueTimelineStageCard(
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "#$positionInQueue",
+                            style = tabularStyle(MaterialTheme.typography.labelMedium),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (showMoveControls && (onMoveUp != null || onMoveDown != null)) {
+                            IconButton(
+                                onClick = {
+                                    onMoveUp?.invoke()
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                },
+                                enabled = canMoveUp,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.ArrowUpward,
+                                    contentDescription = "Move stage $stageTitle up"
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onMoveDown?.invoke()
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                },
+                                enabled = canMoveDown,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.ArrowDownward,
+                                    contentDescription = "Move stage $stageTitle down"
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit stage $stageTitle"
+                            )
+                        }
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Remove stage $stageTitle",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .padding(end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -580,30 +678,6 @@ private fun QueueTimelineStageCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Edit,
-                            contentDescription = "Edit stage $stageTitle"
-                        )
-                    }
-                    IconButton(
-                        onClick = onRemove,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "Remove stage $stageTitle"
-                        )
-                    }
-                }
             }
         }
     }
@@ -619,6 +693,8 @@ fun ActiveTimerQueueSection(
     onEditStage: (QueuedTimerStage) -> Unit,
     onRemoveStage: (String) -> Unit,
     onAddStage: () -> Unit,
+    onMoveStage: ((String, Int) -> Unit)? = null,
+    onOpenReorderQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
@@ -653,6 +729,15 @@ fun ActiveTimerQueueSection(
             )
 
             val tailStages = queuedStages.drop(1)
+            if (queuedStages.size >= 2 && onOpenReorderQueue != null) {
+                OrderAndRecoveryChipBar(
+                    sectionLabel = "QUEUE ORDER (${queuedStages.size})",
+                    canReorder = true,
+                    removedCount = 0,
+                    onOpenReorder = onOpenReorderQueue,
+                    onOpenRecentlyRemoved = {}
+                )
+            }
             if (tailStages.isNotEmpty()) {
                 OutlinedButton(
                     onClick = { isQueueExpanded = !isQueueExpanded },
@@ -682,13 +767,19 @@ fun ActiveTimerQueueSection(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val showMoveControls = onMoveStage != null && queuedStages.size >= 2
                         tailStages.forEachIndexed { idx, stage ->
                             key(stage.id) {
                                 QueueTimelineStageCard(
                                     positionInQueue = idx + 2,
                                     stage = stage,
                                     onEdit = { onEditStage(stage) },
-                                    onRemove = { onRemoveStage(stage.id) }
+                                    onRemove = { onRemoveStage(stage.id) },
+                                    showMoveControls = showMoveControls,
+                                    canMoveUp = true,
+                                    canMoveDown = idx < tailStages.lastIndex,
+                                    onMoveUp = { onMoveStage?.invoke(stage.id, -1) },
+                                    onMoveDown = { onMoveStage?.invoke(stage.id, +1) }
                                 )
                             }
                         }
@@ -786,7 +877,11 @@ fun UpNextQueueCard(
                         onClick = onClearQueue,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Remove upcoming mode")
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Remove upcoming mode",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -1212,7 +1307,9 @@ fun ActiveContinuousTimerCard(
     modifier: Modifier = Modifier,
     onEditQueuedStage: ((QueuedTimerStage) -> Unit)? = null,
     onRemoveQueuedStage: ((String) -> Unit)? = null,
-    onAddQueuedStage: ((continueFromFinished: Boolean) -> Unit)? = null
+    onAddQueuedStage: ((continueFromFinished: Boolean) -> Unit)? = null,
+    onMoveQueuedStage: ((String, Int) -> Unit)? = null,
+    onOpenReorderQueue: (() -> Unit)? = null
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var dialogTarget by remember { mutableStateOf<NumericDialogTarget?>(null) }
@@ -1429,13 +1526,26 @@ fun ActiveContinuousTimerCard(
                                         onClick = { handleRemoveStage(queued.id) },
                                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     ) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Remove upcoming stage")
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Remove upcoming stage",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }
                         }
 
                         val remainingTail = snapshot.queuedStages.drop(1)
+                        if (snapshot.queuedStages.size >= 2 && onOpenReorderQueue != null) {
+                            OrderAndRecoveryChipBar(
+                                sectionLabel = "QUEUE ORDER (${snapshot.queuedStages.size})",
+                                canReorder = true,
+                                removedCount = 0,
+                                onOpenReorder = onOpenReorderQueue,
+                                onOpenRecentlyRemoved = {}
+                            )
+                        }
                         if (remainingTail.isNotEmpty()) {
                             var expandTail by rememberSaveable { mutableStateOf(false) }
                             OutlinedButton(
@@ -1465,13 +1575,31 @@ fun ActiveContinuousTimerCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    val showMoveControls = snapshot.queuedStages.size >= 2
                                     remainingTail.forEachIndexed { idx, tailStage ->
                                         key(tailStage.id) {
                                             QueueTimelineStageCard(
                                                 positionInQueue = idx + 2,
                                                 stage = tailStage,
                                                 onEdit = { handleEditStage(tailStage) },
-                                                onRemove = { handleRemoveStage(tailStage.id) }
+                                                onRemove = { handleRemoveStage(tailStage.id) },
+                                                showMoveControls = showMoveControls,
+                                                canMoveUp = true,
+                                                canMoveDown = idx < remainingTail.lastIndex,
+                                                onMoveUp = {
+                                                    if (onMoveQueuedStage != null) {
+                                                        onMoveQueuedStage(tailStage.id, -1)
+                                                    } else {
+                                                        timerEngine.moveQueuedStage(tailStage.id, -1)
+                                                    }
+                                                },
+                                                onMoveDown = {
+                                                    if (onMoveQueuedStage != null) {
+                                                        onMoveQueuedStage(tailStage.id, +1)
+                                                    } else {
+                                                        timerEngine.moveQueuedStage(tailStage.id, +1)
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -1711,7 +1839,15 @@ fun ActiveContinuousTimerCard(
                         queuedStages = snapshot.queuedStages,
                         onEditStage = handleEditStage,
                         onRemoveStage = handleRemoveStage,
-                        onAddStage = { handleAddStage(false) }
+                        onAddStage = { handleAddStage(false) },
+                        onMoveStage = { id, delta ->
+                            if (onMoveQueuedStage != null) {
+                                onMoveQueuedStage(id, delta)
+                            } else {
+                                timerEngine.moveQueuedStage(id, delta)
+                            }
+                        },
+                        onOpenReorderQueue = onOpenReorderQueue
                     )
                 }
 

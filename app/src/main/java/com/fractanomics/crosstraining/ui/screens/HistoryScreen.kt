@@ -46,14 +46,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +79,7 @@ import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.components.EmptyState
 import com.fractanomics.crosstraining.ui.components.ScreenList
+import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import com.fractanomics.crosstraining.ui.formatBlockSetToken
 import com.fractanomics.crosstraining.ui.formatLong
 import com.fractanomics.crosstraining.ui.theme.OchreContainerDark
@@ -82,6 +88,7 @@ import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.ui.trimmed
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -98,6 +105,18 @@ fun HistoryScreen(
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var pendingCloudDeletes by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (pendingCloudDeletes > 0) {
+                pendingCloudDeletes = 0
+                viewModel.commitDeferredCloudUpload()
+            }
+        }
+    }
 
     val exerciseNames = exercises.associate { it.id to it.name }
     val exercisesById = exercises.associateBy { it.id }
@@ -126,6 +145,7 @@ fun HistoryScreen(
 
     Scaffold(
         modifier = Modifier.padding(bottom = outerPadding.calculateBottomPadding()),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Session History", fontWeight = FontWeight.Bold) },
@@ -210,7 +230,31 @@ fun HistoryScreen(
                             weightUnit = weightUnit,
                             onEdit = { onOpenEditor(item.session.id, false) },
                             onCopy = { onOpenEditor(item.session.id, true) },
-                            onDelete = { viewModel.deleteSession(item.session) }
+                            onDelete = {
+                                val deletedLabel = item.session.title.ifBlank { item.session.date.formatLong() }
+                                pendingCloudDeletes += 1
+                                coroutineScope.launch {
+                                    var completedNormally = false
+                                    try {
+                                        val backup = viewModel.deleteSessionWithUndo(item.session.id)
+                                        if (backup == null) {
+                                            completedNormally = true
+                                            return@launch
+                                        }
+                                        val undone = snackbarHostState.showUndoSnackbar("Deleted \"$deletedLabel\"")
+                                        completedNormally = true
+                                        if (undone) {
+                                            viewModel.restoreDeletedSession(backup)
+                                        } else {
+                                            viewModel.commitDeferredCloudUpload()
+                                        }
+                                    } finally {
+                                        if (completedNormally) {
+                                            pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
                 }

@@ -142,6 +142,7 @@ import com.fractanomics.crosstraining.ui.components.EmptyState
 import com.fractanomics.crosstraining.ui.components.LineChart
 import com.fractanomics.crosstraining.ui.components.MultiLineChart
 import com.fractanomics.crosstraining.ui.components.SectionCard
+import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -479,12 +480,8 @@ fun ProgressScreen(
                             onDeleteEntry = { entry ->
                                 viewModel.deleteWeightEntry(entry.date)
                                 coroutineScope.launch {
-                                    val result = snackbarHostState.showSnackbar(
-                                        message = "Weight entry deleted",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) {
+                                    val undone = snackbarHostState.showUndoSnackbar("Weight entry deleted")
+                                    if (undone) {
                                         viewModel.undoDeleteWeightEntry(
                                             date = entry.date,
                                             weightKg = entry.weightKg,
@@ -532,12 +529,8 @@ fun ProgressScreen(
             }
             if (targetEntry != null) {
                 coroutineScope.launch {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "Weight entry deleted",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
+                    val undone = snackbarHostState.showUndoSnackbar("Weight entry deleted")
+                    if (undone) {
                         viewModel.undoDeleteWeightEntry(
                             date = targetEntry.date,
                             weightKg = targetEntry.weightKg,
@@ -588,9 +581,23 @@ fun ProgressScreen(
                 viewModel.saveDailyLog(it)
                 showDailyCheckInSheet = false
             },
-            onDelete = {
-                viewModel.deleteDailyLog(it)
+            onDelete = { deleteDate ->
+                val deletedBackup = dailyLogs.firstOrNull { it.date == deleteDate && it.deletedAtMillis == null }
+                viewModel.deleteDailyLog(deleteDate)
                 showDailyCheckInSheet = false
+                if (deletedBackup != null) {
+                    coroutineScope.launch {
+                        val undone = snackbarHostState.showUndoSnackbar("Check-in deleted")
+                        if (undone) {
+                            viewModel.saveDailyLog(
+                                deletedBackup.copy(
+                                    updatedAtMillis = System.currentTimeMillis(),
+                                    deletedAtMillis = null
+                                )
+                            )
+                        }
+                    }
+                }
             }
         )
     }

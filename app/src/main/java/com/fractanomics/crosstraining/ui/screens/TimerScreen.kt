@@ -27,6 +27,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -34,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,15 +48,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.ui.components.ActiveContinuousTimerCard
 import com.fractanomics.crosstraining.ui.components.NextModeConfigSheet
+import com.fractanomics.crosstraining.ui.components.RecoveryBadgeTone
+import com.fractanomics.crosstraining.ui.components.ReorderItemsSheet
+import com.fractanomics.crosstraining.ui.components.ReorderableRowItem
 import com.fractanomics.crosstraining.ui.components.TimerModeSetupForm
 import com.fractanomics.crosstraining.ui.components.WorkoutQueueTimelinePreview
 import com.fractanomics.crosstraining.ui.components.defaultConfigForMode
+import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
+import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
 import com.fractanomics.crosstraining.ui.timer.NotificationPermissionHelper
 import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerService
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -63,11 +73,14 @@ fun TimerScreen(
     val context = LocalContext.current
     val timerEngine = remember { TimerEngineProvider.get(context) }
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var draftConfig by remember { mutableStateOf(timerEngine.currentConfig) }
     var editingStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var showNextModeSheet by remember { mutableStateOf(false) }
     var continueFromFinishedMode by remember { mutableStateOf(false) }
+    var showReorderQueueSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(snapshot.phase) {
         if (snapshot.phase == TimerPhase.IDLE) {
@@ -95,8 +108,22 @@ fun TimerScreen(
         )
     }
 
+    fun handleRemoveStageWithUndo(stageId: String) {
+        val removed = timerEngine.removeQueuedStageWithSnapshot(stageId) ?: return
+        val stageTitle = removed.stage.config.workoutLabel.ifBlank { removed.stage.config.mode.label }
+        coroutineScope.launch {
+            if (snackbarHostState.showUndoSnackbar("Removed $stageTitle", duration = SnackbarDuration.Long)) {
+                val wasFinished = timerEngine.snapshot.value.phase == TimerPhase.FINISHED
+                if (timerEngine.restoreQueuedStage(removed) && wasFinished && removed.transitionWasRunning) {
+                    requestNotificationAndStartService()
+                }
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.padding(bottom = outerPadding.calculateBottomPadding()),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Workout Timers") },
@@ -163,14 +190,16 @@ fun TimerScreen(
                                 continueFromFinishedMode = false
                                 showNextModeSheet = true
                             },
-                            onRemoveStage = { stageId ->
-                                timerEngine.removeQueuedStage(stageId)
-                            },
+                            onRemoveStage = ::handleRemoveStageWithUndo,
                             onAddStage = {
                                 editingStage = null
                                 continueFromFinishedMode = false
                                 showNextModeSheet = true
-                            }
+                            },
+                            onMoveStage = { stageId, delta ->
+                                timerEngine.moveQueuedStage(stageId, delta)
+                            },
+                            onOpenReorderQueue = { showReorderQueueSheet = true }
                         )
 
                         Button(
@@ -206,14 +235,16 @@ fun TimerScreen(
                         continueFromFinishedMode = false
                         showNextModeSheet = true
                     },
-                    onRemoveQueuedStage = { stageId ->
-                        timerEngine.removeQueuedStage(stageId)
-                    },
+                    onRemoveQueuedStage = ::handleRemoveStageWithUndo,
                     onAddQueuedStage = { fromFinished ->
                         editingStage = null
                         continueFromFinishedMode = fromFinished
                         showNextModeSheet = true
-                    }
+                    },
+                    onMoveQueuedStage = { stageId, delta ->
+                        timerEngine.moveQueuedStage(stageId, delta)
+                    },
+                    onOpenReorderQueue = { showReorderQueueSheet = true }
                 )
             }
         }
@@ -246,7 +277,39 @@ fun TimerScreen(
             },
             onClearStage = {
                 if (currentEditing != null) {
-                    timerEngine.removeQueuedStage(currentEditing.id)
+                    handleRemoveStageWithUndo(currentEditing.id)
+                }
+            }
+        )
+    }
+
+    if (showReorderQueueSheet) {
+        val reorderRows = snapshot.queuedStages.map { stage ->
+            val title = stage.config.workoutLabel.ifBlank { stage.config.mode.label }
+            val transitionSummary = if (stage.transitionSeconds <= 0) {
+                "0s transition"
+            } else {
+                "${ContinuousTimerUiResolver.formatClock(stage.transitionSeconds)} transition"
+            }
+            ReorderableRowItem(
+                key = stage.id,
+                title = title,
+                badgeLabel = stage.config.mode.label.uppercase(),
+                badgeTone = RecoveryBadgeTone.PRIMARY,
+                subtitle = "$transitionSummary · ${ContinuousTimerUiResolver.formatCompactModeSummary(stage.config.copy(workoutLabel = ""))}"
+            )
+        }
+        ReorderItemsSheet(
+            title = "Reorder Timer Queue",
+            subtitle = "Drag handles or tap arrows to set upcoming block order.",
+            items = reorderRows,
+            onDismiss = { showReorderQueueSheet = false },
+            onApplyOrder = { orderedIds ->
+                timerEngine.reorderQueuedStages(orderedIds)
+                showReorderQueueSheet = false
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Timer queue updated", duration = SnackbarDuration.Short)
                 }
             }
         )

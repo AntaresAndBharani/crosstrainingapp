@@ -129,7 +129,7 @@ fun WeightEntryBottomSheet(
             // Numeric Decimal Weight Input
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Weight ()",
+                    text = "Weight ($unit)",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -148,7 +148,7 @@ fun WeightEntryBottomSheet(
                         "20.0 - 350.0 kg"
                     }
                     Text(
-                        text = "Enter a valid weight between ",
+                        text = "Enter a valid weight between $bounds",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )

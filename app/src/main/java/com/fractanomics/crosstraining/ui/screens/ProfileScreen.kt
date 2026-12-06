@@ -99,6 +99,7 @@ import com.fractanomics.crosstraining.data.firebase.SyncStatus
 import com.fractanomics.crosstraining.data.analytics.WeightAnalytics
 import com.fractanomics.crosstraining.data.model.WeightEntry
 import com.fractanomics.crosstraining.ui.AppViewModel
+import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialog
 import com.fractanomics.crosstraining.ui.theme.AppThemeMode
 import com.fractanomics.crosstraining.ui.theme.DarkColors
 import com.fractanomics.crosstraining.ui.theme.DarkHighContrastColors
@@ -135,6 +136,7 @@ fun ProfileScreen(
 
     var showAuthModal by remember { mutableStateOf(false) }
     var authModalPrompt by remember { mutableStateOf<String?>(null) }
+    var showResetDemoConfirm by remember { mutableStateOf(false) }
     var isCooldownActive by remember { mutableStateOf(false) }
     var cooldownJob by remember { mutableStateOf<Job?>(null) }
 
@@ -284,10 +286,7 @@ fun ProfileScreen(
             DataModeCard(
                 demoMode = demoMode,
                 onToggle = { enabled -> viewModel.setDemoMode(enabled) },
-                onResetDemo = {
-                    viewModel.resetDemoData()
-                    scope.launch { snackbar.showSnackbar("Demo data reset") }
-                }
+                onResetDemo = { showResetDemoConfirm = true }
             )
 
             // App Experience & Role Mode Card
@@ -529,6 +528,20 @@ fun ProfileScreen(
                 authModalPrompt = null
                 scope.launch { snackbar.showSnackbar(msg) }
             }
+        )
+    }
+
+    if (showResetDemoConfirm) {
+        DestructiveConfirmationDialog(
+            title = "Reset demo data?",
+            body = "Replaces all sessions, cycles, routines, and weight entries inside the demo sandbox with seeded defaults.",
+            confirmLabel = "Reset Demo Data",
+            onConfirm = {
+                showResetDemoConfirm = false
+                viewModel.resetDemoData()
+                scope.launch { snackbar.showSnackbar("Demo data reset") }
+            },
+            onDismiss = { showResetDemoConfirm = false }
         )
     }
 }

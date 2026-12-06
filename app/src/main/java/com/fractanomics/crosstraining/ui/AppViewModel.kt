@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.fractanomics.crosstraining.data.BackupCsv
 import com.fractanomics.crosstraining.data.BlockInsert
 import com.fractanomics.crosstraining.data.DataModeManager
+import com.fractanomics.crosstraining.data.DeletedRoutineBackup
+import com.fractanomics.crosstraining.data.DeletedSessionBackup
 import com.fractanomics.crosstraining.data.Repository
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockSet
@@ -409,9 +411,9 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     val demoMode: StateFlow<Boolean> = data.demoMode
 
     private var realWorkoutDraftCache: ActiveWorkoutDraftSnapshot? =
-        ActiveWorkoutDraftCodec.decode(data.readActiveWorkoutDraftJson(false))?.takeIf { it.isMeaningfullyActive() }
+        ActiveWorkoutDraftCodec.decode(data.readActiveWorkoutDraftJson(false))?.takeIf { it.hasPersistableState() }
     private var demoWorkoutDraftCache: ActiveWorkoutDraftSnapshot? =
-        ActiveWorkoutDraftCodec.decode(data.readActiveWorkoutDraftJson(true))?.takeIf { it.isMeaningfullyActive() }
+        ActiveWorkoutDraftCodec.decode(data.readActiveWorkoutDraftJson(true))?.takeIf { it.hasPersistableState() }
 
     private val _activeWorkoutDraft = MutableStateFlow(
         if (data.demoMode.value) demoWorkoutDraftCache else realWorkoutDraftCache
@@ -609,7 +611,7 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     fun updateActiveWorkoutDraft(snapshot: ActiveWorkoutDraftSnapshot, expectedDemoMode: Boolean? = null) {
         val isDemo = data.demoMode.value
         if (expectedDemoMode != null && expectedDemoMode != isDemo) return
-        val normalized = snapshot.takeIf { it.isMeaningfullyActive() }
+        val normalized = snapshot.takeIf { it.hasPersistableState() }
         val previous = getDraftCacheForMode(isDemo)
         if (normalized != null &&
             previous != null &&
@@ -645,7 +647,7 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         if (expectedDemoMode != null && expectedDemoMode != isDemo) return
         activeDraftPersistJob?.cancel()
         val candidate = snapshotOverride ?: getDraftCacheForMode(isDemo)
-        val normalized = candidate?.takeIf { it.isMeaningfullyActive() }
+        val normalized = candidate?.takeIf { it.hasPersistableState() }
             ?.copy(updatedAtEpochMillis = System.currentTimeMillis())
         setDraftCacheForMode(isDemo, normalized)
         setCurrentWorkoutDraftState(normalized)
@@ -758,7 +760,15 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     // --- Exercises ------------------------------------------------------------
     fun saveExercise(exercise: Exercise) = viewModelScope.launch { repo.saveExercise(exercise) }
 
-    fun deleteExercise(exercise: Exercise) = viewModelScope.launch { repo.deleteExercise(exercise) }
+    fun deleteExercise(exercise: Exercise) = viewModelScope.launch {
+        repo.deleteExercise(exercise)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
+    fun restoreExercise(exercise: Exercise) = viewModelScope.launch {
+        repo.restoreExercisePreservingId(exercise)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
 
     // --- Routines -------------------------------------------------------------
     fun saveRoutine(routine: Routine) = viewModelScope.launch {
@@ -845,15 +855,45 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
+    suspend fun deleteAvailableBlockWithUndo(block: AvailableBlock): DeletedRoutineBackup? {
+        val target = block.rawRoutine?.routine ?: routines.value.firstOrNull {
+            !DailyRoutineCodec.isDailyRoutine(it) &&
+                (it.id == block.id || it.name.equals(block.title, ignoreCase = true))
+        } ?: return null
+        return repo.deleteRoutineCapturingBackup(target)
+    }
+
     fun restoreAvailableBlock(block: AvailableBlock) = viewModelScope.launch {
         val raw = block.rawRoutine
         if (raw != null) {
-            // Lossless undo: re-insert the exact persisted routine + blocks (legacy daily routines keep
-            // their formats, set counts, and `[rb_v2=...]` targets).
-            repo.saveRoutineWithBlocks(raw.routine.copy(id = 0L), raw.blocks)
+            repo.restoreRoutineBackup(
+                DeletedRoutineBackup(
+                    routine = raw.routine,
+                    blocks = raw.blocks
+                )
+            )
         } else {
-            repo.saveAvailableBlock(block.copy(id = 0L, rawRoutine = null))
+            if (block.id > 0L) {
+                val rebuilt = AvailableBlockCodec.toRoutineWithBlocks(block)
+                repo.restoreRoutineBackup(
+                    DeletedRoutineBackup(
+                        routine = rebuilt.routine.copy(id = block.id),
+                        blocks = rebuilt.blocks
+                    )
+                )
+            } else {
+                repo.saveAvailableBlock(block.copy(id = 0L, rawRoutine = null))
+            }
         }
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
+    fun restoreRoutineBackup(backup: DeletedRoutineBackup) = viewModelScope.launch {
+        repo.restoreRoutineBackup(backup)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
+    fun commitDeferredCloudUpload() = viewModelScope.launch {
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
@@ -932,12 +972,35 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
+    suspend fun deleteDailyRoutineWithUndo(routine: DailyRoutine): DeletedRoutineBackup? {
+        val target = routine.rawRoutine?.routine ?: routines.value.firstOrNull {
+            DailyRoutineCodec.isDailyRoutine(it) &&
+                (it.id == routine.id || it.name.equals(routine.title, ignoreCase = true))
+        } ?: return null
+        return repo.deleteRoutineCapturingBackup(target)
+    }
+
     fun restoreDailyRoutine(routine: DailyRoutine) = viewModelScope.launch {
         val raw = routine.rawRoutine
         if (raw != null) {
-            repo.saveRoutineWithBlocks(raw.routine.copy(id = 0L), raw.blocks)
+            repo.restoreRoutineBackup(
+                DeletedRoutineBackup(
+                    routine = raw.routine,
+                    blocks = raw.blocks
+                )
+            )
         } else {
-            repo.saveDailyRoutine(routine.copy(id = 0L, rawRoutine = null))
+            val rebuilt = DailyRoutineCodec.toRoutineWithBlocks(routine)
+            if (routine.id > 0L) {
+                repo.restoreRoutineBackup(
+                    DeletedRoutineBackup(
+                        routine = rebuilt.routine.copy(id = routine.id),
+                        blocks = rebuilt.blocks
+                    )
+                )
+            } else {
+                repo.saveDailyRoutine(routine.copy(id = 0L, rawRoutine = null))
+            }
         }
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
@@ -1001,6 +1064,14 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     // --- Sessions -------------------------------------------------------------
     fun deleteSession(session: Session) = viewModelScope.launch {
         repo.deleteSession(session)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
+    suspend fun deleteSessionWithUndo(sessionId: Long): DeletedSessionBackup? =
+        repo.deleteSessionCapturingBackup(sessionId)
+
+    fun restoreDeletedSession(backup: DeletedSessionBackup) = viewModelScope.launch {
+        repo.restoreDeletedSession(backup)
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 

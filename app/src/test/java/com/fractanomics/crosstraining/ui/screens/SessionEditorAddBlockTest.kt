@@ -162,8 +162,9 @@ class SessionEditorAddBlockTest {
     }
 
     @Test
-    fun `canRemoveResidualLegacyBlock allows deleting last legacy block when simplified cards exist`() {
-        assertFalse(canRemoveResidualLegacyBlock(loadedSimplifiedCount = 0, legacyBlockCount = 1))
+    fun `canRemoveResidualLegacyBlock allows deleting last legacy block now that Undo recovers it`() {
+        assertFalse(canRemoveResidualLegacyBlock(loadedSimplifiedCount = 0, legacyBlockCount = 0))
+        assertTrue(canRemoveResidualLegacyBlock(loadedSimplifiedCount = 0, legacyBlockCount = 1))
         assertTrue(canRemoveResidualLegacyBlock(loadedSimplifiedCount = 0, legacyBlockCount = 2))
         assertTrue(canRemoveResidualLegacyBlock(loadedSimplifiedCount = 1, legacyBlockCount = 1))
     }

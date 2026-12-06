@@ -289,4 +289,44 @@ class ActiveWorkoutDraftCodecTest {
         assertNotNull(legacyDecoded)
         assertTrue(legacyDecoded!!.recentlyRemovedItems.isEmpty())
     }
+
+    @Test
+    fun `hasPersistableState keeps sole removed item recovery alive while LiveSessionDock stays hidden`() {
+        val today = LocalDate.of(2026, 12, 5)
+        val removedOnlyItem = ActiveRemovedWorkoutItemSnapshot(
+            removalId = "rem-sole",
+            originalIndex = 0,
+            kind = "SIMPLIFIED_EXERCISE",
+            displayTitle = "Back Squat",
+            loggedSetsCount = 3,
+            removedAtEpochMillis = 1_764_300_200_000L,
+            loadedBlock = ActiveLoadedBlockSnapshot(
+                uiKey = "ex-sole",
+                itemKind = "EXERCISE",
+                blockId = 0L,
+                blockTitle = "Back Squat"
+            )
+        )
+
+        val emptyDraft = ActiveWorkoutDraftSnapshot(dateEpochDay = today.toEpochDay())
+        assertFalse(emptyDraft.isMeaningfullyActive())
+        assertFalse(emptyDraft.hasPersistableState())
+        assertFalse(emptyDraft.toSummary(today).isActive)
+
+        val recoveryOnlyDraft = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = today.toEpochDay(),
+            loadedBlocks = emptyList(),
+            recentlyRemovedItems = listOf(removedOnlyItem)
+        )
+        assertFalse(recoveryOnlyDraft.isMeaningfullyActive())
+        assertFalse(recoveryOnlyDraft.toSummary(today).isActive)
+        assertTrue(recoveryOnlyDraft.hasPersistableState())
+
+        val encoded = ActiveWorkoutDraftCodec.encode(recoveryOnlyDraft)
+        val decoded = ActiveWorkoutDraftCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.hasPersistableState())
+        assertFalse(decoded.toSummary(today).isActive)
+        assertEquals("Back Squat", decoded.recentlyRemovedItems.single().displayTitle)
+    }
 }
