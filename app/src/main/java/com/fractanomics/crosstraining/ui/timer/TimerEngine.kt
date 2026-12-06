@@ -17,6 +17,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+data class RemovedTimerStageSnapshot(
+    val stage: QueuedTimerStage,
+    val originalIndex: Int,
+    val wasDuringTransitionHead: Boolean = false,
+    val transitionSecondsRemaining: Int = 0,
+    val transitionRoundTotalSeconds: Int = 0,
+    val transitionWasRunning: Boolean = false
+)
+
 class TimerEngine(
     private val context: Context? = null,
     private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main
@@ -394,7 +403,190 @@ class TimerEngine(
 
     /** Removes a queued stage by [stageId], finishing cleanly if the sole head stage is removed mid-transition. */
     fun removeQueuedStage(stageId: String) {
-        setQueuedStages(_snapshot.value.queuedStages.filterNot { it.id == stageId })
+        removeQueuedStageWithSnapshot(stageId)
+    }
+
+    /** Moves a queued stage up or down by [delta], syncing live TRANSITION state if the head stage swaps. */
+    fun moveQueuedStage(stageId: String, delta: Int): Boolean {
+        val currentQueue = _snapshot.value.queuedStages
+        val idx = currentQueue.indexOfFirst { it.id == stageId }
+        if (idx < 0) return false
+        val target = idx + delta
+        if (target !in currentQueue.indices || target == idx) return false
+        val nextIds = currentQueue.map { it.id }.toMutableList().apply {
+            val moved = removeAt(idx)
+            add(target, moved)
+        }
+        reorderQueuedStages(nextIds)
+        return true
+    }
+
+    /** Reorders upcoming queued stages according to [orderedIds], handling live TRANSITION head swaps safely. */
+    fun reorderQueuedStages(orderedIds: List<String>) {
+        val current = _snapshot.value
+        if (current.queuedStages.size <= 1) return
+        val oldHeadId = current.queuedStages.firstOrNull()?.id
+        val byId = current.queuedStages.associateBy { it.id }
+        val seen = HashSet<String>(orderedIds.size)
+        val reordered = buildList {
+            orderedIds.forEach { id ->
+                if (seen.add(id)) {
+                    byId[id]?.let { add(it) }
+                }
+            }
+            current.queuedStages.forEach { existing ->
+                if (seen.add(existing.id)) add(existing)
+            }
+        }
+        val newHead = reordered.firstOrNull()
+        if (current.phase == TimerPhase.TRANSITION && oldHeadId != null && newHead != null && newHead.id != oldHeadId) {
+            if (newHead.transitionSeconds <= 0) {
+                _snapshot.value = current.copy(queuedStages = reordered)
+                promoteQueuedNextStage(forceRun = current.isRunning)
+                return
+            }
+            val nextRem = newHead.transitionSeconds.coerceIn(1, 3600)
+            val totalRem = calculateTotalSecondsRemaining(
+                config = config,
+                phase = TimerPhase.TRANSITION,
+                currentRound = current.currentRound,
+                totalRounds = current.totalRounds,
+                roundSecondsRemaining = nextRem,
+                activeRoundRestSeconds = 0,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
+                queuedStages = reordered
+            )
+            _snapshot.value = current.copy(
+                roundSecondsRemaining = nextRem,
+                roundSecondsElapsed = 0,
+                roundTotalSeconds = nextRem,
+                queuedStages = reordered,
+                totalSecondsRemaining = totalRem
+            )
+            return
+        }
+        setQueuedStages(reordered)
+    }
+
+    /** Removes a queued stage while returning a lossless recovery snapshot for Undo (including mid-TRANSITION recovery). */
+    fun removeQueuedStageWithSnapshot(stageId: String): RemovedTimerStageSnapshot? {
+        val current = _snapshot.value
+        val idx = current.queuedStages.indexOfFirst { it.id == stageId }
+        if (idx < 0) return null
+        val removedStage = current.queuedStages[idx]
+        val snapshot = RemovedTimerStageSnapshot(
+            stage = removedStage,
+            originalIndex = idx,
+            wasDuringTransitionHead = current.phase == TimerPhase.TRANSITION && idx == 0,
+            transitionSecondsRemaining = current.roundSecondsRemaining,
+            transitionRoundTotalSeconds = current.roundTotalSeconds,
+            transitionWasRunning = current.isRunning
+        )
+        val nextQueue = current.queuedStages.filterNot { it.id == stageId }
+        if (current.phase == TimerPhase.TRANSITION && idx == 0) {
+            if (nextQueue.isEmpty()) {
+                setQueuedStages(emptyList())
+                return snapshot
+            }
+            val newHead = nextQueue.first()
+            if (newHead.transitionSeconds <= 0) {
+                _snapshot.value = current.copy(queuedStages = nextQueue)
+                promoteQueuedNextStage(forceRun = current.isRunning)
+                return snapshot
+            }
+            val nextRem = newHead.transitionSeconds.coerceIn(1, 3600)
+            val totalRem = calculateTotalSecondsRemaining(
+                config = config,
+                phase = TimerPhase.TRANSITION,
+                currentRound = current.currentRound,
+                totalRounds = current.totalRounds,
+                roundSecondsRemaining = nextRem,
+                activeRoundRestSeconds = 0,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
+                queuedStages = nextQueue
+            )
+            _snapshot.value = current.copy(
+                roundSecondsRemaining = nextRem,
+                roundSecondsElapsed = 0,
+                roundTotalSeconds = nextRem,
+                queuedStages = nextQueue,
+                totalSecondsRemaining = totalRem
+            )
+            return snapshot
+        }
+        setQueuedStages(nextQueue)
+        return snapshot
+    }
+
+    /** Restores a previously removed queued stage (including recovering from TRANSITION -> FINISHED when sole stage was removed). */
+    fun restoreQueuedStage(snapshot: RemovedTimerStageSnapshot): Boolean {
+        val current = _snapshot.value
+        if (current.queuedStages.any { it.id == snapshot.stage.id }) return false
+        if (snapshot.wasDuringTransitionHead && current.phase == TimerPhase.FINISHED && current.queuedStages.isEmpty()) {
+            val restoredQueue = listOf(snapshot.stage)
+            val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(1)
+            val roundTotal = maxOf(snapshot.transitionRoundTotalSeconds, remSecs)
+            val totalRem = calculateTotalSecondsRemaining(
+                config = config,
+                phase = TimerPhase.TRANSITION,
+                currentRound = current.currentRound,
+                totalRounds = current.totalRounds,
+                roundSecondsRemaining = remSecs,
+                activeRoundRestSeconds = 0,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
+                queuedStages = restoredQueue
+            )
+            timerJob?.cancel()
+            _snapshot.value = current.copy(
+                phase = TimerPhase.TRANSITION,
+                isRunning = snapshot.transitionWasRunning,
+                roundSecondsRemaining = remSecs,
+                roundSecondsElapsed = (roundTotal - remSecs).coerceAtLeast(0),
+                roundTotalSeconds = roundTotal,
+                activeRoundRestSeconds = 0,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
+                queuedStages = restoredQueue,
+                totalSecondsRemaining = totalRem
+            )
+            if (snapshot.transitionWasRunning) {
+                timerJob = scope.launch { runTimerLoop() }
+            }
+            return true
+        }
+        val nextQueue = current.queuedStages.toMutableList()
+        val targetIdx = snapshot.originalIndex.coerceIn(0, nextQueue.size)
+        nextQueue.add(targetIdx, snapshot.stage)
+        if (current.phase == TimerPhase.TRANSITION && snapshot.wasDuringTransitionHead && targetIdx == 0) {
+            val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(
+                snapshot.stage.transitionSeconds.coerceAtLeast(1)
+            )
+            val roundTotal = maxOf(snapshot.transitionRoundTotalSeconds, remSecs)
+            val totalRem = calculateTotalSecondsRemaining(
+                config = config,
+                phase = TimerPhase.TRANSITION,
+                currentRound = current.currentRound,
+                totalRounds = current.totalRounds,
+                roundSecondsRemaining = remSecs,
+                activeRoundRestSeconds = 0,
+                remainingRoundsDurationOverrideSeconds = null,
+                remainingRoundsRestOverrideSeconds = null,
+                queuedStages = nextQueue
+            )
+            _snapshot.value = current.copy(
+                roundSecondsRemaining = remSecs,
+                roundSecondsElapsed = (roundTotal - remSecs).coerceAtLeast(0),
+                roundTotalSeconds = roundTotal,
+                queuedStages = nextQueue,
+                totalSecondsRemaining = totalRem
+            )
+            return true
+        }
+        setQueuedStages(nextQueue)
+        return true
     }
 
     /** Appends a new stage to the tail of [TimerSnapshot.queuedStages]. */

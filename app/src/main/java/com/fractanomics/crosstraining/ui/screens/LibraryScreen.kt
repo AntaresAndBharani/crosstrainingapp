@@ -122,6 +122,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fractanomics.crosstraining.data.computeExerciseDeleteImpact
 import com.fractanomics.crosstraining.data.firebase.FirebaseSyncManager
 import com.fractanomics.crosstraining.data.firebase.SharedWorkoutPayload
 import com.fractanomics.crosstraining.data.model.BlockKind
@@ -130,13 +131,23 @@ import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RoutineBlock
 import com.fractanomics.crosstraining.ui.AppViewModel
+import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialog
 import com.fractanomics.crosstraining.ui.components.DiscardLibraryDraftDialog
 import com.fractanomics.crosstraining.ui.components.Dropdown
 import com.fractanomics.crosstraining.ui.components.EmptyState
 import com.fractanomics.crosstraining.ui.components.LibraryDraftBanner
 import com.fractanomics.crosstraining.ui.components.LibraryDraftConflictDialog
+import com.fractanomics.crosstraining.ui.components.OrderAndRecoveryChipBar
+import com.fractanomics.crosstraining.ui.components.RecentlyRemovedSheet
+import com.fractanomics.crosstraining.ui.components.RecoveryBadgeTone
+import com.fractanomics.crosstraining.ui.components.RemovedRecoveryRowItem
+import com.fractanomics.crosstraining.ui.components.ReorderItemsSheet
+import com.fractanomics.crosstraining.ui.components.ReorderableRowItem
 import com.fractanomics.crosstraining.ui.components.ScreenList
+import com.fractanomics.crosstraining.ui.components.SelectedMovementOrderSection
 import com.fractanomics.crosstraining.ui.components.WorkoutJourneyAssistantSheet
+import com.fractanomics.crosstraining.ui.components.moveListItemByDelta
+import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import com.fractanomics.crosstraining.ui.draft.ComplexDraftSnapshot
 import com.fractanomics.crosstraining.ui.draft.ExerciseDraftSnapshot
 import com.fractanomics.crosstraining.ui.draft.LibraryDraftBannerItem
@@ -279,14 +290,26 @@ internal data class ComposerRoutineItem(
     val item: DailyRoutineItem
 )
 
+internal data class RemovedRoutineComposerItem(
+    val entry: ComposerRoutineItem,
+    val originalIndex: Int,
+    val wasTargetExpanded: Boolean = false,
+    val expandedBlockExKey: String? = null
+)
+
 internal class DailyRoutineComposerState(
     initialTitle: String = "",
     initialNotes: String = "",
     initialItems: List<DailyRoutineItem> = emptyList()
 ) {
+    companion object {
+        const val MAX_RECENTLY_REMOVED = 10
+    }
+
     var title by mutableStateOf(initialTitle)
     var notes by mutableStateOf(initialNotes)
     val items = initialItems.map { ComposerRoutineItem(item = it) }.toMutableStateList()
+    val recentlyRemoved = mutableStateListOf<RemovedRoutineComposerItem>()
     var attemptedSubmit by mutableStateOf(false)
     val expandedTargetUids = mutableStateMapOf<String, Boolean>()
     val expandedBlockExerciseKeys = mutableStateMapOf<String, String?>()
@@ -600,26 +623,112 @@ internal class DailyRoutineComposerState(
     }
 
     fun moveUp(index: Int) {
-        if (index <= 0 || index >= items.size) return
-        val item = items.removeAt(index)
-        items.add(index - 1, item)
+        moveListItemByDelta(items, index, -1)
     }
 
     fun moveDown(index: Int) {
-        if (index < 0 || index >= items.lastIndex) return
-        val item = items.removeAt(index)
-        items.add(index + 1, item)
+        moveListItemByDelta(items, index, +1)
+    }
+
+    fun moveDelta(index: Int, delta: Int): Pair<Int, Int>? =
+        moveListItemByDelta(items, index, delta)
+
+    fun applyOrderByUids(orderedUids: List<String>) {
+        if (items.size <= 1) return
+        val byUid = items.associateBy { it.uid }
+        val seen = HashSet<String>(orderedUids.size)
+        val reordered = buildList {
+            orderedUids.forEach { uid ->
+                if (seen.add(uid)) {
+                    byUid[uid]?.let { add(it) }
+                }
+            }
+            items.forEach { existing ->
+                if (seen.add(existing.uid)) add(existing)
+            }
+        }
+        items.clear()
+        items.addAll(reordered)
+    }
+
+    fun removeAtWithSnapshot(index: Int): RemovedRoutineComposerItem? {
+        if (index !in items.indices) return null
+        val removed = items.removeAt(index)
+        val wasExpanded = expandedTargetUids.remove(removed.uid) == true
+        val expandedBlockExKey = expandedBlockExerciseKeys.remove(removed.uid)
+        val snapshot = RemovedRoutineComposerItem(
+            entry = removed,
+            originalIndex = index,
+            wasTargetExpanded = wasExpanded,
+            expandedBlockExKey = expandedBlockExKey
+        )
+        recentlyRemoved.add(0, snapshot)
+        while (recentlyRemoved.size > MAX_RECENTLY_REMOVED) {
+            val evicted = recentlyRemoved.removeAt(recentlyRemoved.lastIndex)
+            exerciseMetricCaches.remove(evicted.entry.uid)
+            exerciseMetricCaches.keys.filter { it.startsWith("${evicted.entry.uid}#") }.toList().forEach {
+                exerciseMetricCaches.remove(it)
+            }
+        }
+        return snapshot
     }
 
     fun removeAt(index: Int) {
-        if (index !in items.indices) return
-        val removed = items.removeAt(index)
-        expandedTargetUids.remove(removed.uid)
-        expandedBlockExerciseKeys.remove(removed.uid)
-        exerciseMetricCaches.remove(removed.uid)
-        exerciseMetricCaches.keys.filter { it.startsWith("${removed.uid}#") }.toList().forEach {
-            exerciseMetricCaches.remove(it)
+        removeAtWithSnapshot(index)
+    }
+
+    fun restoreRemovedItem(uid: String): Boolean {
+        val idx = recentlyRemoved.indexOfFirst { it.entry.uid == uid }
+        if (idx < 0) return false
+        val snap = recentlyRemoved.removeAt(idx)
+        if (items.any { it.uid == snap.entry.uid }) return false
+        val targetIndex = snap.originalIndex.coerceIn(0, items.size)
+        items.add(targetIndex, snap.entry)
+        if (snap.wasTargetExpanded) {
+            expandedTargetUids[snap.entry.uid] = true
         }
+        if (snap.expandedBlockExKey != null) {
+            expandedBlockExerciseKeys[snap.entry.uid] = snap.expandedBlockExKey
+        }
+        return true
+    }
+
+    fun clearRecentlyRemoved() {
+        recentlyRemoved.forEach { evicted ->
+            exerciseMetricCaches.remove(evicted.entry.uid)
+            exerciseMetricCaches.keys.filter { it.startsWith("${evicted.entry.uid}#") }.toList().forEach {
+                exerciseMetricCaches.remove(it)
+            }
+        }
+        recentlyRemoved.clear()
+    }
+
+    fun clearBlockTargetsWithSnapshot(uid: String): ComposerRoutineItem? {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return null
+        val current = items[idx]
+        val payload = current.item as? DailyRoutineItem.BlockRef ?: return null
+        if (!payload.hasConfiguredTargets) return null
+        clearBlockTargets(uid)
+        return current
+    }
+
+    fun clearExerciseTargetsWithSnapshot(uid: String): ComposerRoutineItem? {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return null
+        val current = items[idx]
+        val payload = current.item as? DailyRoutineItem.StandaloneExercise ?: return null
+        if (!payload.hasConfiguredTarget) return null
+        clearExerciseTargets(uid)
+        return current
+    }
+
+    fun restoreItemPayload(snapshot: ComposerRoutineItem): Boolean {
+        val idx = items.indexOfFirst { it.uid == snapshot.uid }
+        if (idx < 0) return false
+        items[idx] = snapshot
+        expandedTargetUids[snapshot.uid] = true
+        return true
     }
 
     fun refreshResolvedReferences(
@@ -716,6 +825,9 @@ fun LibraryScreen(
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
     val availableBlocks by viewModel.availableBlocks.collectAsStateWithLifecycle()
     val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
+    val routinesWithBlocks by viewModel.routinesWithBlocks.collectAsStateWithLifecycle()
+    val repMaxes by viewModel.repMaxes.collectAsStateWithLifecycle()
+    val cycleGoals by viewModel.cycleGoals.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val demoMode by viewModel.demoMode.collectAsStateWithLifecycle()
@@ -754,6 +866,18 @@ fun LibraryScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var pendingCloudDeletes by remember { mutableIntStateOf(0) }
+    var pendingDeleteExercise by remember { mutableStateOf<Exercise?>(null) }
+    var showResetDemoConfirm by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (pendingCloudDeletes > 0) {
+                pendingCloudDeletes = 0
+                viewModel.commitDeferredCloudUpload()
+            }
+        }
+    }
 
     val resumeDraftForKind: (LibraryDraftKind) -> Unit = { kind ->
         tab = kind.tabIndex
@@ -968,8 +1092,7 @@ fun LibraryScreen(
                                 text = { Text("Reset demo data") },
                                 onClick = {
                                     showMenu = false
-                                    viewModel.resetDemoData()
-                                    scope.launch { snackbar.showSnackbar("Demo data reset") }
+                                    showResetDemoConfirm = true
                                 }
                             )
                         }
@@ -1111,15 +1234,25 @@ fun LibraryScreen(
                                     onEdit = { openRoutineEditor(routine) },
                                     onDuplicate = { viewModel.duplicateDailyRoutine(routine) },
                                     onDelete = {
-                                        viewModel.deleteDailyRoutine(routine)
                                         scope.launch {
-                                            val res = snackbar.showSnackbar(
-                                                message = "Routine removed",
-                                                actionLabel = "Undo",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            if (res == SnackbarResult.ActionPerformed) {
-                                                viewModel.restoreDailyRoutine(routine)
+                                            val backup = viewModel.deleteDailyRoutineWithUndo(routine)
+                                            if (backup != null) {
+                                                pendingCloudDeletes += 1
+                                                var completedNormally = false
+                                                val undone = try {
+                                                    snackbar.showUndoSnackbar("Removed \"${routine.title}\"").also {
+                                                        completedNormally = true
+                                                    }
+                                                } finally {
+                                                    if (completedNormally) {
+                                                        pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
+                                                    }
+                                                }
+                                                if (undone) {
+                                                    viewModel.restoreRoutineBackup(backup)
+                                                } else {
+                                                    viewModel.commitDeferredCloudUpload()
+                                                }
                                             }
                                         }
                                     },
@@ -1182,15 +1315,25 @@ fun LibraryScreen(
                                     onEdit = { openComplexEditor(block) },
                                     onDuplicate = { viewModel.duplicateAvailableBlock(block) },
                                     onDelete = {
-                                        viewModel.deleteAvailableBlock(block)
                                         scope.launch {
-                                            val res = snackbar.showSnackbar(
-                                                message = "Complex removed",
-                                                actionLabel = "Undo",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            if (res == SnackbarResult.ActionPerformed) {
-                                                viewModel.restoreAvailableBlock(block)
+                                            val backup = viewModel.deleteAvailableBlockWithUndo(block)
+                                            if (backup != null) {
+                                                pendingCloudDeletes += 1
+                                                var completedNormally = false
+                                                val undone = try {
+                                                    snackbar.showUndoSnackbar("Removed \"${block.title}\"").also {
+                                                        completedNormally = true
+                                                    }
+                                                } finally {
+                                                    if (completedNormally) {
+                                                        pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
+                                                    }
+                                                }
+                                                if (undone) {
+                                                    viewModel.restoreRoutineBackup(backup)
+                                                } else {
+                                                    viewModel.commitDeferredCloudUpload()
+                                                }
                                             }
                                         }
                                     }
@@ -1249,7 +1392,25 @@ fun LibraryScreen(
                                     exercise = ex,
                                     hasUnsavedDraft = libraryDraftsSummary.editingExerciseId == ex.id,
                                     onEdit = { openExerciseEditor(ex) },
-                                    onDelete = { viewModel.deleteExercise(ex) }
+                                    onDelete = {
+                                        val impact = computeExerciseDeleteImpact(
+                                            exerciseId = ex.id,
+                                            repMaxes = repMaxes,
+                                            cycleGoals = cycleGoals,
+                                            routinesWithBlocks = routinesWithBlocks
+                                        )
+                                        if (impact.hasImpact) {
+                                            pendingDeleteExercise = ex
+                                        } else {
+                                            viewModel.deleteExercise(ex)
+                                            scope.launch {
+                                                val undone = snackbar.showUndoSnackbar("Removed \"${ex.name}\"")
+                                                if (undone) {
+                                                    viewModel.restoreExercise(ex)
+                                                }
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -1602,6 +1763,58 @@ fun LibraryScreen(
             }
         )
     }
+
+    val exToDelete = pendingDeleteExercise
+    if (exToDelete != null) {
+        val impact = remember(exToDelete.id, repMaxes, cycleGoals, routinesWithBlocks) {
+            computeExerciseDeleteImpact(
+                exerciseId = exToDelete.id,
+                repMaxes = repMaxes,
+                cycleGoals = cycleGoals,
+                routinesWithBlocks = routinesWithBlocks
+            )
+        }
+        val bullets = buildList {
+            if (impact.repMaxCount > 0) {
+                add("${impact.repMaxCount} ${if (impact.repMaxCount == 1) "RepMax PR" else "RepMax PRs"} (permanently deleted)")
+            }
+            if (impact.cycleGoalCount > 0) {
+                add("${impact.cycleGoalCount} ${if (impact.cycleGoalCount == 1) "cycle goal" else "cycle goals"} (permanently deleted)")
+            }
+            if (impact.routineUsageCount > 0) {
+                add("${impact.routineUsageCount} ${if (impact.routineUsageCount == 1) "routine or complex template" else "routine and complex templates"} referencing it")
+            }
+        }
+        DestructiveConfirmationDialog(
+            title = "Delete \"${exToDelete.name}\"?",
+            body = "Deleting a referenced exercise permanently removes its linked PRs and goals across your training history.",
+            blastRadiusItems = bullets,
+            confirmLabel = "Delete Exercise",
+            onConfirm = {
+                pendingDeleteExercise = null
+                viewModel.deleteExercise(exToDelete)
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar("Deleted \"${exToDelete.name}\"")
+                }
+            },
+            onDismiss = { pendingDeleteExercise = null }
+        )
+    }
+
+    if (showResetDemoConfirm) {
+        DestructiveConfirmationDialog(
+            title = "Reset demo data?",
+            body = "Replaces all sessions, cycles, routines, and weight entries inside the demo sandbox with seeded defaults.",
+            confirmLabel = "Reset Demo Data",
+            onConfirm = {
+                showResetDemoConfirm = false
+                viewModel.resetDemoData()
+                scope.launch { snackbar.showSnackbar("Demo data reset") }
+            },
+            onDismiss = { showResetDemoConfirm = false }
+        )
+    }
 }
 
 @Composable
@@ -1788,12 +2001,45 @@ private fun CompactExerciseCard(
                 }
             }
 
-            // Actions
-            IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Edit, contentDescription = "Edit", modifier = Modifier.size(18.dp))
+            // Actions (`48.dp` accessible targets with overflow menu matching Routines & Complexes)
+            var showExOverflow by remember { mutableStateOf(false) }
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit ${exercise.name}", modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+            Box {
+                IconButton(
+                    onClick = { showExOverflow = true },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Exercise options for ${exercise.name}"
+                    )
+                }
+                DropdownMenu(
+                    expanded = showExOverflow,
+                    onDismissRequest = { showExOverflow = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        onClick = { showExOverflow = false; onEdit() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = { showExOverflow = false; onDelete() }
+                    )
+                }
             }
         }
     }
@@ -2160,9 +2406,15 @@ private fun DailyRoutineComposerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember(sheetInstanceKey) { SnackbarHostState() }
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     var scrollRestored by remember(sheetInstanceKey) { mutableStateOf(false) }
     var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
     var showDiscardDialog by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showReorderSheet by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showRecentlyRemovedSheet by remember(sheetInstanceKey) { mutableStateOf(false) }
 
     val state = remember(sheetInstanceKey) {
         DailyRoutineComposerState(
@@ -2246,16 +2498,17 @@ private fun DailyRoutineComposerSheet(
         onDismissRequest = handleMinimize,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            when (pickerMode) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (pickerMode) {
                 RoutineComposerPickerMode.MAIN -> {
                     LibrarySheetHeader(
                         title = if (isEditMode) "Edit Daily Routine" else "New Daily Routine",
@@ -2296,11 +2549,12 @@ private fun DailyRoutineComposerSheet(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Text(
-                            text = "ROUTINE ITEMS (${state.items.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                        OrderAndRecoveryChipBar(
+                            sectionLabel = "ROUTINE ORDER (${state.items.size})",
+                            canReorder = state.items.size >= 2,
+                            removedCount = state.recentlyRemoved.size,
+                            onOpenReorder = { showReorderSheet = true },
+                            onOpenRecentlyRemoved = { showRecentlyRemovedSheet = true }
                         )
 
                         if (state.items.isEmpty()) {
@@ -2310,7 +2564,11 @@ private fun DailyRoutineComposerSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "No items yet. Tap + Add Complex or + Add Exercise to build this routine.",
+                                    text = if (state.recentlyRemoved.isNotEmpty()) {
+                                        "All routine items removed. Tap Removed (${state.recentlyRemoved.size}) above to restore, or add new complexes/exercises."
+                                    } else {
+                                        "No items yet. Tap + Add Complex or + Add Exercise to build this routine."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp)
@@ -2336,51 +2594,77 @@ private fun DailyRoutineComposerSheet(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = "${idx + 1}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Surface(
-                                                color = if (isBlock) blockBadgeBg else exBadgeBg,
-                                                shape = RoundedCornerShape(6.dp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Text(
-                                                    text = if (isBlock) "COMPLEX" else "EXERCISE",
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    text = "${idx + 1}",
+                                                    style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (isBlock) blockBadgeText else exBadgeText,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                Surface(
+                                                    color = if (isBlock) blockBadgeBg else exBadgeBg,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isBlock) "COMPLEX" else "EXERCISE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isBlock) blockBadgeText else exBadgeText,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                if (state.items.size >= 2) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            state.moveUp(idx)
+                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        },
+                                                        enabled = idx > 0,
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.ArrowUpward,
+                                                            contentDescription = "Move $itemTitle up",
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            state.moveDown(idx)
+                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        },
+                                                        enabled = idx < state.items.lastIndex,
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.ArrowDownward,
+                                                            contentDescription = "Move $itemTitle down",
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
-                                            Spacer(Modifier.weight(1f))
                                             IconButton(
-                                                onClick = { state.moveUp(idx) },
-                                                enabled = idx > 0,
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.ArrowUpward,
-                                                    contentDescription = "Move $itemTitle up",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { state.moveDown(idx) },
-                                                enabled = idx < state.items.lastIndex,
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.ArrowDownward,
-                                                    contentDescription = "Move $itemTitle down",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { state.removeAt(idx) },
+                                                onClick = {
+                                                    val removedSnapshot = state.removeAtWithSnapshot(idx)
+                                                    if (removedSnapshot != null) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        coroutineScope.launch {
+                                                            if (snackbarHostState.showUndoSnackbar(
+                                                                    message = "Removed $itemTitle",
+                                                                    duration = SnackbarDuration.Long
+                                                                )
+                                                            ) {
+                                                                state.restoreRemovedItem(removedSnapshot.entry.uid)
+                                                            }
+                                                        }
+                                                    }
+                                                },
                                                 modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Icon(
@@ -2488,7 +2772,20 @@ private fun DailyRoutineComposerSheet(
                                                                 onUpdateFixed = { exId, exName, v -> state.updateBlockExerciseFixedValue(entry.uid, exId, exName, v) },
                                                                 onUpdatePerSet = { exId, exName, setIdx, v -> state.updateBlockExercisePerSetValue(entry.uid, exId, exName, setIdx, v) },
                                                                 onApplyPattern = { exId, exName, pat -> state.applyBlockExercisePattern(entry.uid, exId, exName, pat) },
-                                                                onClearTargets = { state.clearBlockTargets(entry.uid) },
+                                                                onClearTargets = {
+                                                                    val targetSnapshot = state.clearBlockTargetsWithSnapshot(entry.uid)
+                                                                    if (targetSnapshot != null) {
+                                                                        coroutineScope.launch {
+                                                                            if (snackbarHostState.showUndoSnackbar(
+                                                                                    message = "Cleared targets for $itemTitle",
+                                                                                    duration = SnackbarDuration.Long
+                                                                                )
+                                                                            ) {
+                                                                                state.restoreItemPayload(targetSnapshot)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
                                                                 onDone = { state.expandedTargetUids[entry.uid] = false }
                                                             )
                                                         }
@@ -2562,7 +2859,20 @@ private fun DailyRoutineComposerSheet(
                                                             onUpdateFixed = { v -> state.updateExerciseFixedValue(entry.uid, v) },
                                                             onUpdatePerSet = { setIdx, v -> state.updateExercisePerSetValue(entry.uid, setIdx, v) },
                                                             onApplyPattern = { pat -> state.applyExercisePattern(entry.uid, pat) },
-                                                            onClearTargets = { state.clearExerciseTargets(entry.uid) },
+                                                            onClearTargets = {
+                                                                val targetSnapshot = state.clearExerciseTargetsWithSnapshot(entry.uid)
+                                                                if (targetSnapshot != null) {
+                                                                    coroutineScope.launch {
+                                                                        if (snackbarHostState.showUndoSnackbar(
+                                                                                message = "Cleared targets for $itemTitle",
+                                                                                duration = SnackbarDuration.Long
+                                                                            )
+                                                                        ) {
+                                                                            state.restoreItemPayload(targetSnapshot)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
                                                             onDone = { state.expandedTargetUids[entry.uid] = false }
                                                         )
                                                     }
@@ -2968,7 +3278,91 @@ private fun DailyRoutineComposerSheet(
                     }
                 }
             }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
+    }
+
+    if (showReorderSheet) {
+        val reorderItems = state.items.map { entry ->
+            when (val p = entry.item) {
+                is DailyRoutineItem.BlockRef -> ReorderableRowItem(
+                    key = entry.uid,
+                    title = p.blockTitle,
+                    badgeLabel = "COMPLEX",
+                    badgeTone = RecoveryBadgeTone.PRIMARY,
+                    subtitle = p.targetSetsCount?.let { "$it sets configured" }
+                )
+                is DailyRoutineItem.StandaloneExercise -> ReorderableRowItem(
+                    key = entry.uid,
+                    title = p.exerciseName,
+                    badgeLabel = "EXERCISE",
+                    badgeTone = RecoveryBadgeTone.SECONDARY,
+                    subtitle = p.targetSetsCount?.let { "$it sets configured" }
+                        ?: p.note.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+        ReorderItemsSheet(
+            title = "Reorder Routine",
+            subtitle = "Drag handles or tap arrows to set complex & exercise order.",
+            items = reorderItems,
+            onDismiss = { showReorderSheet = false },
+            onApplyOrder = { orderedUids ->
+                state.applyOrderByUids(orderedUids)
+                showReorderSheet = false
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Routine order updated", duration = SnackbarDuration.Short)
+                }
+            }
+        )
+    }
+
+    if (showRecentlyRemovedSheet) {
+        val removedEntries = state.recentlyRemoved.map { removed ->
+            when (val p = removed.entry.item) {
+                is DailyRoutineItem.BlockRef -> RemovedRecoveryRowItem(
+                    id = removed.entry.uid,
+                    title = p.blockTitle,
+                    badgeLabel = "COMPLEX",
+                    badgeTone = RecoveryBadgeTone.PRIMARY,
+                    metaSummary = p.targetSetsCount?.let { "$it sets · targets preserved" } ?: "Complex item"
+                )
+                is DailyRoutineItem.StandaloneExercise -> RemovedRecoveryRowItem(
+                    id = removed.entry.uid,
+                    title = p.exerciseName,
+                    badgeLabel = "EXERCISE",
+                    badgeTone = RecoveryBadgeTone.SECONDARY,
+                    metaSummary = p.targetSetsCount?.let { "$it sets · targets preserved" }
+                        ?: p.note.takeIf { it.isNotBlank() }
+                        ?: "Standalone exercise"
+                )
+            }
+        }
+        RecentlyRemovedSheet(
+            title = "Recently Removed",
+            subtitle = "Tap Restore to recover an item with its notes and targets.",
+            entries = removedEntries,
+            onDismiss = { showRecentlyRemovedSheet = false },
+            onRestore = { uid ->
+                state.restoreRemovedItem(uid)
+                if (state.recentlyRemoved.isEmpty()) {
+                    showRecentlyRemovedSheet = false
+                }
+            },
+            onClearAll = {
+                state.clearRecentlyRemoved()
+                showRecentlyRemovedSheet = false
+            }
+        )
     }
 
     if (showDiscardDialog) {
@@ -3215,9 +3609,12 @@ private fun QuickCreateBlockSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember(sheetInstanceKey) { SnackbarHostState() }
     var scrollRestored by remember(sheetInstanceKey) { mutableStateOf(false) }
     var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
     var showDiscardDialog by remember(sheetInstanceKey) { mutableStateOf(false) }
+    var showReorderSheet by remember(sheetInstanceKey) { mutableStateOf(false) }
 
     var title by remember(sheetInstanceKey) { mutableStateOf(initialSeed.title) }
     var instructions by remember(sheetInstanceKey) { mutableStateOf(initialSeed.instructions) }
@@ -3237,6 +3634,25 @@ private fun QuickCreateBlockSheet(
 
     val allExercises = remember(exercises, locallyCreatedExercises.size) {
         (exercises + locallyCreatedExercises).distinctBy { it.id }
+    }
+
+    val orderedSelectedExercises = remember(selectedIds.toList(), allExercises) {
+        val byId = allExercises.associateBy { it.id }
+        selectedIds.mapNotNull { byId[it] }
+    }
+
+    fun removeSelectedMovementAt(index: Int) {
+        if (index !in selectedIds.indices) return
+        val removedId = selectedIds.removeAt(index)
+        hasInteracted = true
+        val removedName = allExercises.firstOrNull { it.id == removedId }?.name ?: "movement"
+        coroutineScope.launch {
+            if (snackbarHostState.showUndoSnackbar("Removed $removedName", duration = SnackbarDuration.Long)) {
+                if (removedId !in selectedIds) {
+                    selectedIds.add(index.coerceIn(0, selectedIds.size), removedId)
+                }
+            }
+        }
     }
 
     val filteredMovements = remember(allExercises, movementQuery) {
@@ -3295,17 +3711,18 @@ private fun QuickCreateBlockSheet(
         onDismissRequest = handleMinimize,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            LibrarySheetHeader(
-                title = if (isEditMode) "Edit Complex" else "New Complex",
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LibrarySheetHeader(
+                    title = if (isEditMode) "Edit Complex" else "New Complex",
                 isDirty = isDirty,
                 isEditMode = isEditMode,
                 onRequestDiscard = { showDiscardDialog = true },
@@ -3358,6 +3775,27 @@ private fun QuickCreateBlockSheet(
                     }
                 )
 
+                if (orderedSelectedExercises.isNotEmpty()) {
+                    SelectedMovementOrderSection(
+                        orderedExercises = orderedSelectedExercises,
+                        onMoveDelta = { idx, delta ->
+                            val targetEx = orderedSelectedExercises.getOrNull(idx)
+                            val actualIdx = if (targetEx != null) selectedIds.indexOf(targetEx.id) else idx
+                            if (actualIdx in selectedIds.indices &&
+                                moveListItemByDelta(selectedIds, actualIdx, delta) != null
+                            ) {
+                                hasInteracted = true
+                            }
+                        },
+                        onOpenReorderSheet = { showReorderSheet = true },
+                        onRemoveAt = { idx ->
+                            val targetEx = orderedSelectedExercises.getOrNull(idx)
+                            val actualIdx = if (targetEx != null) selectedIds.indexOf(targetEx.id) else idx
+                            removeSelectedMovementAt(actualIdx)
+                        }
+                    )
+                }
+
                 OutlinedTextField(
                     value = movementQuery,
                     onValueChange = { movementQuery = it },
@@ -3378,7 +3816,12 @@ private fun QuickCreateBlockSheet(
                             selected = isSelected,
                             onClick = {
                                 hasInteracted = true
-                                if (isSelected) selectedIds.remove(ex.id) else selectedIds.add(ex.id)
+                                if (isSelected) {
+                                    val idx = selectedIds.indexOf(ex.id)
+                                    if (idx >= 0) removeSelectedMovementAt(idx)
+                                } else {
+                                    selectedIds.add(ex.id)
+                                }
                             },
                             leadingIcon = if (isSelected) {
                                 { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -3456,7 +3899,45 @@ private fun QuickCreateBlockSheet(
                     fontWeight = FontWeight.Bold
                 )
             }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
+    }
+
+    if (showReorderSheet) {
+        val reorderRows = orderedSelectedExercises.map { ex ->
+            ReorderableRowItem(
+                key = ex.id.toString(),
+                title = ex.name,
+                badgeLabel = ex.category.label.uppercase(),
+                badgeTone = RecoveryBadgeTone.SECONDARY
+            )
+        }
+        ReorderItemsSheet(
+            title = "Reorder Complex Movements",
+            subtitle = "Set the exact movement order for this complex.",
+            items = reorderRows,
+            onDismiss = { showReorderSheet = false },
+            onApplyOrder = { orderedKeys ->
+                val reorderedIds = orderedKeys.mapNotNull { it.toLongOrNull() }
+                val remaining = selectedIds.filter { it !in reorderedIds }
+                selectedIds.clear()
+                selectedIds.addAll(reorderedIds + remaining)
+                hasInteracted = true
+                showReorderSheet = false
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Movement order updated", duration = SnackbarDuration.Short)
+                }
+            }
+        )
     }
 
     if (showDiscardDialog) {

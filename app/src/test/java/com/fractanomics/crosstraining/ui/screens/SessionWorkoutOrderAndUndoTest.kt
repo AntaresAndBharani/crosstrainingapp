@@ -4,6 +4,7 @@ import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
+import com.fractanomics.crosstraining.ui.components.moveListItemByDelta
 import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
@@ -474,5 +475,72 @@ class SessionWorkoutOrderAndUndoTest {
                 anyBlockMutated = true
             )
         )
+    }
+
+    @Test
+    fun `removeSet and restoreRemovedSet align weights, reps, metrics, groups, and skippedFlags`() {
+        val state = buildExerciseState(backSquat, uiKey = "ex-bs")
+        val sec = state.exerciseSections.single()
+        while (sec.weights.size > 3) {
+            state.removeSet(sec, sec.weights.lastIndex)
+        }
+        while (sec.weights.size < 3) {
+            state.addSet(sec)
+        }
+        state.updateSetWeight(sec, 0, "100")
+        state.updateSetWeight(sec, 1, "110")
+        state.updateSetWeight(sec, 2, "120")
+        while (sec.skippedFlags.size < 3) {
+            sec.skippedFlags.add(false)
+        }
+        sec.skippedFlags[1] = true
+
+        val removed = state.removeSet(sec, 1)
+        assertNotNull(removed)
+        assertEquals(2, sec.weights.size)
+        assertEquals(listOf("100", "120"), sec.weights.toList())
+        assertEquals(listOf(false, false), sec.skippedFlags.toList())
+        assertTrue(removed!!.skipped)
+        assertEquals("110", removed.weight)
+
+        state.restoreRemovedSet(sec, removed)
+        assertEquals(listOf("100", "110", "120"), sec.weights.toList())
+        assertEquals(listOf(false, true, false), sec.skippedFlags.toList())
+
+        // Padding check: removing index 2 when skippedFlags has fewer entries restores index cleanly
+        sec.skippedFlags.clear()
+        val removedTail = state.removeSet(sec, 2)
+        assertNotNull(removedTail)
+        state.restoreRemovedSet(sec, removedTail!!)
+        assertEquals(listOf("100", "110", "120"), sec.weights.toList())
+        assertEquals(3, sec.skippedFlags.size)
+
+        // Removing the sole remaining set is guarded
+        state.removeSet(sec, 0)
+        state.removeSet(sec, 0)
+        assertEquals(1, sec.weights.size)
+        assertNull(state.removeSet(sec, 0))
+    }
+
+    @Test
+    fun `canMoveStandaloneLegacyBlock and moveListItemByDelta enforce boundaries cleanly`() {
+        val squatBlock = BlockState(name = "Squat", exercise = backSquat)
+        val benchBlock = BlockState(name = "Bench", exercise = snatch)
+        val childComplex = BlockState(name = "ComplexChild", subBlock = "Clean Complex")
+        val blankPlaceholder = BlockState()
+        val blocks = listOf(squatBlock, benchBlock, childComplex, blankPlaceholder)
+
+        assertTrue(canMoveStandaloneLegacyBlock(blocks, index = 0, delta = 1))
+        assertFalse(canMoveStandaloneLegacyBlock(blocks, index = 0, delta = -1))
+        assertTrue(canMoveStandaloneLegacyBlock(blocks, index = 1, delta = -1))
+        assertFalse(canMoveStandaloneLegacyBlock(blocks, index = 1, delta = 1))
+        assertFalse(canMoveStandaloneLegacyBlock(blocks, index = 2, delta = -1))
+        assertFalse(canMoveStandaloneLegacyBlock(blocks, index = 3, delta = -1))
+
+        val ids = mutableListOf(10L, 20L, 30L)
+        assertNull(moveListItemByDelta(ids, 0, -1))
+        assertNull(moveListItemByDelta(ids, 2, 1))
+        assertEquals(2 to 1, moveListItemByDelta(ids, 2, -1))
+        assertEquals(listOf(10L, 30L, 20L), ids)
     }
 }

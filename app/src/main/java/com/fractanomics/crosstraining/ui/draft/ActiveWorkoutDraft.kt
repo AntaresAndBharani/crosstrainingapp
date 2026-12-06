@@ -202,6 +202,13 @@ data class ActiveWorkoutDraftSnapshot(
             notes.isNotBlank() ||
             loadedRoutineId != null
 
+    /**
+     * True when the draft snapshot holds any state that should survive tab switches or process death,
+     * including sole-item removal recovery entries when zero active workout cards remain.
+     */
+    fun hasPersistableState(): Boolean =
+        isMeaningfullyActive() || recentlyRemovedItems.isNotEmpty()
+
     fun resolveBlockKeys(): Set<String> {
         val keys = linkedSetOf<String>()
         loadedBlocks.forEach { block ->
