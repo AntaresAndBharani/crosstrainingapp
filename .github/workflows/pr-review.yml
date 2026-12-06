@@ -110,7 +110,7 @@ jobs:
           # The branch may have advanced since steps.meta; record the commit actually checked out for review.
           echo "checkout_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           gh pr view "$PR_NUMBER" -R "$REPO" --json number,title,body,url,headRefName,baseRefName,comments > pr_meta.json
-          gh pr diff "$PR_NUMBER" -R "$REPO" > pr_diff.txt
+          gh pr diff "$PR_NUMBER" -R "$REPO" --allow-escape-sequences > pr_diff.txt
 
       - name: Run PR Review & Auto-Fix (Claude Opus 5.5 High + Opus Advisor)
         if: steps.meta.outputs.skip != 'true' && steps.meta.outputs.merge_only != 'true'
