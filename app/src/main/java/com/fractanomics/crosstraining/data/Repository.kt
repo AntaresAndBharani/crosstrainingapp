@@ -931,7 +931,9 @@ class Repository(
         withDatabaseTransaction {
             val originalRoutine = backup.routine
             routineDao.byId(originalRoutine.id)?.let { return@withDatabaseTransaction it.id }
-            val insertedId = routineDao.insert(originalRoutine)
+            val safeMainExerciseId = originalRoutine.mainExerciseId?.takeIf { exerciseDao.byId(it) != null }
+            val sanitizedRoutine = originalRoutine.copy(mainExerciseId = safeMainExerciseId)
+            val insertedId = routineDao.insert(sanitizedRoutine)
             val resolvedId = if (originalRoutine.id > 0L && routineDao.byId(originalRoutine.id) != null) {
                 originalRoutine.id
             } else {
@@ -1043,7 +1045,7 @@ class Repository(
                 val liveById = repMaxDao.getAllOnce().associateBy { it.id }
                 backup.linkedRepMaxes.forEach { oldRm ->
                     val live = liveById[oldRm.id] ?: return@forEach
-                    val restoredBlockId = oldRm.blockId?.let { oldToNewBlockId[it] ?: it }
+                    val restoredBlockId = oldRm.blockId?.let { oldToNewBlockId[it] }
                     repMaxDao.update(
                         live.copy(
                             sessionId = resolvedSessionId,

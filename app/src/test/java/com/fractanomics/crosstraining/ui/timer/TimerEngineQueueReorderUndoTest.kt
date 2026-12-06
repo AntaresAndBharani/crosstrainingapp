@@ -141,4 +141,39 @@ class TimerEngineQueueReorderUndoTest {
         assertEquals(listOf("a", "b", "c"), engine.snapshot.value.queuedStages.map { it.id })
         engine.release()
     }
+
+    @Test
+    fun `restoreQueuedStage during multi-stage TRANSITION preserves elapsed transitionSecondsRemaining`() = runTest {
+        val engine = createEngine()
+        val activeStart = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 5, totalRounds = 1, prepCountdownSeconds = 0)
+        val stage1 = blockStage("s1", "Stage 1", transitionSeconds = 60, workSeconds = 15)
+        val stage2 = blockStage("s2", "Stage 2", transitionSeconds = 20, workSeconds = 25)
+
+        engine.configureQueue(activeStart, listOf(stage1, stage2))
+        engine.start()
+        tickSeconds(5)
+        assertEquals(TimerPhase.TRANSITION, engine.snapshot.value.phase)
+        assertEquals(60, engine.snapshot.value.roundSecondsRemaining)
+
+        // Advance 48s into stage1's 60s transition -> 12s remaining
+        tickSeconds(48)
+        assertEquals(12, engine.snapshot.value.roundSecondsRemaining)
+
+        // Remove head stage1 -> stage2 becomes head with 20s countdown
+        val removedHead = engine.removeQueuedStageWithSnapshot("s1")
+        assertNotNull(removedHead)
+        assertTrue(removedHead!!.wasDuringTransitionHead)
+        assertEquals(12, removedHead.transitionSecondsRemaining)
+        assertEquals(TimerPhase.TRANSITION, engine.snapshot.value.phase)
+        assertEquals(20, engine.snapshot.value.roundSecondsRemaining)
+
+        // Undo restores stage1 at index 0 with 12s remaining (not reset back to 60s)
+        assertTrue(engine.restoreQueuedStage(removedHead))
+        val restored = engine.snapshot.value
+        assertEquals(listOf("s1", "s2"), restored.queuedStages.map { it.id })
+        assertEquals(TimerPhase.TRANSITION, restored.phase)
+        assertEquals(12, restored.roundSecondsRemaining)
+        assertEquals(12 + 15 + 20 + 25, restored.totalSecondsRemaining)
+        engine.release()
+    }
 }

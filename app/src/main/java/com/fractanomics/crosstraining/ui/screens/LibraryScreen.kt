@@ -96,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -1234,24 +1235,25 @@ fun LibraryScreen(
                                     onEdit = { openRoutineEditor(routine) },
                                     onDuplicate = { viewModel.duplicateDailyRoutine(routine) },
                                     onDelete = {
+                                        pendingCloudDeletes += 1
                                         scope.launch {
-                                            val backup = viewModel.deleteDailyRoutineWithUndo(routine)
-                                            if (backup != null) {
-                                                pendingCloudDeletes += 1
-                                                var completedNormally = false
-                                                val undone = try {
-                                                    snackbar.showUndoSnackbar("Removed \"${routine.title}\"").also {
-                                                        completedNormally = true
-                                                    }
-                                                } finally {
-                                                    if (completedNormally) {
-                                                        pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
-                                                    }
+                                            var completedNormally = false
+                                            try {
+                                                val backup = viewModel.deleteDailyRoutineWithUndo(routine)
+                                                if (backup == null) {
+                                                    completedNormally = true
+                                                    return@launch
                                                 }
+                                                val undone = snackbar.showUndoSnackbar("Removed \"${routine.title}\"")
+                                                completedNormally = true
                                                 if (undone) {
                                                     viewModel.restoreRoutineBackup(backup)
                                                 } else {
                                                     viewModel.commitDeferredCloudUpload()
+                                                }
+                                            } finally {
+                                                if (completedNormally) {
+                                                    pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
                                                 }
                                             }
                                         }
@@ -1315,24 +1317,25 @@ fun LibraryScreen(
                                     onEdit = { openComplexEditor(block) },
                                     onDuplicate = { viewModel.duplicateAvailableBlock(block) },
                                     onDelete = {
+                                        pendingCloudDeletes += 1
                                         scope.launch {
-                                            val backup = viewModel.deleteAvailableBlockWithUndo(block)
-                                            if (backup != null) {
-                                                pendingCloudDeletes += 1
-                                                var completedNormally = false
-                                                val undone = try {
-                                                    snackbar.showUndoSnackbar("Removed \"${block.title}\"").also {
-                                                        completedNormally = true
-                                                    }
-                                                } finally {
-                                                    if (completedNormally) {
-                                                        pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
-                                                    }
+                                            var completedNormally = false
+                                            try {
+                                                val backup = viewModel.deleteAvailableBlockWithUndo(block)
+                                                if (backup == null) {
+                                                    completedNormally = true
+                                                    return@launch
                                                 }
+                                                val undone = snackbar.showUndoSnackbar("Removed \"${block.title}\"")
+                                                completedNormally = true
                                                 if (undone) {
                                                     viewModel.restoreRoutineBackup(backup)
                                                 } else {
                                                     viewModel.commitDeferredCloudUpload()
+                                                }
+                                            } finally {
+                                                if (completedNormally) {
+                                                    pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
                                                 }
                                             }
                                         }
@@ -2576,105 +2579,115 @@ private fun DailyRoutineComposerSheet(
                             }
                         } else {
                             state.items.forEachIndexed { idx, entry ->
-                                val isBlock = entry.item is DailyRoutineItem.BlockRef
-                                val itemTitle = when (val p = entry.item) {
-                                    is DailyRoutineItem.BlockRef -> p.blockTitle
-                                    is DailyRoutineItem.StandaloneExercise -> p.exerciseName
-                                }
-                                OutlinedCard(
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                key(entry.uid) {
+                                    val isBlock = entry.item is DailyRoutineItem.BlockRef
+                                    val itemTitle = when (val p = entry.item) {
+                                        is DailyRoutineItem.BlockRef -> p.blockTitle
+                                        is DailyRoutineItem.StandaloneExercise -> p.exerciseName
+                                    }
+                                    OutlinedCard(
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Row(
+                                                modifier = Modifier.fillMaxWidth(),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Text(
-                                                    text = "${idx + 1}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Surface(
-                                                    color = if (isBlock) blockBadgeBg else exBadgeBg,
-                                                    shape = RoundedCornerShape(6.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     Text(
-                                                        text = if (isBlock) "COMPLEX" else "EXERCISE",
-                                                        style = MaterialTheme.typography.labelSmall,
+                                                        text = "${idx + 1}",
+                                                        style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (isBlock) blockBadgeText else exBadgeText,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                }
-                                                if (state.items.size >= 2) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            state.moveUp(idx)
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        },
-                                                        enabled = idx > 0,
-                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    Surface(
+                                                        color = if (isBlock) blockBadgeBg else exBadgeBg,
+                                                        shape = RoundedCornerShape(6.dp)
                                                     ) {
-                                                        Icon(
-                                                            Icons.Filled.ArrowUpward,
-                                                            contentDescription = "Move $itemTitle up",
-                                                            modifier = Modifier.size(18.dp)
+                                                        Text(
+                                                            text = if (isBlock) "COMPLEX" else "EXERCISE",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isBlock) blockBadgeText else exBadgeText,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                         )
                                                     }
-                                                    IconButton(
-                                                        onClick = {
-                                                            state.moveDown(idx)
-                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                        },
-                                                        enabled = idx < state.items.lastIndex,
-                                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Filled.ArrowDownward,
-                                                            contentDescription = "Move $itemTitle down",
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    val removedSnapshot = state.removeAtWithSnapshot(idx)
-                                                    if (removedSnapshot != null) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        coroutineScope.launch {
-                                                            if (snackbarHostState.showUndoSnackbar(
-                                                                    message = "Removed $itemTitle",
-                                                                    duration = SnackbarDuration.Long
-                                                                )
-                                                            ) {
-                                                                state.restoreRemovedItem(removedSnapshot.entry.uid)
-                                                            }
+                                                    if (state.items.size >= 2) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                val liveIdx = state.items.indexOfFirst { it.uid == entry.uid }
+                                                                if (liveIdx > 0) {
+                                                                    state.moveUp(liveIdx)
+                                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                                }
+                                                            },
+                                                            enabled = idx > 0,
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Filled.ArrowUpward,
+                                                                contentDescription = "Move $itemTitle up",
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                val liveIdx = state.items.indexOfFirst { it.uid == entry.uid }
+                                                                if (liveIdx in 0 until state.items.lastIndex) {
+                                                                    state.moveDown(liveIdx)
+                                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                                }
+                                                            },
+                                                            enabled = idx < state.items.lastIndex,
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Filled.ArrowDownward,
+                                                                contentDescription = "Move $itemTitle down",
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
                                                         }
                                                     }
-                                                },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.Close,
-                                                    contentDescription = "Remove $itemTitle",
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        val liveIdx = state.items.indexOfFirst { it.uid == entry.uid }
+                                                        if (liveIdx >= 0) {
+                                                            val removedSnapshot = state.removeAtWithSnapshot(liveIdx)
+                                                            if (removedSnapshot != null) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                coroutineScope.launch {
+                                                                    if (snackbarHostState.showUndoSnackbar(
+                                                                            message = "Removed $itemTitle",
+                                                                            duration = SnackbarDuration.Long
+                                                                        )
+                                                                    ) {
+                                                                        state.restoreRemovedItem(removedSnapshot.entry.uid)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Close,
+                                                        contentDescription = "Remove $itemTitle",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
-                                        }
                                         Text(
                                             text = itemTitle,
                                             style = MaterialTheme.typography.titleSmall,
@@ -2888,6 +2901,7 @@ private fun DailyRoutineComposerSheet(
                                                 )
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -3285,6 +3299,7 @@ private fun DailyRoutineComposerSheet(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
@@ -3906,6 +3921,7 @@ private fun QuickCreateBlockSheet(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }

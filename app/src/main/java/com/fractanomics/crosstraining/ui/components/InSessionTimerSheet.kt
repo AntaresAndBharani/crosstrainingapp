@@ -208,14 +208,22 @@ fun InSessionTimerSheet(
         val title = removedStage.config.workoutLabel.ifBlank { removedStage.config.mode.label }
         coroutineScope.launch {
             if (snackbarHostState.showUndoSnackbar("Removed $title", duration = SnackbarDuration.Long)) {
-                if (draftQueuedStages.none { it.id == removedStage.id }) {
-                    val restored = draftQueuedStages.toMutableList().apply {
+                val restoredDraft = draftQueuedStages.toMutableList().apply {
+                    if (none { it.id == removedStage.id }) {
                         add(idx.coerceIn(0, size), removedStage)
-                    }.toList()
-                    draftQueuedStages = restored
-                    if (!hasSessionBlocks) {
-                        timerEngine.setQueuedStages(restored)
                     }
+                }.toList()
+                draftQueuedStages = restoredDraft
+                if (timerEngine.snapshot.value.phase != TimerPhase.IDLE) {
+                    val liveQueue = timerEngine.snapshot.value.queuedStages
+                    if (liveQueue.none { it.id == removedStage.id }) {
+                        val updatedLive = liveQueue.toMutableList().apply {
+                            add(idx.coerceIn(0, size), removedStage)
+                        }.toList()
+                        timerEngine.setQueuedStages(updatedLive)
+                    }
+                } else if (!hasSessionBlocks) {
+                    timerEngine.setQueuedStages(restoredDraft)
                 }
             }
         }

@@ -561,9 +561,7 @@ class TimerEngine(
         val targetIdx = snapshot.originalIndex.coerceIn(0, nextQueue.size)
         nextQueue.add(targetIdx, snapshot.stage)
         if (current.phase == TimerPhase.TRANSITION && snapshot.wasDuringTransitionHead && targetIdx == 0) {
-            val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(
-                snapshot.stage.transitionSeconds.coerceAtLeast(1)
-            )
+            val remSecs = snapshot.transitionSecondsRemaining.coerceAtLeast(1)
             val roundTotal = maxOf(snapshot.transitionRoundTotalSeconds, remSecs)
             val totalRem = calculateTotalSecondsRemaining(
                 config = config,

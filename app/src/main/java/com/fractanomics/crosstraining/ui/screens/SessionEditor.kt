@@ -1140,7 +1140,9 @@ fun SessionEditorBody(
     var lastHydrationSignature by remember(key) {
         mutableStateOf(
             if (initialHydration != null) {
-                "${availableBlocks.size}:${exercises.size}:${repMaxes.count { it.sessionId == editingSessionId }}"
+                "${availableBlocks.size}:${exercises.size}:${
+                    if (isEditMode) repMaxes.count { it.sessionId == editingSessionId } else 0
+                }"
             } else {
                 ""
             }
@@ -1887,6 +1889,9 @@ fun SessionEditorBody(
             }
 
             is WorkoutItemRestoreOutcome.RestoredLegacy -> {
+                if (!outcome.blockState.isBlankLegacyPlaceholder()) {
+                    blocks.removeAll { it.isBlankLegacyPlaceholder() }
+                }
                 val snap = outcome.snapshotForRefResolution
                 if (snap != null && snap.hasUnresolvedLibraryRefs(outcome.blockState)) {
                     unresolvedLegacyRefs[outcome.blockState] = snap
@@ -2190,14 +2195,19 @@ fun SessionEditorBody(
                 showDailyCheckInSheet = false
             },
             onDelete = { deleteDate ->
-                val deletedBackup = dailyLogs.firstOrNull { it.date == deleteDate }
+                val deletedBackup = dailyLogs.firstOrNull { it.date == deleteDate && it.deletedAtMillis == null }
                 viewModel.deleteDailyLog(deleteDate)
                 showDailyCheckInSheet = false
                 if (deletedBackup != null) {
                     scope.launch {
                         val undone = snackbar.showUndoSnackbar("Check-in deleted")
                         if (undone) {
-                            viewModel.saveDailyLog(deletedBackup)
+                            viewModel.saveDailyLog(
+                                deletedBackup.copy(
+                                    updatedAtMillis = System.currentTimeMillis(),
+                                    deletedAtMillis = null
+                                )
+                            )
                         }
                     }
                 }
@@ -2726,50 +2736,52 @@ fun SessionEditorBody(
                 when (item) {
                     is EditorBlockItem.Standalone -> {
                         val legacyKey = "legacy_${item.index}"
-                        CompactBlockEditor(
-                            index = item.index,
-                            block = item.block,
-                            blocks = blocks,
-                            exercises = exercises,
-                            routines = routines,
-                            canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
-                            onRemove = {
-                                val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
-                                handleRemoveLegacyItem(liveIdx, legacyKey)
-                            },
-                            onLaunchTimer = {
-                                val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == legacyKey }
-                                if (entryIdx >= 0) {
-                                    openTimerQueueForIndex(entryIdx)
-                                }
-                            },
-                            showReorderControls = blocks.count { !it.isBlankLegacyPlaceholder() } > 1 &&
-                                (canMoveStandaloneLegacyBlock(blocks, item.index, -1) ||
-                                    canMoveStandaloneLegacyBlock(blocks, item.index, 1)),
-                            canMoveUp = canMoveStandaloneLegacyBlock(blocks, item.index, -1),
-                            canMoveDown = canMoveStandaloneLegacyBlock(blocks, item.index, 1),
-                            onMoveUp = {
-                                val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
-                                handleMoveLegacyItem(liveIdx, -1)
-                            },
-                            onMoveDown = {
-                                val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
-                                handleMoveLegacyItem(liveIdx, 1)
-                            },
-                            onShowUndoSnackbar = { msg, onUndo ->
-                                scope.launch {
-                                    if (snackbar.showUndoSnackbar(msg)) {
-                                        onUndo()
+                        key(System.identityHashCode(item.block)) {
+                            CompactBlockEditor(
+                                index = item.index,
+                                block = item.block,
+                                blocks = blocks,
+                                exercises = exercises,
+                                routines = routines,
+                                canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
+                                onRemove = {
+                                    val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
+                                    handleRemoveLegacyItem(liveIdx, legacyKey)
+                                },
+                                onLaunchTimer = {
+                                    val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == legacyKey }
+                                    if (entryIdx >= 0) {
+                                        openTimerQueueForIndex(entryIdx)
                                     }
+                                },
+                                showReorderControls = blocks.count { !it.isBlankLegacyPlaceholder() } > 1 &&
+                                    (canMoveStandaloneLegacyBlock(blocks, item.index, -1) ||
+                                        canMoveStandaloneLegacyBlock(blocks, item.index, 1)),
+                                canMoveUp = canMoveStandaloneLegacyBlock(blocks, item.index, -1),
+                                canMoveDown = canMoveStandaloneLegacyBlock(blocks, item.index, 1),
+                                onMoveUp = {
+                                    val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
+                                    handleMoveLegacyItem(liveIdx, -1)
+                                },
+                                onMoveDown = {
+                                    val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
+                                    handleMoveLegacyItem(liveIdx, 1)
+                                },
+                                onShowUndoSnackbar = { msg, onUndo ->
+                                    scope.launch {
+                                        if (snackbar.showUndoSnackbar(msg)) {
+                                            onUndo()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    blockCardBounds[legacyKey] = CardLayoutBounds(
+                                        topPx = coords.positionInParent().y.roundToInt(),
+                                        heightPx = coords.size.height
+                                    )
                                 }
-                            },
-                            modifier = Modifier.onGloballyPositioned { coords ->
-                                blockCardBounds[legacyKey] = CardLayoutBounds(
-                                    topPx = coords.positionInParent().y.roundToInt(),
-                                    heightPx = coords.size.height
-                                )
-                            }
-                        )
+                            )
+                        }
                     }
                     is EditorBlockItem.SubBlockGroup -> {
                         val groupKey = "legacy_${item.items.first().first}"
@@ -2887,37 +2899,39 @@ fun SessionEditorBody(
 
                                 // Child blocks rendered inside container
                                 item.items.forEach { (childIndex, childBlock) ->
-                                    CompactBlockEditor(
-                                        index = childIndex,
-                                        block = childBlock,
-                                        blocks = blocks,
-                                        exercises = exercises,
-                                        routines = routines,
-                                        canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
-                                        onRemove = {
-                                            val liveIdx = blocks.indexOf(childBlock).takeIf { it >= 0 } ?: childIndex
-                                            val timerKey = if (item.items.size <= 1) {
-                                                legacyEditorItemBlockKey(item)
-                                            } else {
-                                                ""
-                                            }
-                                            handleRemoveLegacyItem(liveIdx, timerKey)
-                                        },
-                                        onLaunchTimer = {
-                                            val subBlockKey = legacyEditorItemBlockKey(item)
-                                            val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == subBlockKey }
-                                            if (entryIdx >= 0) {
-                                                openTimerQueueForIndex(entryIdx)
-                                            }
-                                        },
-                                        onShowUndoSnackbar = { msg, onUndo ->
-                                            scope.launch {
-                                                if (snackbar.showUndoSnackbar(msg)) {
-                                                    onUndo()
+                                    key(System.identityHashCode(childBlock)) {
+                                        CompactBlockEditor(
+                                            index = childIndex,
+                                            block = childBlock,
+                                            blocks = blocks,
+                                            exercises = exercises,
+                                            routines = routines,
+                                            canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
+                                            onRemove = {
+                                                val liveIdx = blocks.indexOf(childBlock).takeIf { it >= 0 } ?: childIndex
+                                                val timerKey = if (item.items.size <= 1) {
+                                                    legacyEditorItemBlockKey(item)
+                                                } else {
+                                                    ""
+                                                }
+                                                handleRemoveLegacyItem(liveIdx, timerKey)
+                                            },
+                                            onLaunchTimer = {
+                                                val subBlockKey = legacyEditorItemBlockKey(item)
+                                                val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == subBlockKey }
+                                                if (entryIdx >= 0) {
+                                                    openTimerQueueForIndex(entryIdx)
+                                                }
+                                            },
+                                            onShowUndoSnackbar = { msg, onUndo ->
+                                                scope.launch {
+                                                    if (snackbar.showUndoSnackbar(msg)) {
+                                                        onUndo()
+                                                    }
                                                 }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3531,19 +3545,24 @@ private fun CompactBlockEditor(
 
                 // Table Set Rows
                 block.sets.forEachIndexed { setIdx, setState ->
-                    SpreadsheetSetRow(
-                        setIndex = setIdx + 1,
-                        set = setState,
-                        canRemove = block.sets.size > 1,
-                        onRemove = {
-                            if (block.sets.size > 1 && setIdx in block.sets.indices) {
-                                val removedSet = block.sets.removeAt(setIdx)
-                                onShowUndoSnackbar("Removed Set ${setIdx + 1}") {
-                                    block.sets.add(setIdx.coerceIn(0, block.sets.size), removedSet)
+                    key(System.identityHashCode(setState)) {
+                        SpreadsheetSetRow(
+                            setIndex = setIdx + 1,
+                            set = setState,
+                            canRemove = block.sets.size > 1,
+                            onRemove = {
+                                val liveIdx = block.sets.indexOf(setState)
+                                if (block.sets.size > 1 && liveIdx in block.sets.indices) {
+                                    val removedSet = block.sets.removeAt(liveIdx)
+                                    onShowUndoSnackbar("Removed Set ${liveIdx + 1}") {
+                                        if (removedSet !in block.sets) {
+                                            block.sets.add(liveIdx.coerceIn(0, block.sets.size), removedSet)
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
 

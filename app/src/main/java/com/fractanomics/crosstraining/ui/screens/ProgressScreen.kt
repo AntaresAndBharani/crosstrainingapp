@@ -589,7 +589,12 @@ fun ProgressScreen(
                     coroutineScope.launch {
                         val undone = snackbarHostState.showUndoSnackbar("Check-in deleted")
                         if (undone) {
-                            viewModel.saveDailyLog(deletedBackup)
+                            viewModel.saveDailyLog(
+                                deletedBackup.copy(
+                                    updatedAtMillis = System.currentTimeMillis(),
+                                    deletedAtMillis = null
+                                )
+                            )
                         }
                     }
                 }

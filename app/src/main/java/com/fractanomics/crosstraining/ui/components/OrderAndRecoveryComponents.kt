@@ -278,8 +278,8 @@ internal fun ReorderItemsSheet(
     val initialKeys = remember(items) { items.map { it.key } }
     val workingItems = remember(items) { items.toMutableStateList() }
     val rowHeightsPx = remember(items) { mutableStateMapOf<String, Int>() }
-    var draggedKey by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var draggedKey by remember(items) { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember(items) { mutableFloatStateOf(0f) }
 
     val view = LocalView.current
     val density = LocalDensity.current

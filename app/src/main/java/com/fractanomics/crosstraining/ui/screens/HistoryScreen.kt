@@ -232,24 +232,25 @@ fun HistoryScreen(
                             onCopy = { onOpenEditor(item.session.id, true) },
                             onDelete = {
                                 val deletedLabel = item.session.title.ifBlank { item.session.date.formatLong() }
+                                pendingCloudDeletes += 1
                                 coroutineScope.launch {
-                                    val backup = viewModel.deleteSessionWithUndo(item.session.id)
-                                    if (backup != null) {
-                                        pendingCloudDeletes += 1
-                                        var completedNormally = false
-                                        val undone = try {
-                                            snackbarHostState.showUndoSnackbar("Deleted \"$deletedLabel\"").also {
-                                                completedNormally = true
-                                            }
-                                        } finally {
-                                            if (completedNormally) {
-                                                pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
-                                            }
+                                    var completedNormally = false
+                                    try {
+                                        val backup = viewModel.deleteSessionWithUndo(item.session.id)
+                                        if (backup == null) {
+                                            completedNormally = true
+                                            return@launch
                                         }
+                                        val undone = snackbarHostState.showUndoSnackbar("Deleted \"$deletedLabel\"")
+                                        completedNormally = true
                                         if (undone) {
                                             viewModel.restoreDeletedSession(backup)
                                         } else {
                                             viewModel.commitDeferredCloudUpload()
+                                        }
+                                    } finally {
+                                        if (completedNormally) {
+                                            pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
                                         }
                                     }
                                 }
