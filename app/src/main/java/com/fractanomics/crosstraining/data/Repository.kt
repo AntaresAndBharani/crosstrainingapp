@@ -79,10 +79,15 @@ data class DeletedRoutineBackup(
 data class ExerciseDeleteImpact(
     val repMaxCount: Int,
     val cycleGoalCount: Int,
-    val routineUsageCount: Int
+    val routineUsageCount: Int,
+    /**
+     * Logged sessions whose blocks reference the exercise via `SessionBlock.mainExerciseId`
+     * (`ON DELETE SET NULL`, not re-linked by Undo) or `SessionBlock.exerciseIdsCsv`.
+     */
+    val sessionUsageCount: Int = 0
 ) {
     val hasImpact: Boolean
-        get() = repMaxCount > 0 || cycleGoalCount > 0 || routineUsageCount > 0
+        get() = repMaxCount > 0 || cycleGoalCount > 0 || routineUsageCount > 0 || sessionUsageCount > 0
 }
 
 data class CycleDeleteImpact(
@@ -90,17 +95,32 @@ data class CycleDeleteImpact(
     val goalCount: Int
 )
 
+/**
+ * Computes the blast radius of deleting [exerciseId]. Any non-zero count routes deletion through the
+ * destructive confirmation dialog instead of the lossless Undo path, because `ON DELETE CASCADE`
+ * (RepMax, CycleGoal) and `ON DELETE SET NULL` (`Routine.mainExerciseId`, `SessionBlock.mainExerciseId`)
+ * links are not restored by [Repository.restoreExercisePreservingId].
+ */
 internal fun computeExerciseDeleteImpact(
     exerciseId: Long,
     repMaxes: List<RepMax>,
     cycleGoals: List<CycleGoal>,
-    routinesWithBlocks: List<RoutineWithBlocks>
+    routinesWithBlocks: List<RoutineWithBlocks>,
+    sessions: List<SessionWithBlocks> = emptyList()
 ): ExerciseDeleteImpact {
-    if (exerciseId <= 0L) return ExerciseDeleteImpact(0, 0, 0)
+    if (exerciseId <= 0L) {
+        return ExerciseDeleteImpact(repMaxCount = 0, cycleGoalCount = 0, routineUsageCount = 0, sessionUsageCount = 0)
+    }
     val repMaxCount = repMaxes.count { it.exerciseId == exerciseId }
     val cycleGoalCount = cycleGoals.count { it.exerciseId == exerciseId }
+    val sessionUsageCount = sessions.count { swb ->
+        swb.blocks.any { bws ->
+            bws.block.mainExerciseId == exerciseId ||
+                RoutineTargetCodec.parseExerciseIdsPreservingOrder(bws.block.exerciseIdsCsv).contains(exerciseId)
+        }
+    }
     val routineUsageCount = routinesWithBlocks.count { rwb ->
-        rwb.blocks.any { block ->
+        rwb.routine.mainExerciseId == exerciseId || rwb.blocks.any { block ->
             val csvMatch = RoutineTargetCodec.parseExerciseIdsPreservingOrder(block.exerciseIdsCsv)
                 .contains(exerciseId)
             val drMatch = DailyRoutineCodec.decodeItemHeader(block.notes)
@@ -112,7 +132,8 @@ internal fun computeExerciseDeleteImpact(
     return ExerciseDeleteImpact(
         repMaxCount = repMaxCount,
         cycleGoalCount = cycleGoalCount,
-        routineUsageCount = routineUsageCount
+        routineUsageCount = routineUsageCount,
+        sessionUsageCount = sessionUsageCount
     )
 }
 

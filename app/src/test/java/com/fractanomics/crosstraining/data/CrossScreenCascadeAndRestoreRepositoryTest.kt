@@ -102,6 +102,82 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
     }
 
     @Test
+    fun `computeExerciseDeleteImpact treats session history and routine mainExerciseId SET_NULL links as impact`() {
+        val historyOnlyExerciseId = 41L
+        val csvOnlyExerciseId = 42L
+        val routineMainExerciseId = 43L
+        val unusedExerciseId = 44L
+        val sessions = listOf(
+            SessionWithBlocks(
+                Session(id = 1L, cycleId = 10L, date = LocalDate.of(2026, 11, 1)),
+                listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 11L, sessionId = 1L, position = 0, mainExerciseId = historyOnlyExerciseId),
+                        emptyList()
+                    )
+                )
+            ),
+            SessionWithBlocks(
+                Session(id = 2L, cycleId = 10L, date = LocalDate.of(2026, 11, 2)),
+                listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 21L, sessionId = 2L, position = 0, mainExerciseId = historyOnlyExerciseId),
+                        emptyList()
+                    ),
+                    BlockWithSets(
+                        SessionBlock(id = 22L, sessionId = 2L, position = 1, exerciseIdsCsv = "$csvOnlyExerciseId"),
+                        emptyList()
+                    )
+                )
+            )
+        )
+        val routines = listOf(
+            RoutineWithBlocks(Routine(id = 5L, name = "Legacy Template", mainExerciseId = routineMainExerciseId), emptyList())
+        )
+
+        val historyImpact = computeExerciseDeleteImpact(
+            exerciseId = historyOnlyExerciseId,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = routines,
+            sessions = sessions
+        )
+        assertTrue(historyImpact.hasImpact)
+        assertEquals(2, historyImpact.sessionUsageCount)
+        assertEquals(0, historyImpact.routineUsageCount)
+
+        val csvImpact = computeExerciseDeleteImpact(
+            exerciseId = csvOnlyExerciseId,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = routines,
+            sessions = sessions
+        )
+        assertTrue(csvImpact.hasImpact)
+        assertEquals(1, csvImpact.sessionUsageCount)
+
+        val routineMainImpact = computeExerciseDeleteImpact(
+            exerciseId = routineMainExerciseId,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = routines,
+            sessions = sessions
+        )
+        assertTrue(routineMainImpact.hasImpact)
+        assertEquals(1, routineMainImpact.routineUsageCount)
+        assertEquals(0, routineMainImpact.sessionUsageCount)
+
+        val unusedImpact = computeExerciseDeleteImpact(
+            exerciseId = unusedExerciseId,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = routines,
+            sessions = sessions
+        )
+        assertFalse(unusedImpact.hasImpact)
+    }
+
+    @Test
     fun `computeCycleDeleteImpact counts only sessions and goals belonging to target cycle`() {
         val sessions = listOf(
             SessionWithBlocks(Session(id = 1L, cycleId = 10L, date = LocalDate.of(2026, 11, 1)), emptyList()),

@@ -1400,7 +1400,8 @@ fun LibraryScreen(
                                             exerciseId = ex.id,
                                             repMaxes = repMaxes,
                                             cycleGoals = cycleGoals,
-                                            routinesWithBlocks = routinesWithBlocks
+                                            routinesWithBlocks = routinesWithBlocks,
+                                            sessions = sessions
                                         )
                                         if (impact.hasImpact) {
                                             pendingDeleteExercise = ex
@@ -1769,12 +1770,13 @@ fun LibraryScreen(
 
     val exToDelete = pendingDeleteExercise
     if (exToDelete != null) {
-        val impact = remember(exToDelete.id, repMaxes, cycleGoals, routinesWithBlocks) {
+        val impact = remember(exToDelete.id, repMaxes, cycleGoals, routinesWithBlocks, sessions) {
             computeExerciseDeleteImpact(
                 exerciseId = exToDelete.id,
                 repMaxes = repMaxes,
                 cycleGoals = cycleGoals,
-                routinesWithBlocks = routinesWithBlocks
+                routinesWithBlocks = routinesWithBlocks,
+                sessions = sessions
             )
         }
         val bullets = buildList {
@@ -1786,6 +1788,9 @@ fun LibraryScreen(
             }
             if (impact.routineUsageCount > 0) {
                 add("${impact.routineUsageCount} ${if (impact.routineUsageCount == 1) "routine or complex template" else "routine and complex templates"} referencing it")
+            }
+            if (impact.sessionUsageCount > 0) {
+                add("${impact.sessionUsageCount} ${if (impact.sessionUsageCount == 1) "logged session" else "logged sessions"} (exercise link cleared from history)")
             }
         }
         DestructiveConfirmationDialog(
