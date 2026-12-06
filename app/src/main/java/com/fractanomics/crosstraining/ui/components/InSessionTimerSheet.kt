@@ -72,6 +72,8 @@ import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.SessionTimerBlockEntry
 import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerMode
+import com.fractanomics.crosstraining.ui.timer.TimerOrigin
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
@@ -108,8 +110,11 @@ fun InSessionTimerSheet(
     warmupDefaults: WorkoutWarmupDefaults = WorkoutWarmupDefaults.FACTORY_DEFAULT,
     onSaveWarmupDefaults: (WorkoutWarmupDefaults) -> Unit = {},
     onResetWarmupDefaults: () -> Unit = {},
-    onStartService: () -> Unit = {}
+    onStartService: () -> Unit = {},
+    timerOrigin: TimerOrigin = TimerOrigin.LOG_SESSION
 ) {
+    fun WorkoutTimerConfig.stamped(): WorkoutTimerConfig = copy(origin = timerOrigin)
+    fun QueuedTimerStage.stamped(): QueuedTimerStage = copy(config = config.stamped())
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isEngineActive = snapshot.phase != TimerPhase.IDLE
     var editTarget by remember { mutableStateOf<QueueSheetEditTarget?>(null) }
@@ -633,7 +638,10 @@ fun InSessionTimerSheet(
 
                     Button(
                         onClick = {
-                            timerEngine.configureQueue(draftConfig, draftQueuedStages)
+                            timerEngine.configureQueue(
+                                draftConfig.stamped(),
+                                draftQueuedStages.map { it.stamped() }
+                            )
                             timerEngine.start()
                             onStartService()
                         },
@@ -707,8 +715,8 @@ fun InSessionTimerSheet(
                     Button(
                         onClick = {
                             timerEngine.configureQueue(
-                                draftConfig.copy(workoutLabel = prefillTitle),
-                                draftQueuedStages
+                                draftConfig.copy(workoutLabel = prefillTitle).stamped(),
+                                draftQueuedStages.map { it.stamped() }
                             )
                             timerEngine.start()
                             onStartService()
@@ -776,17 +784,17 @@ fun InSessionTimerSheet(
                         hasCustomizedQueue = true
                     }
                     is QueueSheetEditTarget.EditLive -> {
-                        timerEngine.updateQueuedStage(activeEditTarget.stage.id, saved)
+                        timerEngine.updateQueuedStage(activeEditTarget.stage.id, saved.stamped())
                     }
                     QueueSheetEditTarget.AddLive -> {
-                        timerEngine.appendQueuedStage(saved)
+                        timerEngine.appendQueuedStage(saved.stamped())
                     }
                     QueueSheetEditTarget.ContinueFromFinished -> {
                         if (snapshot.phase == TimerPhase.FINISHED) {
-                            timerEngine.continueFromFinished(saved.config, saved.transitionSeconds)
+                            timerEngine.continueFromFinished(saved.config.stamped(), saved.transitionSeconds)
                             onStartService()
                         } else {
-                            timerEngine.appendQueuedStage(saved)
+                            timerEngine.appendQueuedStage(saved.stamped())
                         }
                     }
                 }

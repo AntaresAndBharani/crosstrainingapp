@@ -216,4 +216,29 @@ class LiveSessionDockResolverTest {
             )
         )
     }
+
+    @Test
+    fun `log-session solo warmup and ad-hoc stage always link and stop on draft reset`() {
+        val soloWarmup = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            workoutLabel = "Warm-up",
+            activeConfig = WorkoutTimerConfig(
+                workoutLabel = "Warm-up",
+                sourceBlockKey = com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY,
+                origin = com.fractanomics.crosstraining.ui.timer.TimerOrigin.LOG_SESSION
+            )
+        )
+        val dock = LiveSessionDockResolver.resolve(BottomDestination.HISTORY.route, activeSummary, soloWarmup)
+        assertEquals(LiveDockMode.WORKOUT_AND_TIMER, dock.mode)
+        assertTrue(dock.isTimerLinkedToWorkout)
+        assertTrue(
+            LiveSessionDockResolver.shouldStopTimerOnDraftReset(
+                timerSnapshot = soloWarmup,
+                draftBlockKeys = setOf("blk-1"),
+                isSaveCompletion = false
+            )
+        )
+        assertFalse(LiveSessionDockResolver.isLogSessionTimer(standaloneWorkTimer))
+    }
 }

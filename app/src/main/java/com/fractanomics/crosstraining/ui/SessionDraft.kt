@@ -57,7 +57,11 @@ data class SessionDraft(
     val managedRepMaxIds: Set<Long>? = null,
     val inheritedBlockTrackedPrs: Map<Long, List<com.fractanomics.crosstraining.util.TrackedPrSlot>> = emptyMap(),
     val syncRoutineTemplateId: Long? = null,
-    val syncRoutineTemplateItems: List<com.fractanomics.crosstraining.util.DailyRoutineItem>? = null
+    val syncRoutineTemplateItems: List<com.fractanomics.crosstraining.util.DailyRoutineItem>? = null,
+    val startedAtEpochMillis: Long? = null,
+    val endedAtEpochMillis: Long? = null,
+    val durationSeconds: Int? = null,
+    val timingBreakdownJson: String? = null
 )
 
 /**

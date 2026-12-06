@@ -13,7 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -28,7 +31,8 @@ data class RemovedTimerStageSnapshot(
 
 class TimerEngine(
     private val context: Context? = null,
-    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main
+    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
 
     private var toneGenerator: ToneGenerator? = try {
@@ -60,6 +64,48 @@ class TimerEngine(
         )
     )
     val snapshot: StateFlow<TimerSnapshot> = _snapshot.asStateFlow()
+
+    private val _activeTicks = MutableSharedFlow<TimerActiveTick>(extraBufferCapacity = 64)
+
+    /**
+     * One event per second of ACTIVE timer time (WORK / REST / TRANSITION). Never emitted during the
+     * PREP countdown or while paused, so collectors can sum ticks into session timing directly.
+     */
+    val activeTicks: SharedFlow<TimerActiveTick> = _activeTicks.asSharedFlow()
+
+    private fun emitActiveTick(current: TimerSnapshot) {
+        val cfg = current.activeConfig
+        val stageLabel = cfg.workoutLabel.ifBlank { cfg.mode.label }
+        val tick = when (current.phase) {
+            TimerPhase.WORK, TimerPhase.REST -> TimerActiveTick(
+                origin = cfg.origin,
+                kind = if (cfg.isWarmupStage) TimerTickKind.WARMUP else TimerTickKind.STAGE,
+                label = if (cfg.isWarmupStage) WorkoutTimerQueueBuilder.WARMUP_TITLE else stageLabel,
+                sourceBlockKey = cfg.sourceBlockKey,
+                fromLabel = null,
+                toLabel = null,
+                deltaSeconds = 1,
+                wallClockMillis = clockMillis()
+            )
+            TimerPhase.TRANSITION -> {
+                val next = current.queuedNextStage?.config
+                val from = if (cfg.isWarmupStage) WorkoutTimerQueueBuilder.WARMUP_TITLE else stageLabel
+                val to = next?.let { cfgNext -> cfgNext.workoutLabel.ifBlank { cfgNext.mode.label } } ?: "Next Stage"
+                TimerActiveTick(
+                    origin = next?.origin ?: cfg.origin,
+                    kind = TimerTickKind.TRANSITION,
+                    label = "$from \u2192 $to",
+                    sourceBlockKey = null,
+                    fromLabel = from,
+                    toLabel = to,
+                    deltaSeconds = 1,
+                    wallClockMillis = clockMillis()
+                )
+            }
+            else -> return
+        }
+        _activeTicks.tryEmit(tick)
+    }
 
     /** Configures an idle/non-running timer stage with an optional single-slot queued next stage. */
     fun configure(newConfig: WorkoutTimerConfig, queuedNext: QueuedTimerStage? = null) {
@@ -956,6 +1002,7 @@ class TimerEngine(
         while (_snapshot.value.isRunning && _snapshot.value.phase != TimerPhase.FINISHED) {
             delay(1000)
             val current = _snapshot.value
+            emitActiveTick(current)
 
             val newRoundRemaining = current.roundSecondsRemaining - 1
             val newRoundElapsed = current.roundSecondsElapsed + 1

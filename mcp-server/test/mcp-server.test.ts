@@ -3322,4 +3322,91 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
     assert.equal(summary.activeCycleGoals[0].goalPercentBw, 140);
     assert.equal(summary.recentActiveCycleSessions[0].session.bodyWeightKg, 75);
   });
+
+  it("exposes read-only session timingBreakdown and preserves timing across MCP writes", async () => {
+    const store = new InMemoryBackingStore();
+    const domain = new WorkoutDomainService(store);
+    const ctx = { uid: "u-timing" };
+    const breakdownJson = JSON.stringify({
+      v: 1,
+      segments: [
+        { k: "WARMUP", l: "Warm-up", s: 600, b: "__workout_warmup__" },
+        { k: "TRANSITION", l: "Warm-up \u2192 Snatch", s: 60, f: "Warm-up", t: "Snatch" },
+        { k: "STAGE", l: "Snatch", s: 900, b: "blk-1" },
+      ],
+    });
+
+    await store.writeCollection(ctx, "cycles", [
+      { id: 1, name: "Strength", startDate: "2026-12-01", isActive: true },
+    ]);
+    await store.writeCollection(ctx, "exercises", [
+      { id: 1, name: "Snatch", category: "BARBELL", metricType: "WEIGHT", unit: "kg", tracksRepMax: true, notes: "" },
+    ]);
+    await store.writeCollection(ctx, "routines", [
+      {
+        routine: { id: 10, name: "Snatch Complex", description: "", defaultFormat: "AVAILABLE_BLOCK" },
+        blocks: [{ id: 1, routineId: 10, position: 0, name: "Snatch", kind: "COMPLEX", format: "", setsCount: 3, targetRepsScheme: "", exerciseIdsCsv: "1", notes: "" }],
+      },
+      {
+        routine: { id: 20, name: "Daily Oly", description: "", defaultFormat: "DAILY_ROUTINE" },
+        blocks: [{ id: 2, routineId: 20, position: 0, name: "Snatch", kind: "STRENGTH", format: "", setsCount: 2, targetRepsScheme: "", exerciseIdsCsv: "1", notes: "[dr_item=EXERCISE;refId=1]" }],
+      },
+    ]);
+    await store.writeCollection(ctx, "sessions", [
+      {
+        session: {
+          id: 1,
+          cycleId: 1,
+          date: "2026-12-06",
+          title: "Snatch Day",
+          notes: "Android timed",
+          startedAtEpochMillis: 1_796_576_700_000,
+          endedAtEpochMillis: 1_796_578_500_000,
+          durationSeconds: 1800,
+          timingBreakdownJson: breakdownJson,
+        },
+        blocks: [],
+      },
+    ]);
+
+    const listed = await domain.listSessions(ctx, {});
+    assert.equal(listed[0].session.durationSeconds, 1800);
+    assert.equal(listed[0].session.timingBreakdown?.activeWorkSeconds, 1500);
+    assert.equal(listed[0].session.timingBreakdown?.transitionSeconds, 60);
+    assert.equal(listed[0].session.timingBreakdown?.untrackedGapSeconds, 240);
+    assert.equal(listed[0].session.timingBreakdown?.segments.length, 3);
+
+    // upsert_session preserves timing
+    await domain.upsertSession(ctx, {
+      date: "2026-12-06",
+      title: "Snatch Day",
+      notes: "Edited via upsertSession",
+      blocks: [],
+    });
+    const afterUpsert = await domain.listSessions(ctx, {});
+    assert.equal(afterUpsert[0].session.durationSeconds, 1800);
+    assert.equal(afterUpsert[0].session.timingBreakdownJson, breakdownJson);
+
+    // log_complex_session on same session preserves timing
+    await domain.logBlockSession(ctx, {
+      date: "2026-12-06",
+      session_title: "Snatch Day",
+      block_title: "Snatch Complex",
+      shared_set_weights_kg: [70, 75, 80],
+    });
+    const afterBlock = await domain.listSessions(ctx, {});
+    assert.equal(afterBlock[0].session.startedAtEpochMillis, 1_796_576_700_000);
+    assert.equal(afterBlock[0].session.timingBreakdownJson, breakdownJson);
+
+    // log_daily_routine_session on same session preserves timing
+    await domain.logDailyRoutineSession(ctx, {
+      date: "2026-12-06",
+      routine_title: "Daily Oly",
+      session_title: "Snatch Day",
+      logged_items: [{ item_type: "EXERCISE", exercise_name: "Snatch", set_weights_kg: [75, 80] }],
+    });
+    const afterRoutine = await domain.listSessions(ctx, {});
+    assert.equal(afterRoutine[0].session.endedAtEpochMillis, 1_796_578_500_000);
+    assert.equal(afterRoutine[0].session.durationSeconds, 1800);
+  });
 });

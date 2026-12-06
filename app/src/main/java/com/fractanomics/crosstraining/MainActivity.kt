@@ -30,10 +30,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         navigationHandler.handleIntent(intent)
-        val dataModes = (application as CrossTrainingApp).dataModes
+        val app = application as CrossTrainingApp
+        val dataModes = app.dataModes
+        val timerEngine = app.timerEngine
         setContent {
             val viewModel: AppViewModel =
-                viewModel(factory = AppViewModel.factory(dataModes))
+                viewModel(factory = AppViewModel.factory(dataModes, timerEngine))
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val pendingRoute by navigationHandler.pendingDestination.collectAsStateWithLifecycle()
             DisposableEffect(themeMode) {

@@ -2,6 +2,10 @@ package com.fractanomics.crosstraining.data
 
 import com.fractanomics.crosstraining.data.model.Cycle
 import com.fractanomics.crosstraining.data.model.CycleType
+import com.fractanomics.crosstraining.data.model.Session
+import com.fractanomics.crosstraining.data.model.SessionTimingCodec
+import com.fractanomics.crosstraining.data.model.SessionTimingSegment
+import com.fractanomics.crosstraining.data.model.SessionTimingSegmentKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -140,5 +144,47 @@ class BackupTest {
         assertNull(restored.startingWeightKg)
         assertNull(restored.targetWeightKg)
         assertFalse(restored.isBaselineAutoDerived)
+    }
+
+    @Test
+    fun roundTrip_timedSessionWithJsonBreakdown_andLegacy5ColumnSessionImport() {
+        val breakdown = SessionTimingCodec.encodeSegments(
+            listOf(
+                SessionTimingSegment(SessionTimingSegmentKind.WARMUP, "Warm-up", 900, "__workout_warmup__"),
+                SessionTimingSegment(SessionTimingSegmentKind.STAGE, "Snatch, \"Heavy\"", 1080, "blk-1")
+            )
+        )
+        val session = Session(
+            id = 7L,
+            cycleId = 2L,
+            date = LocalDate.of(2026, 12, 6),
+            title = "Snatch Day",
+            notes = "Good session",
+            startedAtEpochMillis = 1_796_576_700_000L,
+            endedAtEpochMillis = 1_796_579_820_000L,
+            durationSeconds = 3120,
+            timingBreakdownJson = breakdown
+        )
+        val decoded = BackupCsv.decode(BackupCsv.encode(BackupData(sessions = listOf(session))))
+        assertEquals(1, decoded.sessions.size)
+        val r = decoded.sessions.single()
+        assertEquals(1_796_576_700_000L, r.startedAtEpochMillis)
+        assertEquals(1_796_579_820_000L, r.endedAtEpochMillis)
+        assertEquals(3120, r.durationSeconds)
+        assertEquals(breakdown, r.timingBreakdownJson)
+
+        val legacyCsv = """
+            #crosstraining-backup-v5
+            #sessions
+            id,cycleId,date,title,notes
+            5,1,20000,Legacy Session,"No timing columns"
+        """.trimIndent()
+        val legacyDecoded = BackupCsv.decode(legacyCsv)
+        assertEquals(1, legacyDecoded.sessions.size)
+        val leg = legacyDecoded.sessions.single()
+        assertNull(leg.startedAtEpochMillis)
+        assertNull(leg.endedAtEpochMillis)
+        assertNull(leg.durationSeconds)
+        assertNull(leg.timingBreakdownJson)
     }
 }

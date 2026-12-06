@@ -57,6 +57,9 @@ object ActiveWorkoutDraftCodec {
         field("recentlyRemovedItems") {
             writeArray(sb, s.recentlyRemovedItems) { writeRemovedWorkoutItem(sb, it) }
         }
+        s.timingDraft?.let { timing ->
+            field("timingDraft") { com.fractanomics.crosstraining.data.model.SessionTimingCodec.writeDraft(sb, timing) }
+        }
         sb.append('}')
     }
 
@@ -362,7 +365,10 @@ object ActiveWorkoutDraftCodec {
             loadedBlocks = loadedList,
             legacyBlocks = legacyList,
             updatedAtEpochMillis = (m["updatedAtEpochMillis"] as? Number)?.toLong() ?: 0L,
-            recentlyRemovedItems = removedList
+            recentlyRemovedItems = removedList,
+            timingDraft = (m["timingDraft"] as? Map<*, *>)?.let {
+                runCatching { com.fractanomics.crosstraining.data.model.SessionTimingCodec.readDraft(it) }.getOrNull()
+            }
         )
     }
 

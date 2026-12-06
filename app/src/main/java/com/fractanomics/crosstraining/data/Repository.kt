@@ -848,21 +848,52 @@ class Repository(
         }
         grouped.forEach { (_, list) ->
             if (list.size > 1) {
-                val sorted = list.sortedBy { it.session.id }
-                val primary = sorted.first().session
-                val duplicates = sorted.drop(1).map { it.session }
-                val dupIds = duplicates.map { it.id }.toSet()
-
-                repMaxDao.getAllOnce().forEach { rm ->
-                    if (rm.sessionId != null && rm.sessionId in dupIds) {
-                        repMaxDao.update(rm.copy(sessionId = primary.id, blockId = null))
-                    }
+                // Distinct timed workouts (different startedAt) with identical content stay separate;
+                // untimed copies collapse into the first timed one (or among themselves).
+                val timedBuckets = list
+                    .filter { it.session.startedAtEpochMillis != null }
+                    .sortedBy { it.session.id }
+                    .groupBy { it.session.startedAtEpochMillis }
+                    .values
+                    .map { it.toList() }
+                val untimed = list.filter { it.session.startedAtEpochMillis == null }
+                val buckets: List<List<SessionWithBlocks>> = if (timedBuckets.isEmpty()) {
+                    listOf(untimed)
+                } else {
+                    listOf(timedBuckets.first() + untimed) + timedBuckets.drop(1)
                 }
-                duplicates.forEach { dup ->
-                    blockDao.deleteBlocksForSession(dup.id)
-                    sessionDao.deleteSession(dup)
-                }
+                buckets.forEach { collapseSessionDuplicates(it) }
             }
+        }
+    }
+
+    private suspend fun collapseSessionDuplicates(bucket: List<SessionWithBlocks>) {
+        if (bucket.size <= 1) return
+        val sorted = bucket.sortedBy { it.session.id }
+        val primary = sorted.first().session
+        val duplicates = sorted.drop(1).map { it.session }
+        val dupIds = duplicates.map { it.id }.toSet()
+
+        // Preserve timing recorded on any duplicate (primary wins when it already has a value).
+        val all = sorted.map { it.session }
+        val mergedPrimary = primary.copy(
+            startedAtEpochMillis = all.firstNotNullOfOrNull { it.startedAtEpochMillis },
+            endedAtEpochMillis = all.firstNotNullOfOrNull { it.endedAtEpochMillis },
+            durationSeconds = all.firstNotNullOfOrNull { it.durationSeconds },
+            timingBreakdownJson = all.firstNotNullOfOrNull { it.timingBreakdownJson?.takeIf(String::isNotBlank) }
+        )
+        if (mergedPrimary != primary) {
+            sessionDao.updateSession(mergedPrimary)
+        }
+
+        repMaxDao.getAllOnce().forEach { rm ->
+            if (rm.sessionId != null && rm.sessionId in dupIds) {
+                repMaxDao.update(rm.copy(sessionId = primary.id, blockId = null))
+            }
+        }
+        duplicates.forEach { dup ->
+            blockDao.deleteBlocksForSession(dup.id)
+            sessionDao.deleteSession(dup)
         }
     }
 

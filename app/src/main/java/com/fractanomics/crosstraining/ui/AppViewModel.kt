@@ -25,6 +25,17 @@ import com.fractanomics.crosstraining.data.model.RoutineBlock
 import com.fractanomics.crosstraining.data.model.RoutineWithBlocks
 import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
+import com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft
+import com.fractanomics.crosstraining.data.model.SessionTimingRules
+import com.fractanomics.crosstraining.data.model.SessionTimingSegmentKind
+import com.fractanomics.crosstraining.data.model.SessionTimingTick
+import com.fractanomics.crosstraining.ui.draft.LiveSessionDockResolver
+import com.fractanomics.crosstraining.ui.timer.TimerActiveTick
+import com.fractanomics.crosstraining.ui.timer.TimerEngine
+import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
+import com.fractanomics.crosstraining.ui.timer.TimerOrigin
+import com.fractanomics.crosstraining.ui.timer.TimerTickKind
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -90,7 +101,10 @@ data class CloudSyncResult(
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class AppViewModel(private val data: DataModeManager) : ViewModel() {
+class AppViewModel(
+    private val data: DataModeManager,
+    private val timerEngine: TimerEngine = TimerEngineProvider.get()
+) : ViewModel() {
 
     private val repo: Repository
         get() = data.current
@@ -601,6 +615,116 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         _isHistoryEditorDirty.value = dirty
     }
 
+    // --- Session timing (Log Session timers only) ---------------------------------
+    private var realTimingCache: ActiveSessionTimingDraft =
+        realWorkoutDraftCache?.timingDraft ?: ActiveSessionTimingDraft()
+    private var demoTimingCache: ActiveSessionTimingDraft =
+        demoWorkoutDraftCache?.timingDraft ?: ActiveSessionTimingDraft()
+    private val _activeSessionTiming = MutableStateFlow(
+        if (data.demoMode.value) demoTimingCache else realTimingCache
+    )
+
+    /** Live timing of the active Log Session draft (updates every timer second; collect in a leaf). */
+    val activeSessionTiming: StateFlow<ActiveSessionTimingDraft> = _activeSessionTiming.asStateFlow()
+    private var lastTimingPersistMillis = 0L
+    private var activeLogTimerOwnerDemoMode: Boolean? = null
+
+    private fun timingFor(isDemo: Boolean): ActiveSessionTimingDraft =
+        if (isDemo) demoTimingCache else realTimingCache
+
+    private fun setTimingFor(isDemo: Boolean, timing: ActiveSessionTimingDraft) {
+        if (isDemo) demoTimingCache = timing else realTimingCache = timing
+        if (isDemo == data.demoMode.value) _activeSessionTiming.value = timing
+    }
+
+    /** Writes the current timing into the persisted draft slot (boundary-only; never per tick). */
+    private fun persistTimingIntoDraft(isDemo: Boolean) {
+        val now = System.currentTimeMillis()
+        val timing = timingFor(isDemo).takeIf { it.hasAnyTiming }
+        val base = getDraftCacheForMode(isDemo) ?: ActiveWorkoutDraftSnapshot()
+        val normalized = base.copy(timingDraft = timing, updatedAtEpochMillis = now)
+            .takeIf { it.hasPersistableState() }
+        activeDraftPersistJob?.cancel()
+        setDraftCacheForMode(isDemo, normalized)
+        if (isDemo == data.demoMode.value) setCurrentWorkoutDraftState(normalized)
+        if (normalized != null) {
+            data.writeActiveWorkoutDraftJson(isDemo, ActiveWorkoutDraftCodec.encode(normalized))
+        } else {
+            data.clearActiveWorkoutDraftJson(isDemo)
+        }
+        lastTimingPersistMillis = now
+    }
+
+    private fun onActiveTick(tick: TimerActiveTick) {
+        if (tick.origin != TimerOrigin.LOG_SESSION) return
+        if (!LiveSessionDockResolver.isLogSessionTimer(timerEngine.snapshot.value)) return
+        val isDemo = activeLogTimerOwnerDemoMode ?: data.demoMode.value
+        val before = timingFor(isDemo)
+        val after = SessionTimingRules.recordActiveTick(
+            before,
+            SessionTimingTick(
+                kind = when (tick.kind) {
+                    TimerTickKind.WARMUP -> SessionTimingSegmentKind.WARMUP
+                    TimerTickKind.STAGE -> SessionTimingSegmentKind.STAGE
+                    TimerTickKind.TRANSITION -> SessionTimingSegmentKind.TRANSITION
+                },
+                label = tick.label,
+                sourceBlockKey = tick.sourceBlockKey,
+                fromLabel = tick.fromLabel,
+                toLabel = tick.toLabel,
+                deltaSeconds = tick.deltaSeconds,
+                wallClockMillis = tick.wallClockMillis
+            )
+        )
+        if (after == before) return
+        setTimingFor(isDemo, after)
+        val structural = before.startedAtEpochMillis == null || before.segments.size != after.segments.size
+        if (structural || tick.wallClockMillis - lastTimingPersistMillis >= TIMING_CHECKPOINT_MILLIS) {
+            persistTimingIntoDraft(isDemo)
+        }
+    }
+
+    /** Replaces the active timing (manual edit) and persists it immediately. */
+    fun updateActiveSessionTiming(timing: ActiveSessionTimingDraft) {
+        val isDemo = data.demoMode.value
+        setTimingFor(isDemo, timing)
+        persistTimingIntoDraft(isDemo)
+    }
+
+    fun clearActiveSessionTiming() = updateActiveSessionTiming(ActiveSessionTimingDraft())
+
+    init {
+        viewModelScope.launch {
+            timerEngine.snapshot
+                .map { LiveSessionDockResolver.isLogSessionTimer(it) }
+                .distinctUntilChanged()
+                .collect { isActiveLog ->
+                    activeLogTimerOwnerDemoMode = if (isActiveLog) {
+                        activeLogTimerOwnerDemoMode ?: data.demoMode.value
+                    } else {
+                        null
+                    }
+                }
+        }
+        viewModelScope.launch {
+            timerEngine.activeTicks.collect { onActiveTick(it) }
+        }
+        viewModelScope.launch {
+            // Flush the latest timing whenever the timer pauses, finishes or resets.
+            timerEngine.snapshot
+                .map { it.isRunning }
+                .distinctUntilChanged()
+                .collect { running ->
+                    if (running) return@collect
+                    val isDemo = data.demoMode.value
+                    val timing = timingFor(isDemo)
+                    if (timing.hasAnyTiming && getDraftCacheForMode(isDemo)?.timingDraft != timing) {
+                        persistTimingIntoDraft(isDemo)
+                    }
+                }
+        }
+    }
+
     /**
      * Debounced draft update from the Log editor.
      *
@@ -611,7 +735,8 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     fun updateActiveWorkoutDraft(snapshot: ActiveWorkoutDraftSnapshot, expectedDemoMode: Boolean? = null) {
         val isDemo = data.demoMode.value
         if (expectedDemoMode != null && expectedDemoMode != isDemo) return
-        val normalized = snapshot.takeIf { it.hasPersistableState() }
+        val timing = timingFor(isDemo).takeIf { it.hasAnyTiming }
+        val normalized = snapshot.copy(timingDraft = timing).takeIf { it.hasPersistableState() }
         val previous = getDraftCacheForMode(isDemo)
         if (normalized != null &&
             previous != null &&
@@ -646,7 +771,9 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
         val isDemo = data.demoMode.value
         if (expectedDemoMode != null && expectedDemoMode != isDemo) return
         activeDraftPersistJob?.cancel()
-        val candidate = snapshotOverride ?: getDraftCacheForMode(isDemo)
+        val timing = timingFor(isDemo).takeIf { it.hasAnyTiming }
+        val candidate = (snapshotOverride ?: getDraftCacheForMode(isDemo))?.copy(timingDraft = timing)
+            ?: timing?.let { ActiveWorkoutDraftSnapshot(timingDraft = it) }
         val normalized = candidate?.takeIf { it.hasPersistableState() }
             ?.copy(updatedAtEpochMillis = System.currentTimeMillis())
         setDraftCacheForMode(isDemo, normalized)
@@ -661,6 +788,7 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     fun clearActiveWorkoutDraft() {
         val isDemo = data.demoMode.value
         activeDraftPersistJob?.cancel()
+        setTimingFor(isDemo, ActiveSessionTimingDraft())
         setDraftCacheForMode(isDemo, null)
         data.clearActiveWorkoutDraftJson(isDemo)
         setCurrentWorkoutDraftState(null)
@@ -683,9 +811,14 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
 
     fun setDemoMode(enabled: Boolean) = viewModelScope.launch {
         if (enabled == data.demoMode.value) return@launch
+        if (LiveSessionDockResolver.isLogSessionTimer(timerEngine.snapshot.value)) {
+            timerEngine.stopAndClearAll()
+        }
+        activeLogTimerOwnerDemoMode = null
         flushActiveWorkoutDraftNow()
         flushLibraryDraftsNow()
         data.setDemoMode(enabled)
+        _activeSessionTiming.value = timingFor(enabled)
         setCurrentWorkoutDraftState(getDraftCacheForMode(enabled))
         setCurrentLibraryDraftsState(getLibraryDraftsCacheForMode(enabled))
         _activeWorkoutDraftRevision.value += 1
@@ -1114,7 +1247,17 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     }
 
     private fun SessionDraft.toSession(id: Long = 0): Session =
-        Session(id = id, cycleId = cycleId, date = date, title = title, notes = notes)
+        Session(
+            id = id,
+            cycleId = cycleId,
+            date = date,
+            title = title,
+            notes = notes,
+            startedAtEpochMillis = startedAtEpochMillis,
+            endedAtEpochMillis = endedAtEpochMillis,
+            durationSeconds = durationSeconds,
+            timingBreakdownJson = timingBreakdownJson
+        )
 
     /** Resolve each block's exercise (creating new ones) and map drafts to entities. */
     private suspend fun buildBlockInserts(draft: SessionDraft): List<BlockInsert> =
@@ -1803,11 +1946,16 @@ class AppViewModel(private val data: DataModeManager) : ViewModel() {
     }
 
     companion object {
-        fun factory(data: DataModeManager): ViewModelProvider.Factory =
+        private const val TIMING_CHECKPOINT_MILLIS = 30_000L
+
+        fun factory(
+            data: DataModeManager,
+            timerEngine: TimerEngine = TimerEngineProvider.get()
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    AppViewModel(data) as T
+                    AppViewModel(data, timerEngine) as T
             }
     }
 }
