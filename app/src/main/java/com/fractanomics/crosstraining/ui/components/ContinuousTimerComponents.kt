@@ -1162,10 +1162,11 @@ fun DurationTapToTypeDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
-    var typedSeconds by remember(initialSeconds, minSeconds, maxSeconds) {
-        mutableIntStateOf(initialSeconds.coerceIn(minSeconds, maxSeconds))
+    var rawText by remember(initialSeconds, minSeconds, maxSeconds) {
+        mutableStateOf(initialSeconds.coerceIn(minSeconds, maxSeconds).toString())
     }
-    val clampedPreview = typedSeconds.coerceIn(minSeconds, maxSeconds)
+    val parsed = rawText.trim().toIntOrNull()
+    val isValid = parsed != null && parsed in minSeconds..maxSeconds
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1173,21 +1174,36 @@ fun DurationTapToTypeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = helperText ?: "Enter duration in seconds (minimum ${minSeconds}s).",
+                    text = helperText ?: "Enter duration in seconds (${minSeconds}s–${maxSeconds}s).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 AppNumericTextField(
-                    value = typedSeconds,
-                    onValueChange = { typedSeconds = it },
+                    value = rawText,
+                    onValueChange = { rawText = it },
                     label = { Text("Seconds") },
-                    minValue = minSeconds,
-                    maxValue = maxSeconds,
+                    minValue = null,
+                    maxValue = null,
+                    allowDecimals = false,
+                    allowNegative = false,
+                    isError = !isValid,
+                    onImeAction = {
+                        if (isValid && parsed != null) {
+                            onConfirm(parsed)
+                            onDismiss()
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (clampedPreview >= 60) {
+                if (!isValid) {
                     Text(
-                        text = "Preview: ${clampedPreview}s (${ContinuousTimerUiResolver.formatClock(clampedPreview)})",
+                        text = "Enter a value between ${minSeconds}s and ${maxSeconds}s.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else if (parsed != null && parsed >= 60) {
+                    Text(
+                        text = "Preview: ${parsed}s (${ContinuousTimerUiResolver.formatClock(parsed)})",
                         style = tabularStyle(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
@@ -1198,9 +1214,12 @@ fun DurationTapToTypeDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(clampedPreview)
-                    onDismiss()
+                    if (isValid && parsed != null) {
+                        onConfirm(parsed)
+                        onDismiss()
+                    }
                 },
+                enabled = isValid,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Apply")
@@ -1285,12 +1304,19 @@ fun ResetTimerConfirmDialog(
     )
 }
 
+private data class IntervalDialogContext(
+    val phase: TimerPhase,
+    val currentRound: Int,
+    val completedStagesCount: Int
+)
+
 private data class NumericDialogTarget(
     val title: String,
     val initialSeconds: Int,
     val minSeconds: Int,
     val maxSeconds: Int = 3600,
     val helperText: String? = null,
+    val boundContext: IntervalDialogContext? = null,
     val onConfirm: (Int) -> Unit
 )
 
@@ -1313,6 +1339,18 @@ fun ActiveContinuousTimerCard(
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var dialogTarget by remember { mutableStateOf<NumericDialogTarget?>(null) }
+
+    LaunchedEffect(snapshot.phase, snapshot.currentRound, snapshot.completedStagesCount) {
+        val bound = dialogTarget?.boundContext ?: return@LaunchedEffect
+        val live = IntervalDialogContext(
+            phase = snapshot.phase,
+            currentRound = snapshot.currentRound,
+            completedStagesCount = snapshot.completedStagesCount
+        )
+        if (bound != live) {
+            dialogTarget = null
+        }
+    }
 
     val handleEditStage: (QueuedTimerStage) -> Unit = { stage ->
         if (onEditQueuedStage != null) {
@@ -1622,12 +1660,32 @@ fun ActiveContinuousTimerCard(
                         onDecrement = { timerEngine.adjustTransitionRemaining(-15) },
                         onIncrement = { timerEngine.adjustTransitionRemaining(15) },
                         onValueClick = {
+                            val capturedContext = IntervalDialogContext(
+                                phase = snapshot.phase,
+                                currentRound = snapshot.currentRound,
+                                completedStagesCount = snapshot.completedStagesCount
+                            )
                             dialogTarget = NumericDialogTarget(
                                 title = "Edit Transition Remaining",
                                 initialSeconds = snapshot.roundSecondsRemaining,
                                 minSeconds = 0,
                                 maxSeconds = 3600,
-                                onConfirm = { secs -> timerEngine.setTransitionRemaining(secs) }
+                                boundContext = capturedContext,
+                                onConfirm = { secs ->
+                                    val live = timerEngine.snapshot.value
+                                    val liveContext = IntervalDialogContext(
+                                        phase = live.phase,
+                                        currentRound = live.currentRound,
+                                        completedStagesCount = live.completedStagesCount
+                                    )
+                                    if (liveContext == capturedContext) {
+                                        timerEngine.setTransitionRemaining(secs)
+                                        val after = timerEngine.snapshot.value
+                                        if (after.phase == TimerPhase.TRANSITION) {
+                                            liveAnnouncement = "Transition clock updated to ${ContinuousTimerUiResolver.formatDurationChip(after.roundSecondsRemaining)}"
+                                        }
+                                    }
+                                }
                             )
                         }
                     )
@@ -1660,6 +1718,65 @@ fun ActiveContinuousTimerCard(
                         val updated = ContinuousTimerUiResolver.resolveLiveAdjustmentUiState(timerEngine.snapshot.value)
                         val formatted = ContinuousTimerUiResolver.formatDurationChip(updated.effectiveRemainingRestSeconds)
                         liveAnnouncement = "Remaining rest ${updated.remainingRangeSpokenLabel} updated to $formatted"
+                    }
+
+                    val currentIntervalState = ContinuousTimerUiResolver.resolveCurrentIntervalAdjustmentUiState(snapshot)
+                    val announceCurrentIntervalChange: () -> Unit = {
+                        val updated = ContinuousTimerUiResolver.resolveCurrentIntervalAdjustmentUiState(timerEngine.snapshot.value)
+                        if (updated.showControls) {
+                            val formatted = ContinuousTimerUiResolver.formatDurationChip(updated.currentRemainingSeconds)
+                            liveAnnouncement = "${updated.label} updated to $formatted"
+                        }
+                    }
+
+                    if (currentIntervalState.showControls) {
+                        val currentFormatted = ContinuousTimerUiResolver.formatDurationChip(currentIntervalState.currentRemainingSeconds)
+                        LiveStepperRow(
+                            label = currentIntervalState.label,
+                            stepSeconds = currentIntervalState.stepSeconds,
+                            currentSeconds = currentIntervalState.currentRemainingSeconds,
+                            isCustomized = false,
+                            canDecrement = currentIntervalState.canDecrement,
+                            canIncrement = currentIntervalState.canIncrement,
+                            decrementContentDescription = "Decrease ${currentIntervalState.spokenLabel} remaining time by ${currentIntervalState.stepSeconds} seconds",
+                            incrementContentDescription = "Increase ${currentIntervalState.spokenLabel} remaining time by ${currentIntervalState.stepSeconds} seconds",
+                            valueContentDescription = "Edit ${currentIntervalState.spokenLabel} remaining time, currently $currentFormatted",
+                            onDecrement = {
+                                timerEngine.adjustCurrentIntervalRemaining(-currentIntervalState.stepSeconds)
+                                announceCurrentIntervalChange()
+                            },
+                            onIncrement = {
+                                timerEngine.adjustCurrentIntervalRemaining(currentIntervalState.stepSeconds)
+                                announceCurrentIntervalChange()
+                            },
+                            onValueClick = {
+                                val capturedContext = IntervalDialogContext(
+                                    phase = snapshot.phase,
+                                    currentRound = snapshot.currentRound,
+                                    completedStagesCount = snapshot.completedStagesCount
+                                )
+                                dialogTarget = NumericDialogTarget(
+                                    title = currentIntervalState.dialogTitle,
+                                    initialSeconds = currentIntervalState.currentRemainingSeconds,
+                                    minSeconds = currentIntervalState.minSeconds,
+                                    maxSeconds = currentIntervalState.maxSeconds,
+                                    helperText = "Applies only to ${currentIntervalState.spokenLabel} (future rounds unchanged). Enter ${currentIntervalState.minSeconds}s–${currentIntervalState.maxSeconds}s.",
+                                    boundContext = capturedContext,
+                                    onConfirm = { secs ->
+                                        val live = timerEngine.snapshot.value
+                                        val liveContext = IntervalDialogContext(
+                                            phase = live.phase,
+                                            currentRound = live.currentRound,
+                                            completedStagesCount = live.completedStagesCount
+                                        )
+                                        if (liveContext == capturedContext) {
+                                            timerEngine.setCurrentIntervalRemaining(secs)
+                                            announceCurrentIntervalChange()
+                                        }
+                                    }
+                                )
+                            }
+                        )
                     }
 
                     if (liveState.showRoundControls) {

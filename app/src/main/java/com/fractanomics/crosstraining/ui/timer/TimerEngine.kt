@@ -706,6 +706,51 @@ class TimerEngine(
         )
     }
 
+    /** Adjusts remaining countdown seconds of the active [TimerPhase.WORK] or [TimerPhase.REST] interval. */
+    fun adjustCurrentIntervalRemaining(deltaSeconds: Int) {
+        val current = _snapshot.value
+        if (current.phase != TimerPhase.WORK && current.phase != TimerPhase.REST) return
+        val target = (current.roundSecondsRemaining.toLong() + deltaSeconds.toLong())
+            .coerceIn(MIN_CURRENT_INTERVAL_SECONDS.toLong(), MAX_CURRENT_INTERVAL_SECONDS.toLong())
+            .toInt()
+        setCurrentIntervalRemaining(target)
+    }
+
+    /**
+     * Sets exact remaining countdown seconds for the active [TimerPhase.WORK] or [TimerPhase.REST] interval,
+     * clamped to [MIN_CURRENT_INTERVAL_SECONDS]..[MAX_CURRENT_INTERVAL_SECONDS].
+     *
+     * Strictly scoped to the current interval: preserves elapsed seconds, updates `roundTotalSeconds` to
+     * `roundSecondsElapsed + clamped`, recalculates `totalSecondsRemaining`, and leaves future-round
+     * overrides, active config, Tabata rest and queued stages untouched.
+     */
+    fun setCurrentIntervalRemaining(newSeconds: Int) {
+        val current = _snapshot.value
+        if (current.phase != TimerPhase.WORK && current.phase != TimerPhase.REST) return
+        val clamped = newSeconds.coerceIn(MIN_CURRENT_INTERVAL_SECONDS, MAX_CURRENT_INTERVAL_SECONDS)
+        if (clamped == current.roundSecondsRemaining) return
+
+        val updatedRoundTotal = (current.roundSecondsElapsed.toLong() + clamped.toLong())
+            .coerceIn(1L, Int.MAX_VALUE.toLong())
+            .toInt()
+        val totalRem = calculateTotalSecondsRemaining(
+            config = config,
+            phase = current.phase,
+            currentRound = current.currentRound,
+            totalRounds = current.totalRounds,
+            roundSecondsRemaining = clamped,
+            activeRoundRestSeconds = current.activeRoundRestSeconds,
+            remainingRoundsDurationOverrideSeconds = current.remainingRoundsDurationOverrideSeconds,
+            remainingRoundsRestOverrideSeconds = current.remainingRoundsRestOverrideSeconds,
+            queuedStages = current.queuedStages
+        )
+        _snapshot.value = current.copy(
+            roundSecondsRemaining = clamped,
+            roundTotalSeconds = updatedRoundTotal,
+            totalSecondsRemaining = totalRem
+        )
+    }
+
     fun skipRound() {
         val current = _snapshot.value
         if (!current.isRunning &&
@@ -1300,6 +1345,9 @@ class TimerEngine(
     }
 
     companion object {
+        const val MIN_CURRENT_INTERVAL_SECONDS: Int = 1
+        const val MAX_CURRENT_INTERVAL_SECONDS: Int = 86_400
+
         fun getInstance(context: Context): TimerEngine = TimerEngineProvider.get(context)
 
         /**

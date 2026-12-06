@@ -888,4 +888,272 @@ class ContinuousTimerTest {
 
         engine.release()
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Group 14 - live current-interval remaining-time adjustment
+    // ---------------------------------------------------------------------------------------
+
+    private fun cfg(
+        mode: TimerMode,
+        interval: Int = 10,
+        rounds: Int = 3,
+        minutes: Int = 1,
+        work: Int = 20,
+        rest: Int = 10,
+        warmup: Boolean = false
+    ) = WorkoutTimerConfig(
+        mode = mode,
+        intervalSeconds = interval,
+        totalRounds = rounds,
+        targetMinutes = minutes,
+        workSeconds = work,
+        restSeconds = rest,
+        prepCountdownSeconds = 0,
+        soundEnabled = false,
+        vibrationEnabled = false,
+        sourceBlockKey = if (warmup) WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY else null
+    )
+
+    @Test
+    fun `group 14 - adjust and set work across all modes keeps total invariant and tracks remaining`() = runTest {
+        val modes = listOf(
+            cfg(TimerMode.EMOM),
+            cfg(TimerMode.AMRAP, rounds = 1),
+            cfg(TimerMode.DEATH_BY),
+            cfg(TimerMode.TIME_CAP, rounds = 1),
+            cfg(TimerMode.TIME_CAP, rounds = 1, warmup = true),
+            cfg(TimerMode.TABATA, rounds = 2),
+            cfg(TimerMode.REST, rounds = 1, rest = 30)
+        )
+        for (config in modes) {
+            val engine = createEngine()
+            engine.configure(config)
+            engine.start()
+            tickSeconds(4)
+            val before = engine.snapshot.value
+            assertEquals(TimerPhase.WORK, before.phase)
+            engine.adjustCurrentIntervalRemaining(15)
+            val up = engine.snapshot.value
+            assertEquals(before.roundSecondsRemaining + 15, up.roundSecondsRemaining)
+            assertEquals(before.roundSecondsElapsed, up.roundSecondsElapsed)
+            assertEquals(up.roundSecondsElapsed + up.roundSecondsRemaining, up.roundTotalSeconds)
+            assertEquals(before.totalSecondsRemaining + 15, up.totalSecondsRemaining)
+            engine.adjustCurrentIntervalRemaining(-15)
+            assertEquals(before.roundSecondsRemaining, engine.snapshot.value.roundSecondsRemaining)
+            assertEquals(before.totalSecondsRemaining, engine.snapshot.value.totalSecondsRemaining)
+            engine.setCurrentIntervalRemaining(40)
+            assertEquals(40, engine.snapshot.value.roundSecondsRemaining)
+            assertEquals(4 + 40, engine.snapshot.value.roundTotalSeconds)
+            engine.release()
+        }
+    }
+
+    @Test
+    fun `group 14 - floor clamps at 1s without skipping then advances on next tick`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.EMOM, interval = 10, rounds = 2))
+        engine.start()
+        tickSeconds(3)
+        engine.adjustCurrentIntervalRemaining(-15)
+        assertEquals(1, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
+        assertEquals(1, engine.snapshot.value.currentRound)
+        engine.setCurrentIntervalRemaining(0)
+        assertEquals(1, engine.snapshot.value.roundSecondsRemaining)
+        engine.setCurrentIntervalRemaining(-50)
+        assertEquals(1, engine.snapshot.value.roundSecondsRemaining)
+        engine.adjustCurrentIntervalRemaining(Int.MIN_VALUE)
+        assertEquals(1, engine.snapshot.value.roundSecondsRemaining)
+        tickSeconds(1)
+        assertEquals(2, engine.snapshot.value.currentRound)
+        assertEquals(10, engine.snapshot.value.roundSecondsRemaining)
+        engine.release()
+    }
+
+    @Test
+    fun `group 14 - upper bound clamps at 86400 and long timers are not truncated`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.TIME_CAP, rounds = 1, minutes = 75))
+        engine.start()
+        engine.adjustCurrentIntervalRemaining(15)
+        assertEquals(4515, engine.snapshot.value.roundSecondsRemaining)
+        engine.adjustCurrentIntervalRemaining(Int.MAX_VALUE)
+        assertEquals(86_400, engine.snapshot.value.roundSecondsRemaining)
+        engine.setCurrentIntervalRemaining(Int.MAX_VALUE)
+        assertEquals(86_400, engine.snapshot.value.roundSecondsRemaining)
+        engine.release()
+    }
+
+    @Test
+    fun `group 14 - paused adjustment holds then resumes ticking from new value`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.EMOM, interval = 30, rounds = 2))
+        engine.start()
+        tickSeconds(5)
+        engine.pause()
+        engine.adjustCurrentIntervalRemaining(15)
+        tickSeconds(3)
+        assertEquals(40, engine.snapshot.value.roundSecondsRemaining)
+        assertFalse(engine.snapshot.value.isRunning)
+        engine.start()
+        tickSeconds(2)
+        assertEquals(38, engine.snapshot.value.roundSecondsRemaining)
+        engine.release()
+    }
+
+    @Test
+    fun `group 14 - TIME_CAP cap and remaining shift together while elapsed stays continuous`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.TIME_CAP, rounds = 1, minutes = 1))
+        engine.start()
+        tickSeconds(25)
+        engine.adjustCurrentIntervalRemaining(15)
+        val s = engine.snapshot.value
+        assertEquals(25, s.roundSecondsElapsed)
+        assertEquals(50, s.roundSecondsRemaining)
+        assertEquals(75, s.roundTotalSeconds)
+        assertEquals("00:25", ContinuousTimerUiResolver.formatPrimaryClock(s))
+        assertEquals("Cap 01:15 • Rem 00:50", ContinuousTimerUiResolver.formatSecondaryClockHint(s))
+        engine.release()
+    }
+
+    @Test
+    fun `group 14 - totalSecondsRemaining includes tabata rest, overrides and queued stages`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.TABATA, rounds = 2))
+        engine.start()
+        assertEquals(60, engine.snapshot.value.totalSecondsRemaining)
+        engine.adjustCurrentIntervalRemaining(15)
+        assertEquals(75, engine.snapshot.value.totalSecondsRemaining)
+        engine.skipRound()
+        assertEquals(TimerPhase.REST, engine.snapshot.value.phase)
+        assertEquals(40, engine.snapshot.value.totalSecondsRemaining)
+        engine.adjustCurrentIntervalRemaining(15)
+        assertEquals(25, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(55, engine.snapshot.value.totalSecondsRemaining)
+        engine.release()
+
+        val queued = createEngine()
+        queued.configure(
+            cfg(TimerMode.EMOM, interval = 10, rounds = 3),
+            QueuedTimerStage(config = cfg(TimerMode.AMRAP, rounds = 1, minutes = 1), transitionSeconds = 60)
+        )
+        queued.start()
+        assertEquals(30 + 60 + 60, queued.snapshot.value.totalSecondsRemaining)
+        queued.adjustCurrentIntervalRemaining(15)
+        assertEquals(45 + 60 + 60, queued.snapshot.value.totalSecondsRemaining)
+        queued.release()
+    }
+
+    @Test
+    fun `group 14 - adjustment is isolated from future rounds, overrides and restart`() = runTest {
+        val engine = createEngine()
+        engine.configure(cfg(TimerMode.EMOM, interval = 10, rounds = 3))
+        engine.start()
+        engine.setRemainingRoundsDuration(20)
+        engine.adjustCurrentIntervalRemaining(15)
+        val s = engine.snapshot.value
+        assertEquals(25, s.roundSecondsRemaining)
+        assertEquals(20, s.remainingRoundsDurationOverrideSeconds)
+        assertNull(s.remainingRoundsRestOverrideSeconds)
+        assertEquals(10, s.activeConfig.intervalSeconds)
+        engine.skipRound()
+        assertEquals(2, engine.snapshot.value.currentRound)
+        assertEquals(20, engine.snapshot.value.roundSecondsRemaining)
+        engine.restartCurrentStage()
+        assertEquals(10, engine.snapshot.value.roundSecondsRemaining)
+        engine.release()
+    }
+
+    @Test
+    fun `group 14 - adjustment is a no-op in IDLE, PREP, TRANSITION and FINISHED`() = runTest {
+        val idle = createEngine()
+        idle.configure(cfg(TimerMode.EMOM))
+        val idleSnap = idle.snapshot.value
+        idle.adjustCurrentIntervalRemaining(15)
+        idle.setCurrentIntervalRemaining(99)
+        assertEquals(idleSnap, idle.snapshot.value)
+        idle.release()
+
+        val prep = createEngine()
+        prep.configure(cfg(TimerMode.EMOM).copy(prepCountdownSeconds = 5))
+        prep.start()
+        assertEquals(TimerPhase.PREP, prep.snapshot.value.phase)
+        val prepSnap = prep.snapshot.value
+        prep.adjustCurrentIntervalRemaining(15)
+        prep.setCurrentIntervalRemaining(99)
+        assertEquals(prepSnap, prep.snapshot.value)
+        prep.release()
+
+        val transition = createEngine()
+        transition.configure(
+            cfg(TimerMode.EMOM, interval = 2, rounds = 1),
+            QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 5, rounds = 1), transitionSeconds = 30)
+        )
+        transition.start()
+        tickSeconds(2)
+        assertEquals(TimerPhase.TRANSITION, transition.snapshot.value.phase)
+        val transSnap = transition.snapshot.value
+        transition.adjustCurrentIntervalRemaining(15)
+        transition.setCurrentIntervalRemaining(99)
+        assertEquals(transSnap, transition.snapshot.value)
+        transition.release()
+
+        val finished = createEngine()
+        finished.configure(cfg(TimerMode.EMOM, interval = 1, rounds = 1))
+        finished.start()
+        tickSeconds(1)
+        assertEquals(TimerPhase.FINISHED, finished.snapshot.value.phase)
+        val finSnap = finished.snapshot.value
+        finished.adjustCurrentIntervalRemaining(15)
+        finished.setCurrentIntervalRemaining(99)
+        assertEquals(finSnap, finished.snapshot.value)
+        finished.release()
+    }
+
+    @Test
+    fun `group 14 - resolveCurrentIntervalAdjustmentUiState labels, visibility and bounds`() {
+        fun snap(
+            phase: TimerPhase = TimerPhase.WORK,
+            mode: TimerMode = TimerMode.EMOM,
+            rounds: Int = 1,
+            round: Int = 1,
+            remaining: Int = 30,
+            warmup: Boolean = false
+        ) = TimerSnapshot(
+            phase = phase,
+            mode = mode,
+            totalRounds = rounds,
+            currentRound = round,
+            roundSecondsRemaining = remaining,
+            activeConfig = WorkoutTimerConfig(
+                mode = mode,
+                sourceBlockKey = if (warmup) WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY else null
+            )
+        )
+
+        val resolve = ContinuousTimerUiResolver::resolveCurrentIntervalAdjustmentUiState
+
+        listOf(TimerPhase.IDLE, TimerPhase.PREP, TimerPhase.TRANSITION, TimerPhase.FINISHED).forEach {
+            assertFalse(resolve(snap(phase = it)).showControls)
+        }
+
+        val single = resolve(snap())
+        assertTrue(single.showControls)
+        assertEquals("Current Interval", single.label)
+        assertEquals("Edit Current Interval", single.dialogTitle)
+        assertEquals(15, single.stepSeconds)
+
+        assertEquals("Current Interval (R3)", resolve(snap(rounds = 5, round = 3)).label)
+        assertEquals("Current Warm-up", resolve(snap(mode = TimerMode.TIME_CAP, warmup = true)).label)
+        assertEquals("Current Warm-up (R2)", resolve(snap(mode = TimerMode.TIME_CAP, warmup = true, rounds = 2, round = 2)).label)
+        assertEquals("Current Work (R2)", resolve(snap(mode = TimerMode.TABATA, rounds = 8, round = 2)).label)
+        assertEquals("Current Rest (R2)", resolve(snap(phase = TimerPhase.REST, mode = TimerMode.TABATA, rounds = 8, round = 2)).label)
+        assertEquals("Current Rest", resolve(snap(mode = TimerMode.REST)).label)
+
+        assertFalse(resolve(snap(remaining = 1)).canDecrement)
+        assertTrue(resolve(snap(remaining = 2)).canDecrement)
+        assertTrue(resolve(snap(remaining = 86_399)).canIncrement)
+        assertFalse(resolve(snap(remaining = 86_400)).canIncrement)
+    }
 }

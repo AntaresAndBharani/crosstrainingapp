@@ -105,6 +105,59 @@ class TimerEngineTimingTicksTest {
     }
 
     @Test
+    fun `current interval adjustments emit zero synthetic ticks and real ticks continue`() = runTest {
+        var now = 3_000_000L
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val engine = TimerEngine(
+            context = null,
+            coroutineDispatcher = dispatcher,
+            clockMillis = { now }
+        )
+        val ticks = mutableListOf<TimerActiveTick>()
+        val collectJob = launch(dispatcher) {
+            engine.activeTicks.collect { ticks.add(it) }
+        }
+
+        fun stepSec(n: Int) {
+            repeat(n) {
+                now += 1_000L
+                advanceTimeBy(1_000L)
+                runCurrent()
+            }
+        }
+
+        engine.configure(
+            WorkoutTimerConfig(
+                mode = TimerMode.EMOM,
+                intervalSeconds = 20,
+                totalRounds = 1,
+                prepCountdownSeconds = 0,
+                soundEnabled = false,
+                vibrationEnabled = false,
+                workoutLabel = "Block 1",
+                origin = TimerOrigin.LOG_SESSION
+            )
+        )
+        engine.start()
+        runCurrent()
+        stepSec(2)
+        assertEquals(2, ticks.size)
+
+        engine.adjustCurrentIntervalRemaining(15)
+        engine.adjustCurrentIntervalRemaining(-15)
+        engine.setCurrentIntervalRemaining(30)
+        assertEquals(2, ticks.size)
+
+        stepSec(3)
+        assertEquals(5, ticks.size)
+        assertTrue(ticks.all { it.kind == TimerTickKind.STAGE })
+        assertEquals(27, engine.snapshot.value.roundSecondsRemaining)
+
+        engine.stopAndClearAll()
+        collectJob.cancel()
+    }
+
+    @Test
     fun `continueFromFinished emits transition ticks under nextConfig origin`() = runTest {
         var now = 2_000_000L
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
