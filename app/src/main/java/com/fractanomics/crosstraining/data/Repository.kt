@@ -73,7 +73,9 @@ data class DeletedSessionBackup(
 data class DeletedRoutineBackup(
     val routine: Routine,
     val blocks: List<RoutineBlock>,
-    val linkedSessionBlockIds: List<Long> = emptyList()
+    val linkedSessionBlockIds: List<Long> = emptyList(),
+    val linkedSessionIds: List<Long> = emptyList(),
+    val linkedDailyRoutineBlockIds: List<Long> = emptyList()
 )
 
 data class ExerciseDeleteImpact(
@@ -770,9 +772,17 @@ class Repository(
                 val duplicates = sorted.drop(1).map { it.routine }
                 val dupIds = duplicates.map { it.id }.toSet()
 
-                blockDao.getAllBlocksOnce().forEach { sb ->
-                    if (sb.routineId != null && sb.routineId in dupIds) {
-                        blockDao.updateBlock(sb.copy(routineId = primary.id))
+                val allBlocks = blockDao.getAllBlocksOnce()
+                allBlocks.forEach { sb ->
+                    val newRoutineId = if (sb.routineId != null && sb.routineId in dupIds) primary.id else sb.routineId
+                    val newDailyRoutineId = if (sb.dailyRoutineId != null && sb.dailyRoutineId in dupIds) primary.id else sb.dailyRoutineId
+                    if (newRoutineId != sb.routineId || newDailyRoutineId != sb.dailyRoutineId) {
+                        blockDao.updateBlock(sb.copy(routineId = newRoutineId, dailyRoutineId = newDailyRoutineId))
+                    }
+                }
+                sessionDao.getAllSessionsOnce().forEach { s ->
+                    if (s.dailyRoutineId != null && s.dailyRoutineId in dupIds) {
+                        sessionDao.updateSession(s.copy(dailyRoutineId = primary.id))
                     }
                 }
                 duplicates.forEach { dup ->
@@ -874,13 +884,14 @@ class Repository(
         val duplicates = sorted.drop(1).map { it.session }
         val dupIds = duplicates.map { it.id }.toSet()
 
-        // Preserve timing recorded on any duplicate (primary wins when it already has a value).
+        // Preserve timing and dailyRoutineId recorded on any duplicate (primary wins when it already has a value).
         val all = sorted.map { it.session }
         val mergedPrimary = primary.copy(
             startedAtEpochMillis = all.firstNotNullOfOrNull { it.startedAtEpochMillis },
             endedAtEpochMillis = all.firstNotNullOfOrNull { it.endedAtEpochMillis },
             durationSeconds = all.firstNotNullOfOrNull { it.durationSeconds },
-            timingBreakdownJson = all.firstNotNullOfOrNull { it.timingBreakdownJson?.takeIf(String::isNotBlank) }
+            timingBreakdownJson = all.firstNotNullOfOrNull { it.timingBreakdownJson?.takeIf(String::isNotBlank) },
+            dailyRoutineId = primary.dailyRoutineId ?: all.firstNotNullOfOrNull { it.dailyRoutineId }
         )
         if (mergedPrimary != primary) {
             sessionDao.updateSession(mergedPrimary)
@@ -964,20 +975,30 @@ class Repository(
             val withBlocks = routineDao.getAllWithBlocksOnce().firstOrNull { it.routine.id == routine.id }
             val capturedRoutine = withBlocks?.routine ?: routine
             val capturedBlocks = withBlocks?.blocks.orEmpty().sortedBy { it.position }
-            val linkedSessionBlockIds = blockDao.getAllBlocksOnce()
+            val allBlocks = blockDao.getAllBlocksOnce()
+            val linkedSessionBlockIds = allBlocks
                 .filter { it.routineId == capturedRoutine.id }
+                .map { it.id }
+            val linkedDailyRoutineBlockIds = allBlocks
+                .filter { it.dailyRoutineId == capturedRoutine.id }
+                .map { it.id }
+            val linkedSessionIds = sessionDao.getAllSessionsOnce()
+                .filter { it.dailyRoutineId == capturedRoutine.id }
                 .map { it.id }
             routineDao.delete(capturedRoutine)
             DeletedRoutineBackup(
                 routine = capturedRoutine,
                 blocks = capturedBlocks,
-                linkedSessionBlockIds = linkedSessionBlockIds
+                linkedSessionBlockIds = linkedSessionBlockIds,
+                linkedSessionIds = linkedSessionIds,
+                linkedDailyRoutineBlockIds = linkedDailyRoutineBlockIds
             )
         }
 
     /**
      * Restores a [DeletedRoutineBackup] atomically, preserving its original `routine.id` when the DAO
-     * honors explicit primary keys (`OnConflictStrategy.REPLACE`) and re-linking orphaned session blocks.
+     * honors explicit primary keys (`OnConflictStrategy.REPLACE`) and re-linking orphaned session blocks
+     * and daily-routine attributions.
      */
     suspend fun restoreRoutineBackup(backup: DeletedRoutineBackup): Long =
         withDatabaseTransaction {
@@ -999,11 +1020,22 @@ class Repository(
                     }
                 )
             }
-            if (backup.linkedSessionBlockIds.isNotEmpty()) {
-                val idSet = backup.linkedSessionBlockIds.toSet()
+            if (backup.linkedSessionIds.isNotEmpty()) {
+                val sessionIdSet = backup.linkedSessionIds.toSet()
+                sessionDao.getAllSessionsOnce().forEach { s ->
+                    if (s.id in sessionIdSet && s.dailyRoutineId == null) {
+                        sessionDao.updateSession(s.copy(dailyRoutineId = resolvedId))
+                    }
+                }
+            }
+            if (backup.linkedSessionBlockIds.isNotEmpty() || backup.linkedDailyRoutineBlockIds.isNotEmpty()) {
+                val routineIdSet = backup.linkedSessionBlockIds.toSet()
+                val dailyRoutineIdSet = backup.linkedDailyRoutineBlockIds.toSet()
                 blockDao.getAllBlocksOnce().forEach { sb ->
-                    if (sb.id in idSet && sb.routineId == null) {
-                        blockDao.updateBlock(sb.copy(routineId = resolvedId))
+                    val newRoutineId = if (sb.id in routineIdSet && sb.routineId == null) resolvedId else sb.routineId
+                    val newDailyRoutineId = if (sb.id in dailyRoutineIdSet && sb.dailyRoutineId == null) resolvedId else sb.dailyRoutineId
+                    if (newRoutineId != sb.routineId || newDailyRoutineId != sb.dailyRoutineId) {
+                        blockDao.updateBlock(sb.copy(routineId = newRoutineId, dailyRoutineId = newDailyRoutineId))
                     }
                 }
             }
@@ -1043,7 +1075,8 @@ class Repository(
             sessionDao.getByIdOnce(originalSession.id)?.let { return@withDatabaseTransaction it.session.id }
 
             cycleDao.byId(originalSession.cycleId) ?: return@withDatabaseTransaction 0L
-            sessionDao.insertSessions(listOf(originalSession))
+            val safeSessionDailyRoutineId = originalSession.dailyRoutineId?.takeIf { routineDao.byId(it) != null }
+            sessionDao.insertSessions(listOf(originalSession.copy(dailyRoutineId = safeSessionDailyRoutineId)))
             val resolvedSessionId = if (originalSession.id > 0L && sessionDao.getByIdOnce(originalSession.id) != null) {
                 originalSession.id
             } else {
@@ -1056,14 +1089,20 @@ class Repository(
                 val blocksToInsert = sortedBlockEntries.map { entry ->
                     val blk = entry.block
                     val safeRoutineId = blk.routineId?.takeIf { routineDao.byId(it) != null }
+                    val safeDailyRoutineId = blk.dailyRoutineId?.takeIf { routineDao.byId(it) != null }
                     val safeMainExerciseId = blk.mainExerciseId?.takeIf { exerciseDao.byId(it) != null }
                     if (resolvedSessionId == originalSession.id) {
-                        blk.copy(routineId = safeRoutineId, mainExerciseId = safeMainExerciseId)
+                        blk.copy(
+                            routineId = safeRoutineId,
+                            dailyRoutineId = safeDailyRoutineId,
+                            mainExerciseId = safeMainExerciseId
+                        )
                     } else {
                         blk.copy(
                             id = 0,
                             sessionId = resolvedSessionId,
                             routineId = safeRoutineId,
+                            dailyRoutineId = safeDailyRoutineId,
                             mainExerciseId = safeMainExerciseId
                         )
                     }
@@ -1119,10 +1158,21 @@ class Repository(
      */
     suspend fun saveSession(session: Session, blocks: List<BlockInsert>): Long =
         withDatabaseTransaction {
-            val sessionId = sessionDao.insertSession(session)
+            val verifiedRoutines = hashMapOf<Long, Boolean>()
+            suspend fun sanitizeRoutineRef(id: Long?): Long? = id?.takeIf { rid ->
+                verifiedRoutines.getOrPut(rid) { routineDao.byId(rid) != null }
+            }
+            val safeSession = session.copy(dailyRoutineId = sanitizeRoutineRef(session.dailyRoutineId))
+            val sessionId = sessionDao.insertSession(safeSession)
             blocks.forEachIndexed { blockIndex, item ->
                 val blockId = blockDao.insertBlock(
-                    item.block.copy(id = 0, sessionId = sessionId, position = blockIndex)
+                    item.block.copy(
+                        id = 0,
+                        sessionId = sessionId,
+                        position = blockIndex,
+                        routineId = sanitizeRoutineRef(item.block.routineId),
+                        dailyRoutineId = sanitizeRoutineRef(item.block.dailyRoutineId)
+                    )
                 )
                 if (item.sets.isNotEmpty()) {
                     blockDao.insertSets(
@@ -1137,7 +1187,7 @@ class Repository(
                             id = 0,
                             sessionId = sessionId,
                             blockId = blockId,
-                            cycleId = session.cycleId
+                            cycleId = safeSession.cycleId
                         )
                     )
                 }
@@ -1169,21 +1219,32 @@ class Repository(
         managedRepMaxIds: Set<Long>? = null
     ) {
         withDatabaseTransaction {
-            val priorBlocksById = sessionDao.getByIdOnce(session.id)
+            val verifiedRoutines = hashMapOf<Long, Boolean>()
+            suspend fun sanitizeRoutineRef(id: Long?): Long? = id?.takeIf { rid ->
+                verifiedRoutines.getOrPut(rid) { routineDao.byId(rid) != null }
+            }
+            val safeSession = session.copy(dailyRoutineId = sanitizeRoutineRef(session.dailyRoutineId))
+            val priorBlocksById = sessionDao.getByIdOnce(safeSession.id)
                 ?.blocks
                 ?.associate { it.block.id to it.block }
                 .orEmpty()
             val priorSessionRepMaxes = repMaxDao.getAllOnce()
-                .filter { it.sessionId == session.id }
+                .filter { it.sessionId == safeSession.id }
 
-            sessionDao.updateSession(session)
-            blockDao.deleteBlocksForSession(session.id)
+            sessionDao.updateSession(safeSession)
+            blockDao.deleteBlocksForSession(safeSession.id)
 
             val insertedBlocks = mutableListOf<Pair<Long, SessionBlock>>()
             val desiredEntries = mutableListOf<Pair<Long, RepMax>>()
 
             blocks.forEachIndexed { blockIndex, item ->
-                val toInsert = item.block.copy(id = 0, sessionId = session.id, position = blockIndex)
+                val toInsert = item.block.copy(
+                    id = 0,
+                    sessionId = safeSession.id,
+                    position = blockIndex,
+                    routineId = sanitizeRoutineRef(item.block.routineId),
+                    dailyRoutineId = sanitizeRoutineRef(item.block.dailyRoutineId)
+                )
                 val blockId = blockDao.insertBlock(toInsert)
                 insertedBlocks += blockId to toInsert
                 if (item.sets.isNotEmpty()) {
@@ -1494,8 +1555,21 @@ class Repository(
             if (data.routineBlocks.isNotEmpty()) {
                 routineDao.insertBlocks(data.routineBlocks)
             }
-            sessionDao.insertSessions(data.sessions)
-            blockDao.insertBlocks(data.blocks)
+            val validRoutineIds = data.routines.map { it.id }.toSet()
+            val sanitizedSessions = data.sessions.map { s ->
+                if (s.dailyRoutineId != null && s.dailyRoutineId !in validRoutineIds) {
+                    s.copy(dailyRoutineId = null)
+                } else s
+            }
+            val sanitizedBlocks = data.blocks.map { b ->
+                val validDr = if (b.dailyRoutineId != null && b.dailyRoutineId !in validRoutineIds) null else b.dailyRoutineId
+                val validR = if (b.routineId != null && b.routineId !in validRoutineIds) null else b.routineId
+                if (validDr != b.dailyRoutineId || validR != b.routineId) {
+                    b.copy(dailyRoutineId = validDr, routineId = validR)
+                } else b
+            }
+            sessionDao.insertSessions(sanitizedSessions)
+            blockDao.insertBlocks(sanitizedBlocks)
             blockDao.insertSets(data.sets)
             repMaxDao.insertAll(data.repMaxes)
             weightDao.upsertAll(data.weightEntries)

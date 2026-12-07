@@ -1958,10 +1958,29 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
     assert.equal(log1.updatedRoutineTemplate.items.length, 3);
     assert.equal(log1.updatedRoutineTemplate.items[2].exerciseName, "Weighted Plank");
 
-    // 5. Log an ad-hoc standalone session for Romanian Deadlift on 2026-11-15 to test cross-app progress
+    // 5. Log an ad-hoc standalone session for Romanian Deadlift on 2026-11-15 WITHOUT routine attribution
     await callTool("log_daily_routine_session", {
       date: "2026-11-15",
       session_title: "Quick Pull",
+      logged_items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Romanian Deadlift",
+          set_weights_kg: [110, 115],
+        },
+      ],
+    });
+
+    // 5b. Ad-hoc session must NOT leak into Lower Power's routine-scoped progress
+    const progressBeforeSecond = await callTool("get_daily_routine_progress", { routine_id: dailyRoutine.id });
+    assert.equal(progressBeforeSecond.items[1].allTimeTopKg, 95);
+    assert.equal(progressBeforeSecond.items[1].chartPoints.length, 1);
+
+    // 5c. Log a 2nd session attributed to Lower Power (with a custom session title to test ID attribution)
+    await callTool("log_daily_routine_session", {
+      date: "2026-11-18",
+      routine_id: dailyRoutine.id,
+      session_title: "Heavy Lower Friday",
       logged_items: [
         {
           item_type: "EXERCISE",
@@ -1971,7 +1990,7 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
       ],
     });
 
-    // 6. get_daily_routine_progress unifies history across routine and standalone sessions
+    // 6. get_daily_routine_progress strictly tracks sessions belonging to this Daily Routine (even when title was customized)
     const progress = await callTool("get_daily_routine_progress", { routine_id: dailyRoutine.id });
     assert.equal(progress.dailyRoutine.title, "Lower Power");
     assert.equal(progress.items.length, 3);
@@ -1980,6 +1999,9 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
     assert.equal(squatProg.complexId, savedBlockId);
     assert.equal(squatProg.blockId, savedBlockId);
     assert.equal(squatProg.allTimeTopKg, 120);
+    assert.ok(Array.isArray(squatProg.exercises));
+    assert.equal(squatProg.exercises[0].exerciseName, "Back Squat");
+    assert.equal(squatProg.exercises[0].allTimeTop, 120);
     const rdlProg = progress.items[1];
     assert.equal(rdlProg.itemType, "EXERCISE");
     assert.equal(rdlProg.allTimeTopKg, 102.5);
@@ -3172,12 +3194,12 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
 
     await backing.writeCollection<SessionWithBlocksRecord>(ctx, "sessions", [
       {
-        session: { id: 1, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-01-10", title: "Day 1", notes: "" },
+        session: { id: 1, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-01-10", title: "Day 1", notes: "", dailyRoutineId: 10, dailyRoutineName: "Olympic Day A" },
         blocks: [
           {
             block: {
               id: 11, sessionId: 1, position: 0, name: "Squat Snatch", kind: "STRENGTH", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 1, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 1, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 1, blockId: 11, position: 0, groupIndex: 1, reps: 1, weight: 100, metricValue: 0, isWarmup: false, isFailed: false, notes: "" },
@@ -3188,7 +3210,7 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
           {
             block: {
               id: 12, sessionId: 1, position: 1, name: "Air Bike", kind: "CARDIO", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 2, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 2, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 3, blockId: 12, position: 0, groupIndex: 1, reps: 1, weight: 0, metricValue: 45, isWarmup: false, isFailed: false, notes: "" },
@@ -3197,12 +3219,12 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
         ],
       },
       {
-        session: { id: 2, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-02-24", title: "Gap Day", notes: "" },
+        session: { id: 2, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-02-24", title: "Gap Day", notes: "", dailyRoutineId: 10, dailyRoutineName: "Olympic Day A" },
         blocks: [
           {
             block: {
               id: 21, sessionId: 2, position: 0, name: "Squat Snatch", kind: "STRENGTH", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 1, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 1, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 4, blockId: 21, position: 0, groupIndex: 1, reps: 1, weight: 90, metricValue: 0, isWarmup: false, isFailed: false, notes: "" },
@@ -3211,12 +3233,12 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
         ],
       },
       {
-        session: { id: 3, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-04-14", title: "Est Day", notes: "" },
+        session: { id: 3, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-04-14", title: "Est Day", notes: "", dailyRoutineId: 10, dailyRoutineName: "Olympic Day A" },
         blocks: [
           {
             block: {
               id: 31, sessionId: 3, position: 0, name: "Squat Snatch", kind: "STRENGTH", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 1, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 1, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 5, blockId: 31, position: 0, groupIndex: 1, reps: 1, weight: 92.5, metricValue: 0, isWarmup: false, isFailed: false, notes: "" },
@@ -3225,12 +3247,12 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
         ],
       },
       {
-        session: { id: 4, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-05-10", title: "Peak Cut Day", notes: "" },
+        session: { id: 4, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-05-10", title: "Peak Cut Day", notes: "", dailyRoutineId: 10, dailyRoutineName: "Olympic Day A" },
         blocks: [
           {
             block: {
               id: 41, sessionId: 4, position: 0, name: "Squat Snatch", kind: "STRENGTH", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 1, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 1, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 6, blockId: 41, position: 0, groupIndex: 1, reps: 1, weight: 95, metricValue: 0, isWarmup: false, isFailed: false, notes: "" },
@@ -3239,10 +3261,24 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
           {
             block: {
               id: 42, sessionId: 4, position: 1, name: "Air Bike", kind: "CARDIO", format: "STANDALONE_EXERCISE",
-              scheme: "", mainExerciseId: 2, routineId: null, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+              scheme: "", mainExerciseId: 2, routineId: null, dailyRoutineId: 10, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
             },
             sets: [
               { id: 7, blockId: 42, position: 0, groupIndex: 1, reps: 1, weight: 0, metricValue: 52, isWarmup: false, isFailed: false, notes: "" },
+            ],
+          },
+        ],
+      },
+      {
+        session: { id: 5, cycleId: 1, cycleName: "Spring Cut", isActiveCycle: true, date: "2026-05-11", title: "Other Routine", notes: "", dailyRoutineId: 99, dailyRoutineName: "Strength B" },
+        blocks: [
+          {
+            block: {
+              id: 51, sessionId: 5, position: 0, name: "Squat Snatch", kind: "STRENGTH", format: "STANDALONE_EXERCISE",
+              scheme: "", mainExerciseId: 1, routineId: null, dailyRoutineId: 99, description: "", resultText: "", resultValue: null, notes: "", isCompleted: true,
+            },
+            sets: [
+              { id: 8, blockId: 51, position: 0, groupIndex: 1, reps: 1, weight: 99, metricValue: 0, isWarmup: false, isFailed: false, notes: "" },
             ],
           },
         ],
@@ -3296,7 +3332,7 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
     assert.equal(snatchGoal.goalBodyWeightBasis, "LATEST_BW");
     assert.equal(bikeGoal.goalPercentBw, undefined); // CALORIES omitted
 
-    // 4. get_daily_routine_progress enrichment (including independent Peak % BW & gap coverage)
+    // 4. get_daily_routine_progress enrichment (including independent Peak % BW, gap coverage, & cross-routine isolation)
     const drProg = await domain.getDailyRoutineProgress(ctx, { routine_id: 10 });
     const snatchItem = drProg.items.find((i) => i.title === "Squat Snatch")!;
     const bikeItem = drProg.items.find((i) => i.title === "Air Bike")!;
@@ -3408,5 +3444,211 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
     const afterRoutine = await domain.listSessions(ctx, {});
     assert.equal(afterRoutine[0].session.endedAtEpochMillis, 1_796_578_500_000);
     assert.equal(afterRoutine[0].session.durationSeconds, 1800);
+  });
+
+  it("enforces routine-scoped & role-matched Daily Routine progress, attribution persistence/unlink, and complex exercise breakdowns", async () => {
+    const store = new InMemoryBackingStore();
+    const domain = new WorkoutDomainService(store);
+    const ctx = { uid: "u-routine-scope" };
+
+    await store.writeCollection(ctx, "cycles", [
+      { id: 1, name: "Strength", startDate: "2026-12-01", isActive: true },
+    ]);
+
+    const complexRes = await domain.upsertAvailableBlock(ctx, {
+      title: "Push Complex",
+      instructions: "3x5",
+      exercises: ["Back Squat", "Air Bike"],
+    });
+    const complexId = complexRes.id;
+
+    const drA = await domain.upsertDailyRoutine(ctx, {
+      title: "Routine A",
+      items: [
+        { item_type: "COMPLEX", block_id: complexId },
+        { item_type: "EXERCISE", exercise_name: "Back Squat" },
+      ],
+    });
+    const drB = await domain.upsertDailyRoutine(ctx, {
+      title: "Routine B",
+      items: [
+        { item_type: "COMPLEX", block_id: complexId },
+        { item_type: "EXERCISE", exercise_name: "Back Squat" },
+      ],
+    });
+
+    // Log Routine A session (complex Back Squat @ 80kg + Air Bike 12 cal + standalone Back Squat @ 120kg)
+    const loggedA = await domain.logDailyRoutineSession(ctx, {
+      date: "2026-12-01",
+      routine_id: drA.id,
+      session_title: "Custom Morning Title",
+      logged_items: [
+        {
+          item_type: "COMPLEX",
+          block_id: complexId,
+          exercise_logs: [
+            { exerciseName: "Back Squat", weights: [80, 80] },
+            { exerciseName: "Air Bike", metric: "CALORIES", sets: [{ reps: 1, metric_value: 12 }] },
+          ],
+        },
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Back Squat",
+          set_weights_kg: [120, 125],
+        },
+      ],
+    });
+    assert.equal(loggedA.session.session.dailyRoutineId, drA.id);
+    assert.equal(loggedA.session.session.dailyRoutineName, "Routine A");
+    assert.ok(loggedA.session.blocks.every((b) => b.block.dailyRoutineId === drA.id));
+
+    // Log Routine B session with MUCH heavier weights (should never leak into Routine A)
+    await domain.logDailyRoutineSession(ctx, {
+      date: "2026-12-02",
+      routine_id: drB.id,
+      logged_items: [
+        {
+          item_type: "COMPLEX",
+          block_id: complexId,
+          exercise_logs: [{ exerciseName: "Back Squat", weights: [180] }],
+        },
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Back Squat",
+          set_weights_kg: [190],
+        },
+      ],
+    });
+
+    // Log ad-hoc standalone Back Squat via upsertSession without daily_routine_id
+    await domain.upsertSession(ctx, {
+      date: "2026-12-03",
+      title: "Ad-Hoc Back Squat",
+      blocks: [
+        {
+          name: "Back Squat",
+          format: "STANDALONE_EXERCISE",
+          mainExerciseName: "Back Squat",
+          sets: [{ reps: 5, weight: 160 }],
+        },
+      ],
+    });
+
+    const progA = await domain.getDailyRoutineProgress(ctx, { routine_id: drA.id });
+    assert.equal(progA.dailyRoutine.lastSessionDate, "2026-12-01");
+    const complexItem = progA.items[0];
+    const standaloneItem = progA.items[1];
+
+    // Complex sees only Routine A complex logs (80kg & 12 cal), never Routine B (180kg)
+    assert.equal(complexItem.itemType, "COMPLEX");
+    assert.equal(complexItem.allTimeTop, 80);
+    assert.equal(complexItem.chartPoints.length, 1);
+    assert.equal(complexItem.exercises?.length, 2);
+    assert.equal(complexItem.exercises?.[0].exerciseName, "Back Squat");
+    assert.equal(complexItem.exercises?.[0].unit, "kg");
+    assert.equal(complexItem.exercises?.[0].allTimeTop, 80);
+    assert.equal(complexItem.exercises?.[1].exerciseName, "Air Bike");
+    assert.equal(complexItem.exercises?.[1].unit, "cal");
+    assert.equal(complexItem.exercises?.[1].allTimeTop, 12);
+
+    // Standalone sees only Routine A standalone Back Squat (125kg), never Complex Back Squat (80kg) nor Routine B (190kg) nor ad-hoc (160kg)
+    assert.equal(standaloneItem.itemType, "EXERCISE");
+    assert.equal(standaloneItem.allTimeTop, 125);
+    assert.equal(standaloneItem.chartPoints.length, 1);
+
+    // list_available_blocks excludes STANDALONE_EXERCISE blocks even if named like a Complex
+    const sqComplex = await domain.upsertAvailableBlock(ctx, {
+      title: "Back Squat",
+      exercises: ["Back Squat"],
+    });
+    const abs = await domain.listAvailableBlocks(ctx, { query: "Back Squat", includeLastSession: true });
+    const sqComplexRecord = abs.find((b) => b.id === sqComplex.id)!;
+    assert.ok(sqComplexRecord);
+    assert.equal(sqComplexRecord.lastSession, null, "Standalone Back Squat logs must not leak into Back Squat complex lastSession");
+
+    // upsert_session preserves dailyRoutineId when omitted and unlinks cleanly when daily_routine_id: null
+    await domain.upsertSession(ctx, {
+      date: "2026-12-01",
+      title: "Custom Morning Title",
+      notes: "Edited notes",
+      blocks: loggedA.session.blocks.map((b) => ({
+        name: b.block.name,
+        format: b.block.format,
+        mainExerciseName: b.block.mainExerciseName ?? undefined,
+        subBlock: b.block.subBlock,
+        sets: b.sets.map((st) => ({ reps: st.reps, weight: st.weight, metricValue: st.metricValue })),
+      })),
+    });
+    const afterPreserve = await domain.listSessions(ctx, {});
+    const preserved = afterPreserve.find((s) => s.session.title === "Custom Morning Title")!;
+    assert.equal(preserved.session.dailyRoutineId, drA.id);
+    assert.ok(preserved.blocks.every((b) => b.block.dailyRoutineId === drA.id));
+
+    await domain.upsertSession(ctx, {
+      date: "2026-12-01",
+      title: "Custom Morning Title",
+      daily_routine_id: null,
+      blocks: [],
+    });
+    const progAAfterUnlink = await domain.getDailyRoutineProgress(ctx, { routine_id: drA.id });
+    assert.equal(progAAfterUnlink.dailyRoutine.lastSessionDate, null);
+    assert.equal(progAAfterUnlink.items[1].chartPoints.length, 0);
+  });
+
+  it("splits consecutive duplicate complex slots independently in get_daily_routine_progress", async () => {
+    const store = new InMemoryBackingStore();
+    const domain = new WorkoutDomainService(store);
+    const ctx = { uid: "u-dup-complex" };
+
+    await store.writeCollection(ctx, "cycles", [
+      { id: 1, name: "Strength", startDate: "2026-12-01", isActive: true },
+    ]);
+
+    const complexA = await domain.upsertAvailableBlock(ctx, {
+      title: "Snatch Complex A",
+      instructions: "2x2",
+      exercises: ["Snatch", "Back Squat"],
+    });
+    const drDup = await domain.upsertDailyRoutine(ctx, {
+      title: "Double Complex Day",
+      items: [
+        { item_type: "COMPLEX", block_id: complexA.id },
+        { item_type: "COMPLEX", block_id: complexA.id },
+      ],
+    });
+
+    await domain.logDailyRoutineSession(ctx, {
+      date: "2026-12-07",
+      routine_id: drDup.id,
+      logged_items: [
+        {
+          item_type: "COMPLEX",
+          block_id: complexA.id,
+          exercise_logs: [
+            { exerciseName: "Snatch", weights: [70] },
+            { exerciseName: "Back Squat", weights: [110] },
+          ],
+        },
+        {
+          item_type: "COMPLEX",
+          block_id: complexA.id,
+          exercise_logs: [
+            { exerciseName: "Snatch", weights: [95] },
+            { exerciseName: "Back Squat", weights: [140] },
+          ],
+        },
+      ],
+    });
+
+    const prog = await domain.getDailyRoutineProgress(ctx, { routine_id: drDup.id });
+    assert.equal(prog.items.length, 2);
+    assert.equal(prog.items[0].chartPoints.length, 1);
+    assert.equal(prog.items[0].allTimeTop, 110);
+    assert.equal(prog.items[0].exercises?.[0].allTimeTop, 70);
+    assert.equal(prog.items[0].exercises?.[1].allTimeTop, 110);
+    assert.equal(prog.items[1].chartPoints.length, 1);
+    assert.equal(prog.items[1].allTimeTop, 140);
+    assert.equal(prog.items[1].exercises?.[0].allTimeTop, 95);
+    assert.equal(prog.items[1].exercises?.[1].allTimeTop, 140);
   });
 });

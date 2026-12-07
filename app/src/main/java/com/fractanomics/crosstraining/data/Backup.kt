@@ -92,12 +92,12 @@ object BackupCsv {
         }
 
         sb.append("#sessions\n")
-        sb.append(row(listOf("id", "cycleId", "date", "title", "notes", "startedAtEpochMillis", "endedAtEpochMillis", "durationSeconds", "timingBreakdownJson")))
+        sb.append(row(listOf("id", "cycleId", "date", "title", "notes", "startedAtEpochMillis", "endedAtEpochMillis", "durationSeconds", "timingBreakdownJson", "dailyRoutineId")))
         data.sessions.forEach {
             sb.append(row(listOf(
                 it.id.toString(), it.cycleId.toString(), s(it.date), it.title, it.notes,
                 s(it.startedAtEpochMillis), s(it.endedAtEpochMillis), s(it.durationSeconds),
-                it.timingBreakdownJson.orEmpty()
+                it.timingBreakdownJson.orEmpty(), s(it.dailyRoutineId)
             )))
         }
 
@@ -105,14 +105,14 @@ object BackupCsv {
         sb.append(row(listOf(
             "id", "sessionId", "position", "name", "kind", "format", "scheme",
             "mainExerciseId", "routineId", "description", "resultText", "resultValue", "notes",
-            "section", "exerciseIdsCsv", "subBlock"
+            "section", "exerciseIdsCsv", "subBlock", "dailyRoutineId"
         )))
         data.blocks.forEach {
             sb.append(row(listOf(
                 it.id.toString(), it.sessionId.toString(), it.position.toString(), it.name,
                 it.kind.name, it.format, it.scheme, s(it.mainExerciseId), s(it.routineId),
                 it.description, it.resultText, s(it.resultValue), it.notes,
-                it.section, it.exerciseIdsCsv, it.subBlock
+                it.section, it.exerciseIdsCsv, it.subBlock, s(it.dailyRoutineId)
             )))
         }
 
@@ -238,7 +238,8 @@ object BackupCsv {
                     startedAtEpochMillis = rec.lngOrNull(5),
                     endedAtEpochMillis = rec.lngOrNull(6),
                     durationSeconds = rec.intOrNull(7),
-                    timingBreakdownJson = rec.str(8).ifEmpty { null }
+                    timingBreakdownJson = rec.str(8).ifEmpty { null },
+                    dailyRoutineId = rec.lngOrNull(9)
                 )
                 "blocks" -> blocks += SessionBlock(
                     id = rec.lng(0),
@@ -256,7 +257,8 @@ object BackupCsv {
                     notes = rec.str(12),
                     section = rec.str(13),
                     exerciseIdsCsv = rec.str(14),
-                    subBlock = rec.str(15)
+                    subBlock = rec.str(15),
+                    dailyRoutineId = rec.lngOrNull(16)
                 )
                 "sets" -> sets += BlockSet(
                     id = rec.lng(0),

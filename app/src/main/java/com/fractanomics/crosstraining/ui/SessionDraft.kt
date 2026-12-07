@@ -43,7 +43,8 @@ data class BlockDraft(
     val subBlock: String = "",
     val isCompleted: Boolean = false,
     val newRepMaxes: List<RepMaxDraft> = emptyList(),
-    val notes: String = ""
+    val notes: String = "",
+    val dailyRoutineId: Long? = null
 )
 
 data class SessionDraft(
@@ -61,7 +62,8 @@ data class SessionDraft(
     val startedAtEpochMillis: Long? = null,
     val endedAtEpochMillis: Long? = null,
     val durationSeconds: Int? = null,
-    val timingBreakdownJson: String? = null
+    val timingBreakdownJson: String? = null,
+    val dailyRoutineId: Long? = null
 )
 
 /**

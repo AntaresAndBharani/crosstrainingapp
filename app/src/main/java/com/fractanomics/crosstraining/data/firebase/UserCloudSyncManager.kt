@@ -20,6 +20,7 @@ import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
+import com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -705,8 +706,16 @@ object UserCloudSyncManager {
                                     "isActiveCycle" to (cycle?.isActive == true),
                                     "date" to swb.session.date.toString(),
                                     "title" to swb.session.title,
-                                    "notes" to swb.session.notes
+                                    "notes" to swb.session.notes,
+                                    "dailyRoutineId" to swb.session.dailyRoutineId
                                 )
+                                swb.session.dailyRoutineId?.let { drId ->
+                                    routinesById[drId]
+                                        ?.takeIf { DailyRoutineCodec.isDailyRoutine(it) }
+                                        ?.name
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { sessionMap["dailyRoutineName"] = it }
+                                }
                                 swb.session.startedAtEpochMillis?.let { sessionMap["startedAtEpochMillis"] = it }
                                 swb.session.endedAtEpochMillis?.let { sessionMap["endedAtEpochMillis"] = it }
                                 swb.session.durationSeconds?.let { sessionMap["durationSeconds"] = it }
@@ -721,6 +730,11 @@ object UserCloudSyncManager {
                                     "blocks" to swb.blocks.map { sb ->
                                         val mainExName = sb.block.mainExerciseId?.let { exercisesById[it]?.name }
                                         val routineName = sb.block.routineId?.let { routinesById[it]?.name }
+                                        val dailyRoutineName = sb.block.dailyRoutineId
+                                            ?.let { routinesById[it] }
+                                            ?.takeIf { DailyRoutineCodec.isDailyRoutine(it) }
+                                            ?.name
+                                            ?.takeIf { it.isNotBlank() }
                                         val exerciseNamesCsv = sb.block.exerciseIdsCsv.split(",")
                                             .mapNotNull { it.trim().toLongOrNull()?.let { id -> exercisesById[id]?.name } }
                                             .joinToString(",")
@@ -734,6 +748,7 @@ object UserCloudSyncManager {
                                             "scheme" to sb.block.scheme,
                                             "mainExerciseId" to sb.block.mainExerciseId,
                                             "routineId" to sb.block.routineId,
+                                            "dailyRoutineId" to sb.block.dailyRoutineId,
                                             "description" to sb.block.description,
                                             "resultText" to sb.block.resultText,
                                             "resultValue" to sb.block.resultValue,
@@ -748,6 +763,9 @@ object UserCloudSyncManager {
                                         }
                                         if (routineName != null) {
                                             blockMap["routineName"] = routineName
+                                        }
+                                        if (dailyRoutineName != null) {
+                                            blockMap["dailyRoutineName"] = dailyRoutineName
                                         }
                                         if (exerciseNamesCsv.isNotEmpty()) {
                                             blockMap["exerciseNamesCsv"] = exerciseNamesCsv
@@ -1147,8 +1165,12 @@ object UserCloudSyncManager {
                 }
 
                 // 2. Download Routines (deduplicated by namespaced dr:/ab: key, honoring MCP tombstones)
+                val remoteDailyRoutineIdToLocalId = mutableMapOf<Long, Long>()
+                val remoteBlockRoutineIdToLocalId = mutableMapOf<Long, Long>()
                 if (routList.isNotEmpty()) {
                     val deduplicatedRoutines = LinkedHashMap<String, Map<String, Any>>()
+                    val remoteDailyIdToNaturalKey = mutableMapOf<Long, String>()
+                    val remoteBlockIdToNaturalKey = mutableMapOf<Long, String>()
                     routList.forEach { rwbMap ->
                         @Suppress("UNCHECKED_CAST")
                         val rMap = rwbMap["routine"] as? Map<String, Any> ?: return@forEach
@@ -1185,6 +1207,15 @@ object UserCloudSyncManager {
                                 }
                                 .forEach { repo.deleteRoutine(it.routine) }
                             return@forEach
+                        }
+                        val remoteRoutineId = (rMap["id"] as? Number)?.toLong()
+                        if (remoteRoutineId != null) {
+                            val naturalKey = DailyRoutineCodec.routineNaturalKey(name, defaultFormat)
+                            if (isDr) {
+                                remoteDailyIdToNaturalKey[remoteRoutineId] = naturalKey
+                            } else {
+                                remoteBlockIdToNaturalKey[remoteRoutineId] = naturalKey
+                            }
                         }
                         val description = rMap["description"] as? String ?: ""
                         val mainExId = resolveLocalExerciseId(
@@ -1236,6 +1267,14 @@ object UserCloudSyncManager {
                         )
                     }
                     repo.cleanupDuplicateRoutines()
+                    val localAfterRoutineSync = repo.getAllRoutinesWithBlocksOnce()
+                    val localByNaturalKey = localAfterRoutineSync.associateBy { DailyRoutineCodec.routineNaturalKey(it) }
+                    remoteDailyIdToNaturalKey.forEach { (remoteId, nKey) ->
+                        localByNaturalKey[nKey]?.routine?.id?.let { remoteDailyRoutineIdToLocalId[remoteId] = it }
+                    }
+                    remoteBlockIdToNaturalKey.forEach { (remoteId, nKey) ->
+                        localByNaturalKey[nKey]?.routine?.id?.let { remoteBlockRoutineIdToLocalId[remoteId] = it }
+                    }
                 }
 
                 // 3. Download Cycle Goals (Deduplicate incoming, apply MCP tombstones & upsert in place by natural key)
@@ -1382,8 +1421,23 @@ object UserCloudSyncManager {
 
                     val existingSessions = repo.getAllSessionsWithBlocksOnce().toMutableList()
                     val localRoutines = repo.getAllRoutinesWithBlocksOnce()
-                    val localRoutinesById = localRoutines.associateBy { it.routine.id }
-                    val localRoutinesByLowerName = localRoutines.associateBy { it.routine.name.trim().lowercase() }
+                    val localDailyRoutines = localRoutines.filter { DailyRoutineCodec.isDailyRoutine(it) }
+                    val localDailyRoutinesById = localDailyRoutines.associateBy { it.routine.id }
+                    val localDailyRoutinesByLowerName = localDailyRoutines.associateBy { it.routine.name.trim().lowercase() }
+                    val localBlockRoutines = localRoutines.filter { !DailyRoutineCodec.isDailyRoutine(it) }
+                    val localBlockRoutinesById = localBlockRoutines.associateBy { it.routine.id }
+                    val localBlockRoutinesByLowerName = localBlockRoutines.associateBy { it.routine.name.trim().lowercase() }
+                    fun resolveLocalDailyRoutineId(rawId: Long?, rawName: String?): Long? {
+                        val cleanName = rawName?.trim()?.lowercase()
+                        if (!cleanName.isNullOrEmpty()) {
+                            localDailyRoutinesByLowerName[cleanName]?.routine?.id?.let { return it }
+                        }
+                        if (rawId != null) {
+                            remoteDailyRoutineIdToLocalId[rawId]?.let { return it }
+                            if (localDailyRoutinesById.containsKey(rawId)) return rawId
+                        }
+                        return null
+                    }
                     val incomingSessions = deduplicatedSessions.values.toList()
                     // Local session ids already paired with an incoming record during this pass, so a second
                     // distinct same-titled remote session is never collapsed onto (or overwrites) the first.
@@ -1529,6 +1583,22 @@ object UserCloudSyncManager {
                         if (existingSession != null && !hasRemoteUpdateTimestamp) return@forEachIndexed
                         val cycleId = resolveLocalCycleId(rawCycleId, rawCycleName) ?: (rawCycleId ?: 0L)
                         if (existingSession == null || hasRemoteUpdateTimestamp) {
+                            val hasRemoteSessionDrKey =
+                                sMap.containsKey("dailyRoutineId") || sMap.containsKey("dailyRoutineName")
+                            val resolvedRemoteSessionDrId = if (hasRemoteSessionDrKey) {
+                                resolveLocalDailyRoutineId(
+                                    (sMap["dailyRoutineId"] as? Number)?.toLong(),
+                                    sMap["dailyRoutineName"] as? String
+                                )
+                            } else {
+                                null
+                            }
+                            val effectiveSessionDailyRoutineId = if (hasRemoteSessionDrKey) {
+                                resolvedRemoteSessionDrId
+                            } else {
+                                existingSession?.session?.dailyRoutineId
+                            }
+
                             @Suppress("UNCHECKED_CAST")
                             val bList = swbMap["blocks"] as? List<Map<String, Any>> ?: emptyList()
                             val blockInserts = bList.mapIndexed { bIdx, bMapRaw ->
@@ -1548,13 +1618,40 @@ object UserCloudSyncManager {
                                     bMap["exerciseIdsCsv"] as? String,
                                     bMap["exerciseNamesCsv"] as? String
                                 )
+                                val rawFormat = bMap["format"] as? String ?: ""
+                                val isStandalone = rawFormat.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)
                                 val rawRoutineId = (bMap["routineId"] as? Number)?.toLong()
                                 val remoteRoutineName = (bMap["routineName"] as? String)?.trim()
                                     ?: (bMap["subBlock"] as? String)?.trim()
-                                val resolvedRoutineId = when {
-                                    rawRoutineId != null && localRoutinesById.containsKey(rawRoutineId) -> rawRoutineId
-                                    !remoteRoutineName.isNullOrBlank() -> localRoutinesByLowerName[remoteRoutineName.lowercase()]?.routine?.id
-                                    else -> null
+                                val cleanRoutineNameLower = remoteRoutineName?.takeIf { it.isNotBlank() }?.lowercase()
+                                val resolvedRoutineId = if (isStandalone) {
+                                    null
+                                } else {
+                                    when {
+                                        cleanRoutineNameLower != null ->
+                                            localBlockRoutinesByLowerName[cleanRoutineNameLower]?.routine?.id
+                                                ?: rawRoutineId?.let { remoteBlockRoutineIdToLocalId[it] }
+                                                ?: rawRoutineId?.takeIf { localBlockRoutinesById.containsKey(it) }
+                                                ?: localDailyRoutinesByLowerName[cleanRoutineNameLower]?.routine?.id
+                                                ?: rawRoutineId?.let { remoteDailyRoutineIdToLocalId[it] }
+                                        rawRoutineId != null ->
+                                            remoteBlockRoutineIdToLocalId[rawRoutineId]
+                                                ?: rawRoutineId.takeIf { localBlockRoutinesById.containsKey(it) }
+                                                ?: remoteDailyRoutineIdToLocalId[rawRoutineId]
+                                                ?: rawRoutineId.takeIf { localDailyRoutinesById.containsKey(it) }
+                                        else -> null
+                                    }
+                                }
+                                val hasRemoteBlockDrKey =
+                                    bMap.containsKey("dailyRoutineId") || bMap.containsKey("dailyRoutineName")
+                                val resolvedBlockDailyRoutineId = when {
+                                    hasRemoteBlockDrKey -> resolveLocalDailyRoutineId(
+                                        (bMap["dailyRoutineId"] as? Number)?.toLong(),
+                                        bMap["dailyRoutineName"] as? String
+                                    )
+                                    hasRemoteSessionDrKey -> effectiveSessionDailyRoutineId
+                                    else -> existingSession?.blocks?.getOrNull(bIdx)?.block?.dailyRoutineId
+                                        ?: effectiveSessionDailyRoutineId
                                 }
                                 val block = SessionBlock(
                                     id = 0,
@@ -1562,7 +1659,7 @@ object UserCloudSyncManager {
                                     position = (bMap["position"] as? Number)?.toInt() ?: bIdx,
                                     name = bMap["name"] as? String ?: "",
                                     kind = runCatching { BlockKind.valueOf(bMap["kind"] as String) }.getOrDefault(BlockKind.WEIGHTLIFTING),
-                                    format = bMap["format"] as? String ?: "",
+                                    format = rawFormat,
                                     scheme = bMap["scheme"] as? String ?: "",
                                     mainExerciseId = resolvedMainExId,
                                     routineId = resolvedRoutineId,
@@ -1573,7 +1670,8 @@ object UserCloudSyncManager {
                                     section = bMap["section"] as? String ?: "",
                                     exerciseIdsCsv = resolvedExCsv,
                                     subBlock = bMap["subBlock"] as? String ?: "",
-                                    isCompleted = isCompleted
+                                    isCompleted = isCompleted,
+                                    dailyRoutineId = resolvedBlockDailyRoutineId
                                 )
                                 @Suppress("UNCHECKED_CAST")
                                 val setList = bMapRaw["sets"] as? List<Map<String, Any>> ?: emptyList()
@@ -1607,14 +1705,15 @@ object UserCloudSyncManager {
                                     startedAtEpochMillis = remoteStartedAt,
                                     endedAtEpochMillis = remoteEndedAt,
                                     durationSeconds = remoteDuration,
-                                    timingBreakdownJson = remoteTimingJson
+                                    timingBreakdownJson = remoteTimingJson,
+                                    dailyRoutineId = effectiveSessionDailyRoutineId
                                 )
                                 val savedId = repo.saveSession(newSession, blockInserts)
                                 claimedLocalSessionIds.add(savedId)
                                 repo.sessionById(savedId)?.let { existingSessions.add(it) }
                                     ?: existingSessions.add(SessionWithBlocks(newSession.copy(id = savedId), emptyList()))
                             } else {
-                                // Remote edits (e.g. MCP) that omit timing must never wipe local timing.
+                                // Remote edits (e.g. MCP) that omit timing or dailyRoutineId must never wipe local values.
                                 val updatedSession = existingSession.session.copy(
                                     cycleId = cycleId,
                                     title = title,
@@ -1622,7 +1721,8 @@ object UserCloudSyncManager {
                                     startedAtEpochMillis = remoteStartedAt ?: existingSession.session.startedAtEpochMillis,
                                     endedAtEpochMillis = remoteEndedAt ?: existingSession.session.endedAtEpochMillis,
                                     durationSeconds = remoteDuration ?: existingSession.session.durationSeconds,
-                                    timingBreakdownJson = remoteTimingJson ?: existingSession.session.timingBreakdownJson
+                                    timingBreakdownJson = remoteTimingJson ?: existingSession.session.timingBreakdownJson,
+                                    dailyRoutineId = effectiveSessionDailyRoutineId
                                 )
                                 repo.updateSession(updatedSession, blockInserts)
                                 repo.sessionById(updatedSession.id)?.let { existingSessions[existingIndex] = it }

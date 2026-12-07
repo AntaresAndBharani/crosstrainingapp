@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion11() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion12() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 11", Regex("""version\s*=\s*11""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 12", Regex("""version\s*=\s*12""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -192,5 +192,22 @@ class RoomSchemaExportTest {
         assertTrue("Schema 11.json must contain endedAtEpochMillis in sessions", content11.contains("\"columnName\": \"endedAtEpochMillis\""))
         assertTrue("Schema 11.json must contain durationSeconds in sessions", content11.contains("\"columnName\": \"durationSeconds\""))
         assertTrue("Schema 11.json must contain timingBreakdownJson in sessions", content11.contains("\"columnName\": \"timingBreakdownJson\""))
+
+        // Now verify 12.json
+        val candidatePaths12 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/12.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/12.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/12.json")
+        )
+        val schemaFile12 = candidatePaths12.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 12.json must exist in schemas directory", schemaFile12)
+
+        val content12 = schemaFile12!!.readText()
+        assertTrue("Schema 12.json must have formatVersion 1", content12.contains("\"formatVersion\": 1"))
+        assertTrue("Schema 12.json must specify database version 12", content12.contains("\"version\": 12"))
+        assertTrue("Schema 12.json must contain identityHash", content12.contains("\"identityHash\":"))
+        assertTrue("Schema 12.json must contain dailyRoutineId columns", content12.contains("\"columnName\": \"dailyRoutineId\""))
+        assertTrue("Schema 12.json must contain index_sessions_dailyRoutineId", content12.contains("\"name\": \"index_sessions_dailyRoutineId\""))
+        assertTrue("Schema 12.json must contain index_session_blocks_dailyRoutineId", content12.contains("\"name\": \"index_session_blocks_dailyRoutineId\""))
     }
 }

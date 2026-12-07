@@ -223,7 +223,7 @@ class DailyRoutineCodecTest {
             )
         )
         val s1 = SessionWithBlocks(
-            session = Session(id = 1L, cycleId = 1L, date = LocalDate.of(2026, 11, 10), title = "Standalone"),
+            session = Session(id = 1L, cycleId = 1L, date = LocalDate.of(2026, 11, 10), title = "Monday Full Session"),
             blocks = listOf(
                 BlockWithSets(
                     block = SessionBlock(
@@ -408,7 +408,7 @@ class DailyRoutineCodecTest {
         val d1 = LocalDate.of(2026, 11, 10)
         val d2 = LocalDate.of(2026, 11, 14)
         val s1 = SessionWithBlocks(
-            session = Session(id = 1L, cycleId = 1L, date = d1, title = "Day 1"),
+            session = Session(id = 1L, cycleId = 1L, date = d1, title = "Mixed Engine"),
             blocks = listOf(
                 BlockWithSets(
                     block = SessionBlock(
@@ -434,7 +434,7 @@ class DailyRoutineCodecTest {
             )
         )
         val s2 = SessionWithBlocks(
-            session = Session(id = 2L, cycleId = 1L, date = d2, title = "Day 2"),
+            session = Session(id = 2L, cycleId = 1L, date = d2, title = "Mixed Engine"),
             blocks = listOf(
                 BlockWithSets(
                     block = SessionBlock(
@@ -489,5 +489,255 @@ class DailyRoutineCodecTest {
         assertEquals(20.0, summaries[1].lastTop!!, 0.001)
         assertEquals(5.0, summaries[1].topDelta!!, 0.001)
         assertEquals(ConstituentTrendDirection.UP, summaries[1].trendDirection)
+    }
+
+    @Test
+    fun `computeDailyRoutineProgress isolates same exercise across routines and ad-hoc workouts while keeping all-time PR badges`() {
+        val routineA = DailyRoutine(
+            id = 101L,
+            title = "Routine A",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(snatchComplexBlock.id, snatchComplexBlock.title, snatchComplexBlock),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "5x5", emptyList(), backSquat)
+            )
+        )
+        val routineB = DailyRoutine(
+            id = 102L,
+            title = "Routine B",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(snatchComplexBlock.id, snatchComplexBlock.title, snatchComplexBlock),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "5x5", emptyList(), backSquat)
+            )
+        )
+
+        val d1 = LocalDate.of(2026, 11, 1)
+        val d2 = LocalDate.of(2026, 11, 5)
+        val d3 = LocalDate.of(2026, 11, 8)
+        val d4 = LocalDate.of(2026, 11, 10)
+
+        val sessions = listOf(
+            SessionWithBlocks(
+                session = Session(id = 1L, cycleId = 1L, date = d1, title = "Routine A", dailyRoutineId = 101L),
+                blocks = listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 11L, sessionId = 1L, position = 0, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title, dailyRoutineId = 101L),
+                        listOf(BlockSet(blockId = 11L, position = 0, reps = 2, weight = 40.0))
+                    ),
+                    BlockWithSets(
+                        SessionBlock(id = 12L, sessionId = 1L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 101L),
+                        listOf(BlockSet(blockId = 12L, position = 0, reps = 5, weight = 100.0))
+                    )
+                )
+            ),
+            SessionWithBlocks(
+                session = Session(id = 2L, cycleId = 1L, date = d2, title = "Routine B", dailyRoutineId = 102L),
+                blocks = listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 21L, sessionId = 2L, position = 0, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title, dailyRoutineId = 102L),
+                        listOf(BlockSet(blockId = 21L, position = 0, reps = 2, weight = 75.0))
+                    ),
+                    BlockWithSets(
+                        SessionBlock(id = 22L, sessionId = 2L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 102L),
+                        listOf(BlockSet(blockId = 22L, position = 0, reps = 5, weight = 150.0))
+                    )
+                )
+            ),
+            SessionWithBlocks(
+                session = Session(id = 3L, cycleId = 1L, date = d3, title = "Custom Workout", dailyRoutineId = null),
+                blocks = listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 31L, sessionId = 3L, position = 0, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title),
+                        listOf(BlockSet(blockId = 31L, position = 0, reps = 1, weight = 85.0))
+                    ),
+                    BlockWithSets(
+                        SessionBlock(id = 32L, sessionId = 3L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id),
+                        listOf(BlockSet(blockId = 32L, position = 0, reps = 1, weight = 180.0))
+                    )
+                )
+            ),
+            SessionWithBlocks(
+                session = Session(id = 4L, cycleId = 1L, date = d4, title = "Routine A", dailyRoutineId = 101L),
+                blocks = listOf(
+                    BlockWithSets(
+                        SessionBlock(id = 41L, sessionId = 4L, position = 0, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title, dailyRoutineId = 101L),
+                        listOf(BlockSet(blockId = 41L, position = 0, reps = 2, weight = 45.0))
+                    ),
+                    BlockWithSets(
+                        SessionBlock(id = 42L, sessionId = 4L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 101L),
+                        listOf(BlockSet(blockId = 42L, position = 0, reps = 5, weight = 105.0))
+                    )
+                )
+            )
+        )
+        val repMaxes = listOf(
+            RepMax(id = 1L, exerciseId = snatch.id, reps = 1, weight = 85.0, date = d3, sessionId = 3L),
+            RepMax(id = 2L, exerciseId = backSquat.id, reps = 1, weight = 180.0, date = d3, sessionId = 3L)
+        )
+
+        val progressA = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routineA,
+            sessions = sessions,
+            repMaxes = repMaxes,
+            exercises = listOf(snatch, backSquat),
+            weightUnit = "kg"
+        )
+        assertEquals(2, progressA.size)
+        // Routine A saw 40 -> 45 on snatch complex (75 and 85 ignored for trends/top, global 1RM PR preserved)
+        assertEquals(2, progressA[0].dayPerformances.size)
+        assertEquals(45.0, progressA[0].lastTop!!, 0.001)
+        assertEquals(45.0, progressA[0].allTimeTop!!, 0.001)
+        assertEquals(5.0, progressA[0].topDelta!!, 0.001)
+        assertTrue(progressA[0].bestPrBadges.any { it.contains("1RM Snatch: 85 kg") })
+
+        // Routine A saw 100 -> 105 on squat standalone (150 and 180 ignored, global 1RM PR preserved)
+        assertEquals(2, progressA[1].dayPerformances.size)
+        assertEquals(105.0, progressA[1].lastTop!!, 0.001)
+        assertEquals(105.0, progressA[1].allTimeTop!!, 0.001)
+        assertEquals(5.0, progressA[1].topDelta!!, 0.001)
+        assertTrue(progressA[1].bestPrBadges.any { it.contains("1RM Back Squat: 180 kg") })
+
+        val progressB = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routineB,
+            sessions = sessions,
+            repMaxes = repMaxes,
+            exercises = listOf(snatch, backSquat),
+            weightUnit = "kg"
+        )
+        assertEquals(1, progressB[0].dayPerformances.size)
+        assertEquals(75.0, progressB[0].lastTop!!, 0.001)
+        assertEquals(1, progressB[1].dayPerformances.size)
+        assertEquals(150.0, progressB[1].lastTop!!, 0.001)
+    }
+
+    @Test
+    fun `computeDailyRoutineProgress isolates complex role from standalone exercise role within same Daily Routine`() {
+        val squatComplex = AvailableBlock(
+            id = 88L,
+            title = "Front Squat Wave",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(backSquat.id, backSquat.name, true)),
+            trackedPrs = emptyList()
+        )
+        val routineWithBoth = DailyRoutine(
+            id = 201L,
+            title = "Quad Focus",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(squatComplex.id, squatComplex.title, squatComplex),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Backoff", emptyList(), backSquat)
+            )
+        )
+        // Session logs ONLY the complex block (does NOT log standalone Back Squat)
+        val complexOnlySession = SessionWithBlocks(
+            session = Session(id = 10L, cycleId = 1L, date = LocalDate.of(2026, 12, 1), title = "Quad Focus", dailyRoutineId = 201L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(
+                        id = 101L, sessionId = 10L, position = 0, name = "Back Squat",
+                        kind = BlockKind.COMPLEX, format = "", mainExerciseId = backSquat.id,
+                        routineId = squatComplex.id, subBlock = squatComplex.title, dailyRoutineId = 201L
+                    ),
+                    listOf(BlockSet(blockId = 101L, position = 0, reps = 3, weight = 135.0))
+                )
+            )
+        )
+        val progressComplexLogged = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routineWithBoth,
+            sessions = listOf(complexOnlySession),
+            repMaxes = emptyList(),
+            exercises = listOf(backSquat),
+            weightUnit = "kg"
+        )
+        assertEquals(1, progressComplexLogged[0].dayPerformances.size)
+        assertEquals(135.0, progressComplexLogged[0].lastTop!!, 0.001)
+        assertEquals(0, progressComplexLogged[1].dayPerformances.size)
+        assertNull(progressComplexLogged[1].lastTop)
+
+        // Session logs ONLY standalone Back Squat (does NOT log complex block)
+        val standaloneOnlySession = SessionWithBlocks(
+            session = Session(id = 11L, cycleId = 1L, date = LocalDate.of(2026, 12, 2), title = "Quad Focus", dailyRoutineId = 201L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(
+                        id = 111L, sessionId = 11L, position = 0, name = "Back Squat",
+                        kind = BlockKind.STRENGTH, format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                        mainExerciseId = backSquat.id, dailyRoutineId = 201L
+                    ),
+                    listOf(BlockSet(blockId = 111L, position = 0, reps = 8, weight = 90.0))
+                )
+            )
+        )
+        val progressStandaloneLogged = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routineWithBoth,
+            sessions = listOf(standaloneOnlySession),
+            repMaxes = emptyList(),
+            exercises = listOf(backSquat),
+            weightUnit = "kg"
+        )
+        assertEquals(0, progressStandaloneLogged[0].dayPerformances.size)
+        assertNull(progressStandaloneLogged[0].lastTop)
+        assertEquals(1, progressStandaloneLogged[1].dayPerformances.size)
+        assertEquals(90.0, progressStandaloneLogged[1].lastTop!!, 0.001)
+    }
+
+    @Test
+    fun `computeDailyRoutineProgress pairs duplicate item slots independently via occurrenceIndex and preserves explicit dailyRoutineId across renames`() {
+        val routine = DailyRoutine(
+            id = 301L,
+            title = "Double Wave Renamed",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(snatchComplexBlock.id, snatchComplexBlock.title, snatchComplexBlock),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Heavy", emptyList(), backSquat),
+                DailyRoutineItem.BlockRef(snatchComplexBlock.id, snatchComplexBlock.title, snatchComplexBlock),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Backoff", emptyList(), backSquat)
+            )
+        )
+        val renamedSession = SessionWithBlocks(
+            session = Session(id = 50L, cycleId = 1L, date = LocalDate.of(2026, 12, 4), title = "Hotel Workout", dailyRoutineId = 301L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 501L, sessionId = 50L, position = 0, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title, dailyRoutineId = 301L),
+                    listOf(BlockSet(blockId = 501L, position = 0, reps = 2, weight = 60.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 502L, sessionId = 50L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 301L),
+                    listOf(BlockSet(blockId = 502L, position = 0, reps = 3, weight = 140.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 503L, sessionId = 50L, position = 2, name = "Snatch", mainExerciseId = snatch.id, routineId = snatchComplexBlock.id, subBlock = snatchComplexBlock.title, dailyRoutineId = 301L),
+                    listOf(BlockSet(blockId = 503L, position = 0, reps = 2, weight = 45.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 504L, sessionId = 50L, position = 3, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 301L),
+                    listOf(BlockSet(blockId = 504L, position = 0, reps = 8, weight = 100.0))
+                )
+            )
+        )
+        val unlinkedOtherSession = SessionWithBlocks(
+            session = Session(id = 51L, cycleId = 1L, date = LocalDate.of(2026, 12, 5), title = "Different Routine", dailyRoutineId = null),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 511L, sessionId = 51L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id),
+                    listOf(BlockSet(blockId = 511L, position = 0, reps = 1, weight = 200.0))
+                )
+            )
+        )
+
+        val summaries = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routine,
+            sessions = listOf(renamedSession, unlinkedOtherSession),
+            repMaxes = emptyList(),
+            exercises = listOf(snatch, backSquat),
+            weightUnit = "kg"
+        )
+        assertEquals(4, summaries.size)
+        assertEquals(60.0, summaries[0].lastTop!!, 0.001)
+        assertEquals(140.0, summaries[1].lastTop!!, 0.001)
+        assertEquals(45.0, summaries[2].lastTop!!, 0.001)
+        assertEquals(100.0, summaries[3].lastTop!!, 0.001)
+        assertEquals("4 Dec", DailyRoutineCodec.resolveLastDailyRoutineSessionDate(routine, listOf(renamedSession, unlinkedOtherSession)))
     }
 }

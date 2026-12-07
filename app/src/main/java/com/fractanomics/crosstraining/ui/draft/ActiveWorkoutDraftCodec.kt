@@ -115,6 +115,8 @@ object ActiveWorkoutDraftCodec {
         writeKVRaw(sb, "exerciseSections") {
             writeArray(sb, b.exerciseSections) { writeExerciseSection(sb, it) }
         }
+        writeKVRaw(sb, "sourceDailyRoutineId") { writeNullableLong(sb, b.sourceDailyRoutineId) }
+        writeKV(sb, "sourceDailyRoutineTitle", b.sourceDailyRoutineTitle)
         sb.append('}')
     }
 
@@ -230,6 +232,7 @@ object ActiveWorkoutDraftCodec {
         writeKV(sb, "exerciseIdsCsv", blk.exerciseIdsCsv)
         writeKV(sb, "subBlock", blk.subBlock)
         writeKVBool(sb, "isCompleted", blk.isCompleted)
+        writeKVRaw(sb, "dailyRoutineId") { writeNullableLong(sb, blk.dailyRoutineId) }
         writeKVRaw(sb, "sets") {
             writeArray(sb, blk.sets) { st ->
                 sb.append('{')
@@ -430,7 +433,9 @@ object ActiveWorkoutDraftCodec {
             customWeightOverrideFlags = customFlags,
             explicitlyAppliedPrKeys = explicitFlags,
             sourceRoutineItem = routineItem,
-            exerciseSections = sections
+            exerciseSections = sections,
+            sourceDailyRoutineId = (m["sourceDailyRoutineId"] as? Number)?.toLong(),
+            sourceDailyRoutineTitle = m["sourceDailyRoutineTitle"] as? String ?: ""
         )
     }
 
@@ -538,6 +543,7 @@ object ActiveWorkoutDraftCodec {
             exerciseIdsCsv = m["exerciseIdsCsv"] as? String ?: "",
             subBlock = m["subBlock"] as? String ?: "",
             isCompleted = m["isCompleted"] as? Boolean ?: true,
+            dailyRoutineId = (m["dailyRoutineId"] as? Number)?.toLong(),
             sets = sets
         )
     }

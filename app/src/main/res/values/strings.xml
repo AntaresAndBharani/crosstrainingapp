@@ -14,6 +14,8 @@
     <string name="complex_action_add_set">Add Set</string>
     <string name="complex_relink_all">Re-link all to %1$s %2$s</string>
     <string name="complex_prefilled_from">Pre-filled from last (%1$s)</string>
+    <string name="complex_prefilled_from_routine">Pre-filled from last in %1$s (%2$s)</string>
+    <string name="complex_first_time_in_routine">First time in %1$s</string>
     <string name="complex_all_skipped_hint">All movements skipped in Set %1$d — tap any exercise to re-enable or remove set.</string>
     <string name="complex_applied_shared_weight">Applied %1$s %2$s to all active exercises in Set %3$d</string>
     <string name="complex_set_removed">Set %1$d removed</string>

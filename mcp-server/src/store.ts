@@ -154,6 +154,8 @@ export interface SessionBlockEntryRecord {
     exerciseIdsCsv?: string;
     exerciseNamesCsv?: string;
     isCompleted: boolean;
+    dailyRoutineId?: number | null;
+    dailyRoutineName?: string | null;
   };
   sets: SessionSetRecord[];
   topWeightKg?: number | null;
@@ -188,6 +190,35 @@ export function pickSessionTiming(
   if (session.endedAtEpochMillis !== undefined) out.endedAtEpochMillis = session.endedAtEpochMillis;
   if (session.durationSeconds !== undefined) out.durationSeconds = session.durationSeconds;
   if (session.timingBreakdownJson !== undefined) out.timingBreakdownJson = session.timingBreakdownJson;
+  return out;
+}
+
+/**
+ * Resolves explicit vs preserved Daily Routine attribution so omitted routine fields keep
+ * existing session attribution intact while explicit `null` unlinks it.
+ */
+export function pickSessionRoutineAttribution(
+  existingSession?: Partial<SessionWithBlocksRecord["session"]> | null,
+  explicitRoutineId?: number | null,
+  explicitRoutineName?: string | null
+): Pick<SessionWithBlocksRecord["session"], "dailyRoutineId" | "dailyRoutineName"> {
+  if (explicitRoutineId === null) {
+    return { dailyRoutineId: null, dailyRoutineName: null };
+  }
+  if (explicitRoutineId !== undefined) {
+    return {
+      dailyRoutineId: explicitRoutineId,
+      dailyRoutineName: explicitRoutineName ?? null,
+    };
+  }
+  if (!existingSession) return {};
+  const out: Pick<SessionWithBlocksRecord["session"], "dailyRoutineId" | "dailyRoutineName"> = {};
+  if (existingSession.dailyRoutineId !== undefined) {
+    out.dailyRoutineId = existingSession.dailyRoutineId;
+  }
+  if (existingSession.dailyRoutineName !== undefined) {
+    out.dailyRoutineName = existingSession.dailyRoutineName;
+  }
   return out;
 }
 
@@ -262,6 +293,8 @@ export interface SessionWithBlocksRecord {
     durationSeconds?: number | null;
     timingBreakdownJson?: string | null;
     timingBreakdown?: SessionTimingBreakdown | null;
+    dailyRoutineId?: number | null;
+    dailyRoutineName?: string | null;
     bodyWeightKg?: number | null;
     bodyWeightDate?: string | null;
     isBodyWeightEstimated?: boolean;
@@ -424,6 +457,8 @@ export interface LogBlockSessionInput {
   blockTitle?: string;
   block_title?: string;
   cycleId?: number;
+  daily_routine_id?: number | null;
+  dailyRoutineId?: number | null;
   notes?: string;
   shared_set_weights_kg?: number[];
   exercise_targets?: Array<{
@@ -644,6 +679,215 @@ export interface DailyRoutineConstituentProgressRecord {
   lastVolumePercentBw?: number | null;
   topPercentBwDelta?: number | null;
   bodyWeightCoverage?: string | null;
+  exercises?: Array<{
+    exerciseId: number | null;
+    exerciseName: string;
+    unit: "kg" | "reps" | "cal" | "s" | "m";
+    sessionCount: number;
+    allTimeTop: number | null;
+    lastTop: number | null;
+    lastTopDate: string | null;
+  }>;
+}
+
+function isStandaloneExerciseBlockRecord(
+  block: SessionBlockEntryRecord["block"]
+): boolean {
+  const fmt = (block.format ?? "").trim().toUpperCase();
+  if (fmt === STANDALONE_EXERCISE_SESSION_FORMAT) return true;
+  if (block.routineId != null || (block.subBlock ?? "").trim().length > 0) return false;
+  const kind = (block.kind ?? "").trim().toUpperCase();
+  return kind !== "COMPLEX" && kind !== "SUPERSET";
+}
+
+function blockMatchesComplexRecord(
+  block: SessionBlockEntryRecord["block"],
+  complexId: number | null,
+  complexTitle: string
+): boolean {
+  if ((block.format ?? "").trim().toUpperCase() === STANDALONE_EXERCISE_SESSION_FORMAT) {
+    return false;
+  }
+  if (complexId != null && block.routineId != null) {
+    return block.routineId === complexId;
+  }
+  const titleLower = complexTitle.trim().toLowerCase();
+  if (!titleLower) return false;
+  if (
+    (block.subBlock ?? "").trim().toLowerCase() === titleLower ||
+    (block.routineName ?? "").trim().toLowerCase() === titleLower
+  ) {
+    return true;
+  }
+  return (
+    block.routineId == null &&
+    !isStandaloneExerciseBlockRecord(block) &&
+    (block.name ?? "").trim().toLowerCase() === titleLower
+  );
+}
+
+function blockHasExplicitRoutineAttribution(block: SessionBlockEntryRecord["block"]): boolean {
+  return (
+    (block.dailyRoutineId !== undefined && block.dailyRoutineId !== null) ||
+    Boolean((block.dailyRoutineName ?? "").trim())
+  );
+}
+
+function blockBelongsToDailyRoutineRecord(
+  session: SessionWithBlocksRecord["session"],
+  block: SessionBlockEntryRecord["block"],
+  routine: { id: number; title: string },
+  sessionHasAnyExplicitBlockRoutine: boolean
+): boolean {
+  const routineTitleLower = routine.title.trim().toLowerCase();
+  if (block.dailyRoutineId !== undefined && block.dailyRoutineId !== null) {
+    return routine.id > 0 && block.dailyRoutineId === routine.id;
+  }
+  const blockDrNameLower = (block.dailyRoutineName ?? "").trim().toLowerCase();
+  if (blockDrNameLower) {
+    return routineTitleLower.length > 0 && blockDrNameLower === routineTitleLower;
+  }
+  if (session.dailyRoutineId !== undefined && session.dailyRoutineId !== null) {
+    return routine.id > 0 && session.dailyRoutineId === routine.id;
+  }
+  const sessionDrNameLower = (session.dailyRoutineName ?? "").trim().toLowerCase();
+  if (sessionDrNameLower) {
+    return routineTitleLower.length > 0 && sessionDrNameLower === routineTitleLower;
+  }
+  if (sessionHasAnyExplicitBlockRoutine) {
+    return false;
+  }
+  const titleMatch =
+    routineTitleLower.length > 0 &&
+    (session.title ?? "").trim().toLowerCase() === routineTitleLower;
+  const legacyDirectId = routine.id > 0 && block.routineId === routine.id;
+  return titleMatch || legacyDirectId;
+}
+
+function sessionBelongsToDailyRoutineRecord(
+  sw: SessionWithBlocksRecord,
+  routine: { id: number; title: string }
+): boolean {
+  const blocks = sw.blocks ?? [];
+  const routineTitleLower = routine.title.trim().toLowerCase();
+  const blockMatchesExplicit = (b: SessionBlockEntryRecord["block"]): boolean => {
+    if (b.dailyRoutineId !== undefined && b.dailyRoutineId !== null) {
+      return routine.id > 0 && b.dailyRoutineId === routine.id;
+    }
+    const bName = (b.dailyRoutineName ?? "").trim().toLowerCase();
+    return Boolean(bName) && routineTitleLower.length > 0 && bName === routineTitleLower;
+  };
+  const sessionHasExplicitBlock = blocks.some((b) => blockHasExplicitRoutineAttribution(b.block));
+  if (sw.session.dailyRoutineId !== undefined && sw.session.dailyRoutineId !== null) {
+    return (
+      routine.id > 0 &&
+      (sw.session.dailyRoutineId === routine.id || blocks.some((b) => blockMatchesExplicit(b.block)))
+    );
+  }
+  const sessionDrNameLower = (sw.session.dailyRoutineName ?? "").trim().toLowerCase();
+  if (sessionDrNameLower) {
+    return (
+      (routineTitleLower.length > 0 && sessionDrNameLower === routineTitleLower) ||
+      blocks.some((b) => blockMatchesExplicit(b.block))
+    );
+  }
+  if (sessionHasExplicitBlock) {
+    return blocks.some((b) => blockMatchesExplicit(b.block));
+  }
+  const titleMatch =
+    routineTitleLower.length > 0 &&
+    (sw.session.title ?? "").trim().toLowerCase() === routineTitleLower;
+  const legacyDirectId =
+    routine.id > 0 && blocks.some((b) => b.block.routineId === routine.id);
+  return titleMatch || legacyDirectId;
+}
+
+function computeDailyRoutineItemSlotOccurrences(
+  items: DailyRoutineItemRecord[]
+): Array<{ occurrenceIndex: number; totalOccurrences: number }> {
+  const keys = items.map((it) => {
+    if (it.itemType === "COMPLEX") {
+      const cid = it.complexId ?? it.blockId;
+      return cid && cid > 0
+        ? `B:id:${cid}`
+        : `B:title:${(it.complexTitle ?? it.blockTitle ?? "").trim().toLowerCase()}`;
+    }
+    return it.exerciseId && it.exerciseId > 0
+      ? `E:id:${it.exerciseId}`
+      : `E:name:${(it.exerciseName ?? "").trim().toLowerCase()}`;
+  });
+  const totals = new Map<string, number>();
+  for (const k of keys) totals.set(k, (totals.get(k) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return keys.map((k) => {
+    const occ = seen.get(k) ?? 0;
+    seen.set(k, occ + 1);
+    return { occurrenceIndex: occ, totalOccurrences: totals.get(k) ?? 1 };
+  });
+}
+
+function clusterMatchingComplexBlocksRecord(
+  orderedBlocks: SessionBlockEntryRecord[],
+  predicate: (entry: SessionBlockEntryRecord) => boolean
+): SessionBlockEntryRecord[][] {
+  const sorted = [...orderedBlocks].sort(
+    (a, b) => (Number(a.block.position) || 0) - (Number(b.block.position) || 0)
+  );
+  const clusters: SessionBlockEntryRecord[][] = [];
+  let current: SessionBlockEntryRecord[] = [];
+  const currentClusterExKeys = new Set<string>();
+  let prevSubLower: string | null = null;
+  let prevDrId: number | null | undefined = undefined;
+  let prevPos: number | null = null;
+
+  for (const entry of sorted) {
+    if (!predicate(entry)) {
+      if (current.length > 0) {
+        clusters.push(current);
+        current = [];
+        currentClusterExKeys.clear();
+        prevSubLower = null;
+        prevDrId = undefined;
+        prevPos = null;
+      }
+      continue;
+    }
+    const subLower = (entry.block.subBlock ?? "").trim().toLowerCase();
+    const pos = Number(entry.block.position) || 0;
+    const csvIds = (entry.block.exerciseIdsCsv ?? "")
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    const exId =
+      entry.block.mainExerciseId != null && entry.block.mainExerciseId > 0
+        ? entry.block.mainExerciseId
+        : csvIds.length === 1
+          ? csvIds[0]
+          : null;
+    const exKey =
+      exId != null && exId > 0
+        ? `id:${exId}`
+        : `name:${((entry.block.mainExerciseName ?? "").trim() || (entry.block.name ?? "").trim()).toLowerCase()}`;
+    const sameGroup =
+      current.length > 0 &&
+      prevSubLower === subLower &&
+      prevDrId === entry.block.dailyRoutineId &&
+      prevPos !== null &&
+      pos === prevPos + 1 &&
+      !currentClusterExKeys.has(exKey);
+    if (current.length > 0 && !sameGroup) {
+      clusters.push(current);
+      current = [];
+      currentClusterExKeys.clear();
+    }
+    current.push(entry);
+    currentClusterExKeys.add(exKey);
+    prevSubLower = subLower;
+    prevDrId = entry.block.dailyRoutineId;
+    prevPos = pos;
+  }
+  if (current.length > 0) clusters.push(current);
+  return clusters;
 }
 
 export interface WeightEntryRecord {
@@ -2038,16 +2282,10 @@ export class WorkoutDomainService {
 
     let lastSession: AvailableBlockLastSessionRecord | null = null;
     if (includeLastSession && sortedSessions.length > 0) {
-      const targetTitleLower = rwb.routine.name.trim().toLowerCase();
       for (const s of sortedSessions) {
-        const matchingBlocks = (s.blocks ?? []).filter((entry) => {
-          const blk = entry.block;
-          return (
-            blk.routineId === rwb.routine.id ||
-            (blk.routineName ?? "").trim().toLowerCase() === targetTitleLower ||
-            (blk.subBlock ?? "").trim().toLowerCase() === targetTitleLower
-          );
-        });
+        const matchingBlocks = (s.blocks ?? []).filter((entry) =>
+          blockMatchesComplexRecord(entry.block, rwb.routine.id, rwb.routine.name)
+        );
         if (matchingBlocks.length === 0) continue;
 
         const exerciseWeights: Record<string, number[]> = {};
@@ -2874,6 +3112,35 @@ export class WorkoutDomainService {
         const sessionId =
           existingSessionIdx >= 0 ? sessions[existingSessionIdx].session.id : maxSessionId + 1;
         const now = Date.now();
+        const explicitDrId =
+          input.daily_routine_id !== undefined
+            ? input.daily_routine_id
+            : input.dailyRoutineId;
+        let explicitDrName: string | null | undefined = undefined;
+        if (explicitDrId !== undefined && explicitDrId !== null) {
+          const matchedDr = routines.find(
+            (r) =>
+              !isDeletedTombstone(r.routine?.deletedAtMillis) &&
+              isDailyRoutineFormat(r.routine?.defaultFormat) &&
+              r.routine.id === explicitDrId
+          );
+          if (!matchedDr) {
+            throw new Error(`Daily Routine not found (${explicitDrId}).`);
+          }
+          explicitDrName = matchedDr.routine.name;
+        }
+        const sessionAttr = pickSessionRoutineAttribution(
+          existingSessionIdx >= 0 ? sessions[existingSessionIdx]?.session : undefined,
+          explicitDrId,
+          explicitDrName
+        );
+        const blockAttr =
+          sessionAttr.dailyRoutineId !== undefined
+            ? {
+                dailyRoutineId: sessionAttr.dailyRoutineId,
+                dailyRoutineName: sessionAttr.dailyRoutineName ?? null,
+              }
+            : {};
 
         const blocks: SessionBlockEntryRecord[] = resolvedMovementLogs.map((log, bIdx) => {
           const ex = exerciseMap.get(log.exerciseName.trim().toLowerCase()) ?? null;
@@ -2910,6 +3177,7 @@ export class WorkoutDomainService {
               exerciseIdsCsv: ex ? String(ex.id) : "",
               exerciseNamesCsv: ex ? ex.name : log.exerciseName.trim(),
               isCompleted: true,
+              ...blockAttr,
             },
             sets,
           };
@@ -2927,6 +3195,7 @@ export class WorkoutDomainService {
             updatedAtMillis: now,
             deletedAtMillis: null,
             ...pickSessionTiming(sessions[existingSessionIdx]?.session),
+            ...sessionAttr,
           },
           blocks,
         };
@@ -3472,6 +3741,19 @@ export class WorkoutDomainService {
                 priorNotes: priorMatchingBlock?.block.notes ?? "",
               });
 
+              const priorDrId =
+                priorMatchingBlock?.block.dailyRoutineId !== undefined
+                  ? priorMatchingBlock.block.dailyRoutineId
+                  : existingSession.session.dailyRoutineId;
+              const priorDrName =
+                priorMatchingBlock?.block.dailyRoutineName !== undefined
+                  ? priorMatchingBlock.block.dailyRoutineName
+                  : existingSession.session.dailyRoutineName;
+              const blockDrAttr =
+                priorDrId !== undefined
+                  ? { dailyRoutineId: priorDrId, dailyRoutineName: priorDrName ?? null }
+                  : {};
+
               return {
                 block: {
                   id: blockId,
@@ -3494,6 +3776,7 @@ export class WorkoutDomainService {
                   exerciseIdsCsv: ex ? String(ex.id) : "",
                   exerciseNamesCsv: ex ? ex.name : log.exerciseName.trim(),
                   isCompleted: true,
+                  ...blockDrAttr,
                 },
                 sets,
               };
@@ -3906,6 +4189,8 @@ export class WorkoutDomainService {
       notes?: string;
       cycleId?: number;
       cycleName?: string;
+      daily_routine_id?: number | null;
+      dailyRoutineId?: number | null;
       blocks: Array<{
         name: string;
         kind?: string;
@@ -3920,6 +4205,8 @@ export class WorkoutDomainService {
         section?: string;
         subBlock?: string;
         isCompleted?: boolean;
+        daily_routine_id?: number | null;
+        dailyRoutineId?: number | null;
         sets?: Array<{
           reps: number;
           weight?: number;
@@ -3934,7 +4221,7 @@ export class WorkoutDomainService {
   ): Promise<SessionWithBlocksRecord> {
     return this.runWithUserMutationLock(
       ctx,
-      ["exercises", "sessions", "cycle_goals", "rep_maxes"],
+      ["exercises", "routines", "sessions", "cycle_goals", "rep_maxes"],
       async (tx) => {
         const targetCycle = await this.resolveTargetCycleInStore(
           tx,
@@ -3952,10 +4239,39 @@ export class WorkoutDomainService {
         }
         const exerciseMap = await this.resolveExerciseMapInStore(tx, ctx, exReqs);
 
+        const explicitSessionDrId =
+          input.daily_routine_id !== undefined ? input.daily_routine_id : input.dailyRoutineId;
+        const needsRoutineLookup =
+          (explicitSessionDrId !== undefined && explicitSessionDrId !== null) ||
+          input.blocks.some((b) => {
+            const bid = b.daily_routine_id !== undefined ? b.daily_routine_id : b.dailyRoutineId;
+            return bid !== undefined && bid !== null;
+          });
+        const drById = new Map<number, string>();
+        if (needsRoutineLookup) {
+          const routines = await tx.readCollection<RoutineWithBlocksRecord>(ctx, "routines");
+          for (const r of routines) {
+            if (
+              !isDeletedTombstone(r.routine?.deletedAtMillis) &&
+              isDailyRoutineFormat(r.routine?.defaultFormat)
+            ) {
+              drById.set(r.routine.id, r.routine.name);
+            }
+          }
+        }
+        const resolveDailyRoutineName = (drId: number): string => {
+          const found = drById.get(drId);
+          if (!found) {
+            throw new Error(`Daily Routine not found (${drId}).`);
+          }
+          return found;
+        };
+
         const sessions = await tx.readCollection<SessionWithBlocksRecord>(ctx, "sessions");
         const trimmedTitle = input.title.trim();
         const existingIdx = sessions.findIndex(
           (s) =>
+            !isDeletedTombstone(s.session?.deletedAtMillis) &&
             s.session.date === input.date &&
             s.session.title.trim().toLowerCase() === trimmedTitle.toLowerCase()
         );
@@ -3966,6 +4282,23 @@ export class WorkoutDomainService {
         );
         const sessionId =
           existingIdx >= 0 ? sessions[existingIdx].session.id : maxSessionId + 1;
+
+        const sessionDrName =
+          explicitSessionDrId !== undefined && explicitSessionDrId !== null
+            ? resolveDailyRoutineName(explicitSessionDrId)
+            : undefined;
+        const sessionAttr = pickSessionRoutineAttribution(
+          existingIdx >= 0 ? sessions[existingIdx]?.session : undefined,
+          explicitSessionDrId,
+          sessionDrName
+        );
+        const defaultBlockAttr =
+          sessionAttr.dailyRoutineId !== undefined
+            ? {
+                dailyRoutineId: sessionAttr.dailyRoutineId,
+                dailyRoutineName: sessionAttr.dailyRoutineName ?? null,
+              }
+            : {};
 
         const blocks: SessionBlockEntryRecord[] = input.blocks.map((b, bIdx) => {
           const blockId = bIdx + 1;
@@ -3989,6 +4322,18 @@ export class WorkoutDomainService {
             notes: st.notes ?? "",
           }));
 
+          const explicitBlkDrId =
+            b.daily_routine_id !== undefined ? b.daily_routine_id : b.dailyRoutineId;
+          const blkDrAttr =
+            explicitBlkDrId === null
+              ? { dailyRoutineId: null, dailyRoutineName: null }
+              : explicitBlkDrId !== undefined
+                ? {
+                    dailyRoutineId: explicitBlkDrId,
+                    dailyRoutineName: resolveDailyRoutineName(explicitBlkDrId),
+                  }
+                : defaultBlockAttr;
+
           return {
             block: {
               id: blockId,
@@ -4010,6 +4355,7 @@ export class WorkoutDomainService {
               exerciseIdsCsv: extraEx.map((e) => e.id).join(","),
               exerciseNamesCsv: extraEx.map((e) => e.name).join(","),
               isCompleted: b.isCompleted ?? true,
+              ...blkDrAttr,
             },
             sets,
           };
@@ -4027,6 +4373,7 @@ export class WorkoutDomainService {
             updatedAtMillis: Date.now(),
             deletedAtMillis: null,
             ...pickSessionTiming(sessions[existingIdx]?.session),
+            ...sessionAttr,
           },
           blocks,
         };
@@ -5028,14 +5375,12 @@ export class WorkoutDomainService {
       }
     }
 
-    const routineTitleLower = rwb.routine.name.trim().toLowerCase();
-    const lastSession = sortedSessions.find((sw) => {
-      const titleMatch =
-        routineTitleLower.length > 0 &&
-        (sw.session.title ?? "").trim().toLowerCase() === routineTitleLower;
-      const idMatch = (sw.blocks ?? []).some((b) => b.block.routineId === rwb.routine.id);
-      return titleMatch || idMatch;
-    });
+    const lastSession = sortedSessions.find((sw) =>
+      sessionBelongsToDailyRoutineRecord(sw, {
+        id: rwb.routine.id,
+        title: rwb.routine.name,
+      })
+    );
 
     const dedupPrSpecs = normalizeTrackedPrSlotsSpec(
       items.flatMap((it) =>
@@ -5825,7 +6170,11 @@ export class WorkoutDomainService {
             ? sessions[existingSessionIdx].session.id
             : maxSessionId + 1;
         const now = Date.now();
-
+        const drAttr = matchedDr
+          ? { dailyRoutineId: matchedDr.routine.id, dailyRoutineName: matchedDr.routine.name }
+          : null;
+        const blockDrAttr =
+          drAttr ?? pickSessionRoutineAttribution(sessions[existingSessionIdx]?.session);
         const createdBlocks: SessionBlockEntryRecord[] = [];
         const pendingItemPrs: Array<{
           pr: { movement_name: string; rm_reps: number; weight_kg: number };
@@ -6030,6 +6379,7 @@ export class WorkoutDomainService {
                   exerciseIdsCsv: ex ? String(ex.id) : "",
                   exerciseNamesCsv: ex ? ex.name : mLog.exerciseName.trim(),
                   isCompleted: true,
+                  ...blockDrAttr,
                 },
                 sets,
               });
@@ -6113,6 +6463,7 @@ export class WorkoutDomainService {
                 exerciseIdsCsv: String(ex.id),
                 exerciseNamesCsv: ex.name,
                 isCompleted: true,
+                ...blockDrAttr,
               },
               sets,
             });
@@ -6171,6 +6522,7 @@ export class WorkoutDomainService {
             updatedAtMillis: now,
             deletedAtMillis: null,
             ...pickSessionTiming(sessions[existingSessionIdx]?.session),
+            ...blockDrAttr,
           },
           blocks: createdBlocks,
         };
@@ -6409,8 +6761,12 @@ export class WorkoutDomainService {
       (rm) => !isDeletedTombstone(rm.deletedAtMillis) && Number(rm.weight) > 0
     );
 
+    const slotOccurrences = computeDailyRoutineItemSlotOccurrences(dailyRoutine.items);
+    const routineRef = { id: dailyRoutine.id, title: dailyRoutine.title };
+
     const items: DailyRoutineConstituentProgressRecord[] = dailyRoutine.items.map(
-      (item) => {
+      (item, itemIdx) => {
+        const { occurrenceIndex, totalOccurrences } = slotOccurrences[itemIdx];
         const isComplex = item.itemType === "COMPLEX";
         const resolvedComplexId = item.complexId ?? item.blockId;
         const itemTitle = isComplex
@@ -6429,6 +6785,10 @@ export class WorkoutDomainService {
           hasAnyPositiveWeight: boolean;
           lastMetricBlock: SessionBlockEntryRecord | null;
         }> = [];
+        const matchedBlockEntries: Array<{
+          date: string;
+          entry: SessionBlockEntryRecord;
+        }> = [];
 
         const ascSessions = [...activeSessions].reverse();
         let anyPositiveWeightAllSessions = false;
@@ -6436,34 +6796,50 @@ export class WorkoutDomainService {
         let lastValuesKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
 
         for (const sw of ascSessions) {
-          const matchingBlocks = (sw.blocks ?? []).filter((entry) => {
+          const sessionHasExplicitBlock = (sw.blocks ?? []).some((b) =>
+            blockHasExplicitRoutineAttribution(b.block)
+          );
+          const orderedBlocks = [...(sw.blocks ?? [])].sort(
+            (a, b) => (Number(a.block?.position) || 0) - (Number(b.block?.position) || 0)
+          );
+          const rawPredicate = (entry: SessionBlockEntryRecord): boolean => {
             const blk = entry.block;
-            if (isComplex) {
-              if (
-                (blk.format ?? "").trim().toUpperCase() ===
-                STANDALONE_EXERCISE_SESSION_FORMAT
-              ) {
-                return false;
-              }
-              if (resolvedComplexId && blk.routineId === resolvedComplexId) return true;
-              const tLower = itemTitle.trim().toLowerCase();
-              return (
-                (blk.subBlock ?? "").trim().toLowerCase() === tLower ||
-                blk.name.trim().toLowerCase() === tLower
-              );
-            } else {
-              const exId = item.exerciseId ?? 0;
-              if (exId > 0 && blk.mainExerciseId === exId) return true;
-              const csvIds = (blk.exerciseIdsCsv ?? "")
-                .split(",")
-                .map((s) => Number.parseInt(s.trim(), 10))
-                .filter((n) => Number.isFinite(n) && n > 0);
-              if (exId > 0 && blk.mainExerciseId == null && csvIds.length === 1 && csvIds[0] === exId) {
-                return true;
-              }
-              return blk.name.trim().toLowerCase() === itemTitle.trim().toLowerCase();
+            if (!blockBelongsToDailyRoutineRecord(sw.session, blk, routineRef, sessionHasExplicitBlock)) {
+              return false;
             }
-          });
+            if (isComplex) {
+              return blockMatchesComplexRecord(blk, resolvedComplexId ?? null, itemTitle);
+            }
+            if (!isStandaloneExerciseBlockRecord(blk)) {
+              return false;
+            }
+            const exId = item.exerciseId ?? 0;
+            if (exId > 0 && blk.mainExerciseId === exId) return true;
+            const csvIds = (blk.exerciseIdsCsv ?? "")
+              .split(",")
+              .map((s) => Number.parseInt(s.trim(), 10))
+              .filter((n) => Number.isFinite(n) && n > 0);
+            if (exId > 0 && blk.mainExerciseId == null && csvIds.length === 1 && csvIds[0] === exId) {
+              return true;
+            }
+            const cleanBlkName = (blk.name ?? "").trim();
+            const cleanItemTitle = itemTitle.trim();
+            return (
+              cleanBlkName.length > 0 &&
+              cleanBlkName.toLowerCase() === cleanItemTitle.toLowerCase() &&
+              (blk.mainExerciseId == null || (exId > 0 && blk.mainExerciseId === exId))
+            );
+          };
+
+          const matchingBlocks =
+            totalOccurrences > 1
+              ? isComplex
+                ? clusterMatchingComplexBlocksRecord(orderedBlocks, rawPredicate)[occurrenceIndex] ?? []
+                : (() => {
+                    const allMatched = orderedBlocks.filter(rawPredicate);
+                    return allMatched[occurrenceIndex] ? [allMatched[occurrenceIndex]] : [];
+                  })()
+              : orderedBlocks.filter(rawPredicate);
 
           if (matchingBlocks.length === 0) continue;
 
@@ -6475,6 +6851,7 @@ export class WorkoutDomainService {
           let entryLastMetricBlock: SessionBlockEntryRecord | null = null;
 
           for (const entry of matchingBlocks) {
+            matchedBlockEntries.push({ date: sw.session.date, entry });
             const workingSets = (entry.sets ?? []).filter(
               (st) => !st.isWarmup && !st.isFailed
             );
@@ -6783,6 +7160,159 @@ export class WorkoutDomainService {
             };
           });
 
+        const exerciseBreakdowns = isComplex
+          ? (() => {
+              const candidateKeys: Array<{
+                key: string;
+                exerciseId: number | null;
+                exerciseName: string;
+              }> = [];
+              const seenKeys = new Set<string>();
+              const addCandidate = (id: number | null | undefined, name: string) => {
+                const cleanName = name.trim();
+                const normId = id && id > 0 ? id : null;
+                const key = normId ? `id:${normId}` : `name:${cleanName.toLowerCase()}`;
+                if ((!normId && !cleanName) || seenKeys.has(key)) return;
+                seenKeys.add(key);
+                candidateKeys.push({
+                  key,
+                  exerciseId: normId,
+                  exerciseName: cleanName || (normId ? exercisesById.get(normId)?.name ?? `Exercise ${normId}` : "Exercise"),
+                });
+              };
+              for (const ex of ab?.exercises ?? []) {
+                addCandidate(ex.id, ex.name);
+              }
+              for (const { entry } of matchedBlockEntries) {
+                const b = entry.block;
+                const exId = b.mainExerciseId;
+                const exName =
+                  (exId ? exercisesById.get(exId)?.name : undefined) ??
+                  (b.mainExerciseName ?? "").trim() ??
+                  b.name;
+                addCandidate(exId, exName || b.name);
+              }
+
+              return candidateKeys.map((cand) => {
+                const matchingExEntries = matchedBlockEntries.filter(({ entry }) => {
+                  const b = entry.block;
+                  if (cand.exerciseId && b.mainExerciseId) {
+                    return b.mainExerciseId === cand.exerciseId;
+                  }
+                  const bName = (
+                    (b.mainExerciseId ? exercisesById.get(b.mainExerciseId)?.name : undefined) ??
+                    b.mainExerciseName ??
+                    b.name ??
+                    ""
+                  )
+                    .trim()
+                    .toLowerCase();
+                  return bName === cand.exerciseName.trim().toLowerCase();
+                });
+
+                let exAnyWeight = false;
+                let exLastMetricBlock: SessionBlockEntryRecord | null = null;
+                let exLastKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
+                const dayTops = new Map<string, number>();
+
+                for (const { date, entry } of matchingExEntries) {
+                  const working = (entry.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
+                  const targetSets = working.length > 0 ? working : entry.sets ?? [];
+                  if (targetSets.length === 0) continue;
+
+                  const hasW = targetSets.some((st) => Number(st.weight) > 0);
+                  const hasM = targetSets.some((st) => Number(st.metricValue) > 0);
+                  const explicitR = decodeLogMetricHeader(entry.block.notes) === "REPS";
+                  const singleBlank =
+                    targetSets.length === 1 && Number(targetSets[0].reps) <= 1 && !explicitR;
+
+                  const vals: number[] = [];
+                  if (hasW) {
+                    exAnyWeight = true;
+                    exLastKind = "WEIGHT";
+                    for (const st of targetSets) {
+                      const w = Number(st.weight);
+                      if (Number.isFinite(w) && w > 0) vals.push(w);
+                    }
+                  } else if (hasM) {
+                    exLastMetricBlock = entry;
+                    exLastKind = "METRIC";
+                    for (const st of targetSets) {
+                      const mv = Number(st.metricValue);
+                      if (Number.isFinite(mv) && mv > 0) vals.push(mv);
+                    }
+                  } else if (!singleBlank) {
+                    exLastMetricBlock = entry;
+                    exLastKind = "REPS";
+                    for (const st of targetSets) {
+                      const r = Math.trunc(Number(st.reps));
+                      if (Number.isFinite(r) && r > 0) vals.push(r);
+                    }
+                  }
+                  if (vals.length > 0) {
+                    const topForBlock = Math.max(...vals);
+                    const prevDayTop = dayTops.get(date);
+                    dayTops.set(date, prevDayTop !== undefined ? Math.max(prevDayTop, topForBlock) : topForBlock);
+                  }
+                }
+
+                const libEx =
+                  (cand.exerciseId ? exercisesById.get(cand.exerciseId) : undefined) ??
+                  exercisesByLowerName.get(cand.exerciseName.trim().toLowerCase());
+                let exUnit: "kg" | "reps" | "cal" | "s" | "m" = "kg";
+                if (exAnyWeight) {
+                  exUnit = "kg";
+                } else if (exLastMetricBlock) {
+                  const w = (exLastMetricBlock.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
+                  const t = w.length > 0 ? w : exLastMetricBlock.sets ?? [];
+                  if (t.some((st) => Number(st.metricValue) > 0)) {
+                    exUnit = routineMetricCompactUnit(
+                      resolveSessionBlockMetric(exLastMetricBlock.block.notes, t, libEx?.metricType)
+                    );
+                  } else if (exLastKind === "REPS") {
+                    exUnit = "reps";
+                  }
+                } else if (libEx) {
+                  switch ((libEx.metricType ?? "").toUpperCase()) {
+                    case "CALORIES":
+                      exUnit = "cal";
+                      break;
+                    case "TIME":
+                      exUnit = "s";
+                      break;
+                    case "DISTANCE":
+                      exUnit = "m";
+                      break;
+                    case "REPS":
+                      exUnit = "reps";
+                      break;
+                    default:
+                      exUnit = "kg";
+                      break;
+                  }
+                }
+
+                const sortedDayEntries = Array.from(dayTops.entries()).sort((a, b) =>
+                  a[0].localeCompare(b[0])
+                );
+                const lastDayEntry =
+                  sortedDayEntries.length > 0 ? sortedDayEntries[sortedDayEntries.length - 1] : null;
+                return {
+                  exerciseId: cand.exerciseId,
+                  exerciseName: cand.exerciseName,
+                  unit: exUnit,
+                  sessionCount: sortedDayEntries.length,
+                  allTimeTop:
+                    sortedDayEntries.length > 0
+                      ? this.round2dp(Math.max(...sortedDayEntries.map((d) => d[1])))
+                      : null,
+                  lastTop: lastDayEntry ? this.round2dp(lastDayEntry[1]) : null,
+                  lastTopDate: lastDayEntry ? lastDayEntry[0] : null,
+                };
+              });
+            })()
+          : undefined;
+
         return {
           itemType: item.itemType,
           complexId: isComplex ? resolvedComplexId : null,
@@ -6817,6 +7347,7 @@ export class WorkoutDomainService {
           trackedPrs,
           chartPoints,
           recentSessions,
+          ...(isComplex ? { exercises: exerciseBreakdowns } : {}),
         };
       }
     );

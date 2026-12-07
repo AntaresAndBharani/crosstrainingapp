@@ -189,11 +189,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.sp
+import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.ConstituentProgressSummary
 import com.fractanomics.crosstraining.util.ConstituentTrendDirection
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
+import com.fractanomics.crosstraining.util.RoutineTargetCodec
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.util.Locale
@@ -223,10 +225,8 @@ internal fun resolveDefaultSelectedDailyRoutine(
             .thenByDescending { it.session.id }
     )
     for (sw in sortedSessions) {
-        val titleLower = sw.session.title.trim().lowercase()
         val matched = dailyRoutines.firstOrNull { dr ->
-            (titleLower.isNotEmpty() && dr.title.trim().lowercase() == titleLower) ||
-                (dr.id > 0L && sw.blocks.any { it.block.routineId == dr.id })
+            DailyRoutineCodec.sessionBelongsToDailyRoutine(sw, dr)
         }
         if (matched != null) return matched
     }
@@ -4463,6 +4463,7 @@ private fun DailyRoutineProgressSection(
     } else {
         DailyRoutineConstituentDrillDown(
             item = selectedItem,
+            routineTitle = currentRoutine.title,
             weightUnit = weightUnit,
             weightIndex = weightIndex,
             repMaxes = repMaxes,
@@ -4707,20 +4708,27 @@ private fun DailyRoutineConstituentOverviewCard(
             }
 
             if (item.bestPrBadges.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    item.bestPrBadges.forEach { badge ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "All-time PRs (across all workouts)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item.bestPrBadges.forEach { badge ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -4741,10 +4749,49 @@ private fun DailyRoutineConstituentOverviewCard(
     }
 }
 
+internal fun complexExerciseFilterKey(ex: AvailableBlockExercise): String =
+    if (ex.id > 0L) "id:${ex.id}" else "name:${ex.name.trim().lowercase()}"
+
+internal fun performanceMatchesComplexExercise(
+    bp: BlockPerformance,
+    ex: AvailableBlockExercise
+): Boolean {
+    if (ex.id > 0L && bp.block.mainExerciseId == ex.id) return true
+    val csvIds = RoutineTargetCodec.parseExerciseIdsPreservingOrder(bp.block.exerciseIdsCsv)
+    if (ex.id > 0L && bp.block.mainExerciseId == null && csvIds.singleOrNull() == ex.id) return true
+    return bp.block.name.trim().equals(ex.name.trim(), ignoreCase = true)
+}
+
+internal fun filterComplexDrillDownPerformances(
+    item: ConstituentProgressSummary,
+    selectedExercise: AvailableBlockExercise?,
+    exercisesById: Map<Long, Exercise>,
+    weightUnit: String
+): Pair<List<BlockPerformance>, String> {
+    val fallbackUnit = weightUnit.ifBlank { "kg" }
+    if (selectedExercise == null) {
+        return item.performances to item.unit.ifBlank { fallbackUnit }
+    }
+    val filtered = item.performances.filter { performanceMatchesComplexExercise(it, selectedExercise) }
+    val exObj = selectedExercise.id.takeIf { it > 0L }?.let { exercisesById[it] }
+        ?: exercisesById.values.firstOrNull {
+            it.name.trim().equals(selectedExercise.name.trim(), ignoreCase = true)
+        }
+    val resolvedUnit = DailyRoutineCodec.resolveProgressDisplayUnit(
+        performances = filtered,
+        fallbackMetric = null,
+        fallbackExercise = exObj,
+        exercisesById = exercisesById,
+        weightUnit = fallbackUnit
+    )
+    return filtered to resolvedUnit
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DailyRoutineConstituentDrillDown(
     item: ConstituentProgressSummary,
+    routineTitle: String,
     weightUnit: String,
     weightIndex: NavigableMap<LocalDate, WeightEntry> = TreeMap(),
     repMaxes: List<RepMax>,
@@ -4781,26 +4828,97 @@ private fun DailyRoutineConstituentDrillDown(
         )
     }
 
-    if (item.dayPerformances.isNotEmpty()) {
+    val exercisesById = remember(exercises) { exercises.associateBy { it.id } }
+    var selectedExerciseKey by remember(item.key) { mutableStateOf<String?>(null) }
+    val selectedExercise = if (item.itemType == DailyRoutineItemType.BLOCK) {
+        item.blockExercises.firstOrNull { complexExerciseFilterKey(it) == selectedExerciseKey }
+    } else {
+        null
+    }
+
+    if (item.itemType == DailyRoutineItemType.BLOCK && item.blockExercises.size >= 2) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Filter by exercise (within $routineTitle):",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedExercise == null,
+                        onClick = { selectedExerciseKey = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = { Text("All exercises", maxLines = 1, softWrap = false) }
+                    )
+                }
+                items(item.blockExercises, key = { complexExerciseFilterKey(it) }) { ex ->
+                    val exKey = complexExerciseFilterKey(ex)
+                    val sessionCount = item.performances
+                        .filter { performanceMatchesComplexExercise(it, ex) }
+                        .map { it.sessionId }
+                        .distinct()
+                        .size
+                    FilterChip(
+                        selected = selectedExerciseKey == exKey,
+                        onClick = {
+                            selectedExerciseKey = if (selectedExerciseKey == exKey) null else exKey
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = {
+                            Text(
+                                "${ex.name} ($sessionCount)",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    val (activePerformances, activeUnit) = remember(item, selectedExercise, exercisesById, weightUnit) {
+        filterComplexDrillDownPerformances(
+            item = item,
+            selectedExercise = selectedExercise,
+            exercisesById = exercisesById,
+            weightUnit = weightUnit
+        )
+    }
+    val activeDays = remember(activePerformances, item.dayPerformances, selectedExercise) {
+        if (selectedExercise == null) item.dayPerformances else activePerformances.byDay()
+    }
+    val activeTitlePrefix = selectedExercise?.name ?: item.title
+
+    if (activeDays.isNotEmpty()) {
         KpiRows(
-            blocks = item.performances,
-            days = item.dayPerformances,
-            unit = item.unit,
+            blocks = activePerformances,
+            days = activeDays,
+            unit = activeUnit,
             weightIndex = weightIndex,
             weightUnit = weightUnit
         )
         EvolutionCards(
-            days = item.dayPerformances,
-            unit = item.unit,
-            titlePrefix = item.title,
-            blocks = item.performances,
+            days = activeDays,
+            unit = activeUnit,
+            titlePrefix = activeTitlePrefix,
+            blocks = activePerformances,
             weightIndex = weightIndex,
             onLogWeight = onLogWeight
         )
     }
 
     if (item.bestPrBadges.isNotEmpty()) {
-        SectionCard(title = "Tracked PRs") {
+        SectionCard(title = "All-time PRs") {
+            Text(
+                text = "Across all workouts",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -4822,10 +4940,10 @@ private fun DailyRoutineConstituentDrillDown(
     }
 
     BlockHistoryCard(
-        blocks = item.performances,
-        unit = item.unit,
-        selectionKey = "daily-routine-${item.key}",
-        emptyMessage = "No sessions logged for ${item.title} yet.",
+        blocks = activePerformances,
+        unit = activeUnit,
+        selectionKey = "daily-routine-${item.key}-${selectedExerciseKey ?: "all"}",
+        emptyMessage = "No sessions logged for ${selectedExercise?.name ?: item.title} in $routineTitle yet.",
         repMaxes = repMaxes,
         exercises = exercises,
         weightIndex = weightIndex,
@@ -4859,6 +4977,7 @@ private fun RoutineProgress(
 
     if (current == null) return
 
+    val exercisesById = remember(exercises) { exercises.associateBy { it.id } }
     val target = exercises.firstOrNull { it.id == current.mainExerciseId }
     val allRoutineBlocks = remember(sessions, current.id) {
         sessions.routineBlockPerformances(current.id, current)
@@ -4916,6 +5035,10 @@ private fun RoutineProgress(
     val definedBlocks = currentRwb?.blocks?.sortedBy { it.position } ?: emptyList()
 
     fun matchesRoutineBlock(pb: BlockPerformance, rBlk: RoutineBlock, totalDefined: Int): Boolean {
+        val rBlkExIds = RoutineTargetCodec.parseExerciseIdsPreservingOrder(rBlk.exerciseIdsCsv)
+        if (pb.block.mainExerciseId != null && pb.block.mainExerciseId > 0L && rBlkExIds.isNotEmpty()) {
+            return pb.block.mainExerciseId in rBlkExIds
+        }
         val bName = rBlk.name.ifBlank { rBlk.kind.label }
         val pbName = pb.block.name.ifBlank { pb.block.kind.label }
         val isSupersetKindMatch = pb.block.kind == BlockKind.SUPERSET && rBlk.kind == BlockKind.SUPERSET
@@ -4931,7 +5054,7 @@ private fun RoutineProgress(
 
     if (definedBlocks.isNotEmpty()) {
         Text(
-            "Filter Performance by Complex:",
+            "Filter by exercise:",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold
         )
@@ -4939,7 +5062,8 @@ private fun RoutineProgress(
             FilterChip(
                 selected = selectedBlockFilter == null,
                 onClick = { selectedBlockFilter = null },
-                label = { Text("All Complexes (Global)") }
+                modifier = Modifier.heightIn(min = 48.dp),
+                label = { Text("All exercises") }
             )
             definedBlocks.forEach { rBlk ->
                 val bName = rBlk.name.ifBlank { rBlk.kind.label }
@@ -4947,28 +5071,40 @@ private fun RoutineProgress(
                 FilterChip(
                     selected = selectedBlockFilter == bName,
                     onClick = { selectedBlockFilter = if (selectedBlockFilter == bName) null else bName },
+                    modifier = Modifier.heightIn(min = 48.dp),
                     label = { Text("$bName ($matchCount done)") }
                 )
             }
         }
     }
 
+    val targetRBlk = if (selectedBlockFilter != null) {
+        definedBlocks.firstOrNull { (it.name.ifBlank { it.kind.label }) == selectedBlockFilter }
+    } else null
+
     val activeBlocks = if (selectedBlockFilter == null) {
         allRoutineBlocks
+    } else if (targetRBlk != null) {
+        allRoutineBlocks.filter { pb -> matchesRoutineBlock(pb, targetRBlk, definedBlocks.size) }
     } else {
-        val targetRBlk = definedBlocks.firstOrNull { (it.name.ifBlank { it.kind.label }) == selectedBlockFilter }
-        if (targetRBlk != null) {
-            allRoutineBlocks.filter { pb -> matchesRoutineBlock(pb, targetRBlk, definedBlocks.size) }
-        } else {
-            allRoutineBlocks.filter { pb ->
-                val pbName = pb.block.name.ifBlank { pb.block.kind.label }
-                pbName.equals(selectedBlockFilter, ignoreCase = true)
-            }
+        allRoutineBlocks.filter { pb ->
+            val pbName = pb.block.name.ifBlank { pb.block.kind.label }
+            pbName.equals(selectedBlockFilter, ignoreCase = true)
         }
     }
 
     val days = activeBlocks.byDay()
-    val unit = target?.unit ?: weightUnit.ifBlank { "kg" }
+    val selectedExercise = targetRBlk?.let { rb ->
+        val exId = RoutineTargetCodec.parseExerciseIdsPreservingOrder(rb.exerciseIdsCsv).firstOrNull()
+        exId?.let { exercisesById[it] } ?: exercises.firstOrNull { it.name.equals(rb.name, ignoreCase = true) }
+    } ?: target
+    val unit = DailyRoutineCodec.resolveProgressDisplayUnit(
+        performances = activeBlocks,
+        fallbackMetric = null,
+        fallbackExercise = selectedExercise,
+        exercisesById = exercisesById,
+        weightUnit = weightUnit.ifBlank { "kg" }
+    )
 
     KpiRows(
         blocks = activeBlocks,
@@ -4980,19 +5116,19 @@ private fun RoutineProgress(
     EvolutionCards(
         days = days,
         unit = unit,
-        titlePrefix = selectedBlockFilter ?: "All Complexes",
+        titlePrefix = selectedBlockFilter ?: current.name,
         blocks = activeBlocks,
         weightIndex = weightIndex,
         onLogWeight = onLogWeight
     )
 
-    // --- Per-Complex Routine Breakdown Card --------------------------------------
+    // --- Per-Exercise Complex Breakdown Card ------------------------------------
     if (definedBlocks.isNotEmpty()) {
-        SectionCard(title = "Per-Complex Routine Breakdown") {
+        SectionCard(title = "Per-exercise breakdown") {
             val totalRoutineSessions = allRoutineBlocks.map { it.sessionId }.distinct().size
             if (totalRoutineSessions > 0) {
                 Text(
-                    "Breakdown of defined complexes executed in $totalRoutineSessions routine sessions:",
+                    "Breakdown of exercises in this complex across $totalRoutineSessions sessions:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -5003,6 +5139,17 @@ private fun RoutineProgress(
                 val blockPerfList = allRoutineBlocks.filter { matchesRoutineBlock(it, rBlk, definedBlocks.size) }
                 val performedTimes = blockPerfList.map { it.sessionId }.distinct().size
                 val skippedTimes = (totalRoutineSessions - performedTimes).coerceAtLeast(0)
+                val rowExercise = RoutineTargetCodec.parseExerciseIdsPreservingOrder(rBlk.exerciseIdsCsv)
+                    .firstOrNull()?.let { exercisesById[it] }
+                    ?: exercises.firstOrNull { it.name.equals(bName, ignoreCase = true) }
+                    ?: target
+                val rowUnit = DailyRoutineCodec.resolveProgressDisplayUnit(
+                    performances = blockPerfList,
+                    fallbackMetric = null,
+                    fallbackExercise = rowExercise,
+                    exercisesById = exercisesById,
+                    weightUnit = weightUnit.ifBlank { "kg" }
+                )
 
                 val bestTop = blockPerfList.mapNotNull { it.top }.maxOrNull()
                 val avgTop = blockPerfList.mapNotNull { it.average }.takeIf { it.isNotEmpty() }?.average()
@@ -5038,9 +5185,9 @@ private fun RoutineProgress(
 
                     if (performedTimes > 0) {
                         val statParts = listOfNotNull(
-                            bestTop?.let { "Best Top: ${it.trimmed()} $unit" },
-                            avgTop?.let { "Avg: ${it.trimmed()} $unit" },
-                            totalVol?.let { "Vol: ${it.trimmed()} kg" }
+                            bestTop?.let { "Best Top: ${it.trimmed()} $rowUnit" },
+                            avgTop?.let { "Avg: ${it.trimmed()} $rowUnit" },
+                            totalVol?.let { "Vol: ${it.trimmed()} ${weightUnit.ifBlank { "kg" }}" }
                         ).joinToString("  ·  ")
                         Text(
                             text = statParts.ifBlank { "Executed with recorded reps" },
@@ -5049,7 +5196,7 @@ private fun RoutineProgress(
                         )
                     } else {
                         Text(
-                            text = "Skipped or omitted in routine sessions",
+                            text = "Skipped or omitted in complex sessions",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -5064,7 +5211,7 @@ private fun RoutineProgress(
         blocks = activeBlocks,
         unit = unit,
         selectionKey = "routine-${current.id}-${selectedBlockFilter ?: "all"}",
-        emptyMessage = "No logged complexes match this selection yet.",
+        emptyMessage = "No logged sessions match this complex yet.",
         repMaxes = repMaxes,
         exercises = exercises,
         weightIndex = weightIndex,

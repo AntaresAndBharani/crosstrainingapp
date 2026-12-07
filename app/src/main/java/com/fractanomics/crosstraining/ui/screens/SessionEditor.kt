@@ -251,14 +251,16 @@ internal fun expandDailyRoutineForSession(
     val blocksById = availableBlocks.associateBy { it.id }
     val exercisesById = exercises.associateBy { it.id }
     val exercisesByLowerName = exercises.associateBy { it.name.trim().lowercase() }
+    val slotOccurrences = DailyRoutineCodec.computeItemSlotOccurrences(routine.items)
 
-    return routine.items.mapNotNull { item ->
+    return routine.items.mapIndexedNotNull { idx, item ->
+        val (occIdx, totalOcc) = slotOccurrences[idx]
         when (item) {
             is DailyRoutineItem.BlockRef -> {
                 val block = item.resolvedBlock
                     ?: item.blockId.takeIf { it > 0L }?.let { blocksById[it] }
                     ?: availableBlocks.firstOrNull { it.title.equals(item.blockTitle, ignoreCase = true) }
-                    ?: return@mapNotNull null
+                    ?: return@mapIndexedNotNull null
                 buildLoadedAvailableBlockState(
                     block = block,
                     sessions = sessions,
@@ -269,7 +271,10 @@ internal fun expandDailyRoutineForSession(
                     routineTargetSetsCount = item.targetSetsCount,
                     routineExerciseTargets = item.exerciseTargets,
                     routineExerciseTargetsByName = item.exerciseTargetsByName,
-                    sourceRoutineItem = item
+                    sourceRoutineItem = item,
+                    routineFilter = routine,
+                    occurrenceIndex = occIdx,
+                    totalOccurrences = totalOcc
                 )
             }
 
@@ -289,10 +294,46 @@ internal fun expandDailyRoutineForSession(
                     editingSessionId = editingSessionId,
                     targetSetsCount = item.targetSetsCount,
                     targetSpec = item.targetSpec,
-                    sourceRoutineItem = item
+                    sourceRoutineItem = item,
+                    routineFilter = routine,
+                    occurrenceIndex = occIdx,
+                    totalOccurrences = totalOcc
                 )
             }
         }
+    }
+}
+
+internal fun reassignSessionDailyRoutine(
+    targetRoutine: DailyRoutine?,
+    blocks: List<LoadedAvailableBlockState>,
+    legacyBlocks: List<BlockState> = emptyList()
+): Pair<Long?, String> {
+    val newId = targetRoutine?.id?.takeIf { it > 0L }
+    val newTitle = targetRoutine?.title.orEmpty()
+    blocks.forEach { blk ->
+        blk.sourceDailyRoutineId = newId
+        blk.sourceDailyRoutineTitle = newTitle
+    }
+    legacyBlocks.forEach { blk ->
+        blk.dailyRoutineId = newId
+    }
+    return newId to newTitle
+}
+
+internal fun resolveAppendedSessionRoutineLink(
+    appendedRoutine: DailyRoutine,
+    blocks: List<LoadedAvailableBlockState>,
+    legacyBlocks: List<BlockState> = emptyList()
+): Pair<Long?, String> {
+    val distinctIds = (
+        blocks.mapNotNull { it.sourceDailyRoutineId } +
+            legacyBlocks.filter { !it.isBlankLegacyPlaceholder() }.mapNotNull { it.dailyRoutineId }
+        ).distinct()
+    return if (distinctIds.size == 1 && distinctIds.first() == appendedRoutine.id && appendedRoutine.id > 0L) {
+        appendedRoutine.id to appendedRoutine.title
+    } else {
+        null to ""
     }
 }
 
@@ -369,7 +410,8 @@ data class BlockSeed(
     val section: String = "",
     val exerciseIdsCsv: String = "",
     val subBlock: String = "",
-    val isCompleted: Boolean? = null
+    val isCompleted: Boolean? = null,
+    val dailyRoutineId: Long? = null
 )
 
 data class SessionSeed(
@@ -380,7 +422,8 @@ data class SessionSeed(
     val blocks: List<BlockSeed> = listOf(BlockSeed()),
     val timing: SessionTimingData = SessionTimingData(),
     /** Original breakdown JSON, retained when it cannot be decoded so Edit never silently drops it. */
-    val timingRawJson: String? = null
+    val timingRawJson: String? = null,
+    val dailyRoutineId: Long? = null
 )
 
 fun emptySessionSeed(): SessionSeed = SessionSeed()
@@ -394,6 +437,7 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
         // Edit keeps the saved timing; Copy (dateOverride set) always starts untimed.
         timing = if (dateOverride == null) SessionTimingData.fromSession(s.session) else SessionTimingData(),
         timingRawJson = if (dateOverride == null) s.session.timingBreakdownJson else null,
+        dailyRoutineId = s.session.dailyRoutineId,
         blocks = s.blocks.sortedBy { it.block.position }.map { bws ->
             BlockSeed(
                 name = bws.block.name,
@@ -417,7 +461,8 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
                 section = bws.block.section,
                 exerciseIdsCsv = bws.block.exerciseIdsCsv,
                 subBlock = bws.block.subBlock,
-                isCompleted = bws.block.isCompleted
+                isCompleted = bws.block.isCompleted,
+                dailyRoutineId = bws.block.dailyRoutineId
             )
         }.ifEmpty { listOf(BlockSeed()) }
     )
@@ -442,7 +487,8 @@ internal class BlockState(
     description: String = "", resultText: String = "", resultValue: String = "",
     sets: List<SetState> = listOf(SetState()),
     section: String = "", exerciseIdsCsv: String = "", subBlock: String = "",
-    isCompleted: Boolean = true
+    isCompleted: Boolean = true,
+    dailyRoutineId: Long? = null
 ) {
     var name by mutableStateOf(name)
     var kind by mutableStateOf(kind)
@@ -464,6 +510,7 @@ internal class BlockState(
     var exerciseIdsCsv by mutableStateOf(exerciseIdsCsv)
     var subBlock by mutableStateOf(subBlock)
     var isCompleted by mutableStateOf(isCompleted)
+    var dailyRoutineId by mutableStateOf(dailyRoutineId)
 }
 
 internal fun buildBlockState(
@@ -487,7 +534,8 @@ internal fun buildBlockState(
         section = seed.section,
         exerciseIdsCsv = seed.exerciseIdsCsv,
         subBlock = seed.subBlock,
-        isCompleted = seed.isCompleted ?: defaultCompleted
+        isCompleted = seed.isCompleted ?: defaultCompleted,
+        dailyRoutineId = seed.dailyRoutineId
     )
 
 internal fun BlockState.toDraftOrNull(): BlockDraft? {
@@ -524,7 +572,8 @@ internal fun BlockState.toDraftOrNull(): BlockDraft? {
         section = section.trim(),
         exerciseIdsCsv = exerciseIdsCsv.trim(),
         subBlock = subBlock.trim(),
-        isCompleted = isCompleted
+        isCompleted = isCompleted,
+        dailyRoutineId = dailyRoutineId
     )
 }
 
@@ -832,7 +881,7 @@ internal fun managedRepMaxIdsOf(hydration: SessionBlockHydrationResult?): Set<Lo
 private fun blocksSignature(blocks: List<BlockState>): String =
     blocks.joinToString("|") { blk ->
         "${blk.name}#${blk.kind}#${blk.format}#${blk.scheme}#${blk.description}#${blk.resultText}#" +
-            "${blk.exercise?.id}#${blk.newExerciseName}#${blk.routine?.id}#${blk.recordRm}#${blk.rmReps}#${blk.rmWeight}#" +
+            "${blk.exercise?.id}#${blk.newExerciseName}#${blk.routine?.id}#${blk.dailyRoutineId}#${blk.recordRm}#${blk.rmReps}#${blk.rmWeight}#" +
             blk.sets.joinToString(",") { "${it.reps}:${it.value}:${it.isWarmup}:${it.isFailed}:${it.group}" }
     }
 
@@ -857,6 +906,7 @@ internal fun BlockState.toActiveLegacyBlockSnapshot(): ActiveLegacyBlockSnapshot
         exerciseIdsCsv = exerciseIdsCsv,
         subBlock = subBlock,
         isCompleted = isCompleted,
+        dailyRoutineId = dailyRoutineId,
         sets = sets.map {
             ActiveLegacySetSnapshot(
                 reps = it.reps,
@@ -890,7 +940,8 @@ internal fun restoreLegacyBlockState(
         section = snap.section,
         exerciseIdsCsv = snap.exerciseIdsCsv,
         subBlock = snap.subBlock,
-        isCompleted = snap.isCompleted
+        isCompleted = snap.isCompleted,
+        dailyRoutineId = snap.dailyRoutineId
     ).apply {
         recordRm = snap.recordRm
         rmReps = snap.rmReps
@@ -1076,7 +1127,8 @@ fun SessionEditorBody(
                             seed = blockSeed,
                             exercises = exercises,
                             editingSessionId = if (isEditMode) hydrationSource.session.id else null,
-                            isEditMode = isEditMode
+                            isEditMode = isEditMode,
+                            dailyRoutines = dailyRoutines
                         )
                     )
                 }
@@ -1130,6 +1182,24 @@ fun SessionEditorBody(
     }
     var initialLegacySignature by remember(key) { mutableStateOf(blocksSignature(blocks)) }
     val currentLegacySignature = blocksSignature(blocks)
+    var loadedRoutineId by remember(key) {
+        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.loadedRoutineId else seed.dailyRoutineId)
+    }
+    var loadedRoutineTitle by remember(key) {
+        mutableStateOf(
+            if (isActiveLogTab && persistedDraft != null) {
+                persistedDraft.loadedRoutineTitle
+            } else {
+                seed.dailyRoutineId?.let { id -> dailyRoutines.firstOrNull { it.id == id }?.title }.orEmpty()
+            }
+        )
+    }
+    var initialRoutineSignature by remember(key) {
+        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.initialRoutineSignature else "")
+    }
+    var syncRoutineTemplateChecked by remember(key) {
+        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.syncRoutineTemplateChecked else false)
+    }
     val isDirty by remember(
         key,
         selectedCycleId,
@@ -1141,7 +1211,8 @@ fun SessionEditorBody(
         simplifiedStructuralDirty,
         initialSimplifiedUiKeys,
         initialLegacySignature,
-        currentLegacySignature
+        currentLegacySignature,
+        loadedRoutineId
     ) {
         derivedStateOf {
             date != seed.date ||
@@ -1150,6 +1221,7 @@ fun SessionEditorBody(
                 notes != seed.notes ||
                 editedTiming != seed.timing ||
                 editedTimingRawJson != seed.timingRawJson ||
+                loadedRoutineId != seed.dailyRoutineId ||
                 currentLegacySignature != initialLegacySignature ||
                 isSimplifiedWorkoutStructureOrOrderDirty(
                     initialUiKeys = initialSimplifiedUiKeys,
@@ -1180,20 +1252,9 @@ fun SessionEditorBody(
     var showWorkoutAssistantSheet by remember { mutableStateOf(false) }
     var activeAddBlockSheetMode by remember { mutableStateOf<AddBlockSheetOpenMode?>(null) }
     var showLoadRoutineSheet by remember { mutableStateOf(false) }
+    var showLinkRoutineSheet by remember { mutableStateOf(false) }
     var showAddExerciseSheet by remember { mutableStateOf(false) }
     var activePrPickerForBlock by remember { mutableStateOf<LoadedAvailableBlockState?>(null) }
-    var loadedRoutineId by remember(key) {
-        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.loadedRoutineId else null)
-    }
-    var loadedRoutineTitle by remember(key) {
-        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.loadedRoutineTitle else "")
-    }
-    var initialRoutineSignature by remember(key) {
-        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.initialRoutineSignature else "")
-    }
-    var syncRoutineTemplateChecked by remember(key) {
-        mutableStateOf(if (isActiveLogTab && persistedDraft != null) persistedDraft.syncRoutineTemplateChecked else false)
-    }
     var skipFlushOnDispose by remember(key) { mutableStateOf(false) }
     var scrollRestored by remember(key) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -1324,6 +1385,23 @@ fun SessionEditorBody(
     }
 
     val appendLoadedDailyRoutine: (DailyRoutine) -> Unit = { routine ->
+        val currentSessionDrId = loadedRoutineId
+        val currentSessionDrTitle = loadedRoutineTitle
+        if (currentSessionDrId != null) {
+            loadedAvailableBlocks.forEach { existing ->
+                if (existing.sourceDailyRoutineId == null) {
+                    existing.sourceDailyRoutineId = currentSessionDrId
+                    if (existing.sourceDailyRoutineTitle.isBlank()) {
+                        existing.sourceDailyRoutineTitle = currentSessionDrTitle
+                    }
+                }
+            }
+            blocks.forEach { existingLegacy ->
+                if (!existingLegacy.isBlankLegacyPlaceholder() && existingLegacy.dailyRoutineId == null) {
+                    existingLegacy.dailyRoutineId = currentSessionDrId
+                }
+            }
+        }
         val expanded = expandDailyRoutineForSession(
             routine = routine,
             availableBlocks = availableBlocks,
@@ -1335,8 +1413,13 @@ fun SessionEditorBody(
             editingSessionId = editingSessionId
         )
         loadedAvailableBlocks.addAll(expanded)
-        loadedRoutineId = null
-        loadedRoutineTitle = ""
+        val (resolvedId, resolvedTitle) = resolveAppendedSessionRoutineLink(
+            appendedRoutine = routine,
+            blocks = loadedAvailableBlocks,
+            legacyBlocks = blocks
+        )
+        loadedRoutineId = resolvedId
+        loadedRoutineTitle = resolvedTitle
         initialRoutineSignature = ""
         syncRoutineTemplateChecked = false
         if (isEditMode) simplifiedStructuralDirty = true
@@ -1344,6 +1427,23 @@ fun SessionEditorBody(
             title = routine.title
         }
         pendingScrollTargetKey = expanded.firstOrNull()?.uiKey
+    }
+
+    LaunchedEffect(dailyRoutines, loadedRoutineId, loadedAvailableBlocks.size) {
+        val currentId = loadedRoutineId
+        if (currentId != null && loadedRoutineTitle.isBlank()) {
+            dailyRoutines.firstOrNull { it.id == currentId }?.let { matched ->
+                loadedRoutineTitle = matched.title
+            }
+        }
+        loadedAvailableBlocks.forEach { blk ->
+            val blkDrId = blk.sourceDailyRoutineId
+            if (blkDrId != null && blk.sourceDailyRoutineTitle.isBlank()) {
+                dailyRoutines.firstOrNull { it.id == blkDrId }?.let { matched ->
+                    blk.sourceDailyRoutineTitle = matched.title
+                }
+            }
+        }
     }
 
     LaunchedEffect(isEditMode, hydrationSource, availableBlocks, exercises, repMaxes, activeAddBlockSheetMode) {
@@ -1372,7 +1472,8 @@ fun SessionEditorBody(
                     seed = blockSeed,
                     exercises = exercises,
                     editingSessionId = if (isEditMode) source.session.id else null,
-                    isEditMode = isEditMode
+                    isEditMode = isEditMode,
+                    dailyRoutines = dailyRoutines
                 )
             )
         }
@@ -1625,6 +1726,33 @@ fun SessionEditorBody(
                     applyLoadedDailyRoutine(chosen)
                 }
             }
+        )
+    }
+
+    if (showLinkRoutineSheet) {
+        val distinctBlockRoutineIds = (
+            loadedAvailableBlocks.mapNotNull { it.sourceDailyRoutineId } +
+                blocks.filter { !it.isBlankLegacyPlaceholder() }.mapNotNull { it.dailyRoutineId }
+            ).distinct()
+        LinkDailyRoutineSheet(
+            dailyRoutines = dailyRoutines,
+            currentSessionRoutineId = loadedRoutineId,
+            distinctBlockRoutineIds = distinctBlockRoutineIds,
+            onDismiss = { showLinkRoutineSheet = false },
+            onSelectRoutine = { chosen ->
+                val (newId, newTitle) = reassignSessionDailyRoutine(
+                    targetRoutine = chosen,
+                    blocks = loadedAvailableBlocks,
+                    legacyBlocks = blocks
+                )
+                loadedRoutineId = newId
+                loadedRoutineTitle = newTitle
+                initialRoutineSignature = ""
+                syncRoutineTemplateChecked = false
+                if (isEditMode) simplifiedStructuralDirty = true
+                showLinkRoutineSheet = false
+            },
+            onKeepPerItemLinks = { showLinkRoutineSheet = false }
         )
     }
 
@@ -2528,10 +2656,12 @@ fun SessionEditorBody(
                         if (loadedRoutineId != null) {
                             IconButton(
                                 onClick = {
+                                    reassignSessionDailyRoutine(null, loadedAvailableBlocks, blocks)
                                     loadedRoutineId = null
                                     loadedRoutineTitle = ""
                                     initialRoutineSignature = ""
                                     syncRoutineTemplateChecked = false
+                                    if (isEditMode) simplifiedStructuralDirty = true
                                 }
                             ) {
                                 Icon(
@@ -2557,6 +2687,54 @@ fun SessionEditorBody(
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                    }
+
+                    val distinctBlockRoutineIds = (
+                        loadedAvailableBlocks.mapNotNull { it.sourceDailyRoutineId } +
+                            blocks.filter { !it.isBlankLegacyPlaceholder() }.mapNotNull { it.dailyRoutineId }
+                        ).distinct()
+                    if (dailyRoutines.isNotEmpty() || loadedRoutineId != null || distinctBlockRoutineIds.isNotEmpty()) {
+                        val trackedUnderLabel = when {
+                            loadedRoutineId != null -> {
+                                loadedRoutineTitle.ifBlank {
+                                    dailyRoutines.firstOrNull { it.id == loadedRoutineId }?.title
+                                        ?: "Routine #$loadedRoutineId"
+                                }
+                            }
+                            distinctBlockRoutineIds.size == 1 -> {
+                                val onlyId = distinctBlockRoutineIds.first()
+                                loadedAvailableBlocks.firstOrNull {
+                                    it.sourceDailyRoutineId == onlyId && it.sourceDailyRoutineTitle.isNotBlank()
+                                }?.sourceDailyRoutineTitle
+                                    ?: dailyRoutines.firstOrNull { it.id == onlyId }?.title
+                                    ?: "Routine #$onlyId"
+                            }
+                            distinctBlockRoutineIds.size > 1 -> "${distinctBlockRoutineIds.size} routines (per-item)"
+                            else -> "None (Custom workout)"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Tracked under: $trackedUnderLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { showLinkRoutineSheet = true },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Change", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
 
@@ -3175,7 +3353,8 @@ fun SessionEditorBody(
                         startedAtEpochMillis = timing?.startedAtEpochMillis,
                         endedAtEpochMillis = timing?.endedAtEpochMillis,
                         durationSeconds = timing?.durationSeconds,
-                        timingBreakdownJson = rawBreakdown
+                        timingBreakdownJson = rawBreakdown,
+                        dailyRoutineId = loadedRoutineId
                     )
                 )
                 if (clearAfterSave) {

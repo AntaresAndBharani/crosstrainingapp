@@ -193,6 +193,7 @@ export async function buildSheetsExport(
   const activeRoutines = rawRoutines.filter(
     (r) => !isDeletedTombstone(r.routine?.deletedAtMillis)
   );
+  const dailyRoutineTitlesById = new Map<number, string>();
   const dailyRoutineTitlesByLower = new Map<string, string>();
   const complexById = new Map<number, { id: number; title: string }>();
   const complexByLowerTitle = new Map<string, { id: number; title: string }>();
@@ -202,6 +203,7 @@ export async function buildSheetsExport(
     if (!title) continue;
     const fmt = (r.routine?.defaultFormat ?? "").trim().toUpperCase();
     if (isDailyRoutineFormat(fmt)) {
+      dailyRoutineTitlesById.set(Number(r.routine.id), title);
       dailyRoutineTitlesByLower.set(title.toLowerCase(), title);
     } else if (fmt === AVAILABLE_BLOCK_FORMAT) {
       const entry = { id: Number(r.routine.id), title };
@@ -367,9 +369,27 @@ export async function buildSheetsExport(
 
       const itemType: "COMPLEX" | "EXERCISE" = isComplex ? "COMPLEX" : "EXERCISE";
 
-      const dailyTitleFromSession = sessionTitle
-        ? dailyRoutineTitlesByLower.get(sessionTitle.toLowerCase())
-        : undefined;
+      const explicitRoutineId =
+        blk.dailyRoutineId !== undefined && blk.dailyRoutineId !== null
+          ? Number(blk.dailyRoutineId)
+          : sess.dailyRoutineId !== undefined && sess.dailyRoutineId !== null
+            ? Number(sess.dailyRoutineId)
+            : null;
+      const explicitRoutineName =
+        (blk.dailyRoutineName ?? "").trim() || (sess.dailyRoutineName ?? "").trim();
+      const hasAnyExplicitBlockRoutine = sortedBlocks.some(
+        (b) => b.block?.dailyRoutineId !== undefined && b.block?.dailyRoutineId !== null
+      );
+
+      const dailyTitleFromExplicit =
+        explicitRoutineId !== null
+          ? dailyRoutineTitlesById.get(explicitRoutineId) ||
+            (explicitRoutineName || undefined)
+          : undefined;
+      const dailyTitleFromSession =
+        !hasAnyExplicitBlockRoutine && explicitRoutineId === null && sessionTitle
+          ? dailyRoutineTitlesByLower.get(sessionTitle.toLowerCase())
+          : undefined;
       const rawBlockRoutine = (blk.routineName ?? "").trim();
       const blockRoutineIsComplex =
         rawBlockRoutine.length > 0 &&
@@ -379,8 +399,12 @@ export async function buildSheetsExport(
             complexById.has(Number(blk.routineId))));
 
       const routineTitle =
+        dailyTitleFromExplicit ??
         dailyTitleFromSession ??
-        (rawBlockRoutine.length > 0 && !blockRoutineIsComplex
+        (!hasAnyExplicitBlockRoutine &&
+        explicitRoutineId === null &&
+        rawBlockRoutine.length > 0 &&
+        !blockRoutineIsComplex
           ? dailyRoutineTitlesByLower.get(rawBlockRoutine.toLowerCase()) ??
             rawBlockRoutine
           : sessionTitle);

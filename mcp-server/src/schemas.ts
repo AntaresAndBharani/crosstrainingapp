@@ -261,6 +261,13 @@ const makeSessionBlockInputSchema = () =>
     section: z.string().max(100).optional().describe("Optional workout section"),
     subBlock: z.string().max(100).optional().describe("Optional sub-block code (e.g. 'A', 'B1')"),
     isCompleted: z.boolean().optional().describe("Whether this block has been completed (defaults to true)"),
+    daily_routine_id: z
+      .number()
+      .int()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe("Optional Daily Routine numeric ID attributing this specific block (pass null to clear)"),
     sets: z.array(makeSessionSetInputSchema()).optional().describe("Ordered list of sets within this block"),
   });
 
@@ -278,6 +285,13 @@ export const UpsertSessionInputSchema = {
     .optional()
     .describe("Optional training cycle ID (omit to automatically use the active cycle)"),
   cycleName: z.string().max(200).optional().describe("Optional training cycle name"),
+  daily_routine_id: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("Optional Daily Routine numeric ID linking this session for routine-scoped analytics & pre-fill (pass null to unlink; omit to preserve existing link)"),
   blocks: z.array(makeSessionBlockInputSchema()).describe("Ordered blocks and sets for the workout session"),
 };
 
@@ -1001,6 +1015,13 @@ export const LogComplexSessionInputSchema = {
     .min(1)
     .optional()
     .describe("Optional cycle ID (omit to automatically use the active cycle)"),
+  daily_routine_id: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("Optional Daily Routine numeric ID attributing this Complex session (pass null to unlink; omit to preserve existing link)"),
   notes: z
     .string()
     .max(2000)
@@ -1086,6 +1107,13 @@ export const LogBlockSessionInputSchema = {
     .min(1)
     .optional()
     .describe("Optional cycle ID (omit to automatically use the active cycle)"),
+  daily_routine_id: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("Optional Daily Routine numeric ID attributing this Complex session (pass null to unlink; omit to preserve existing link)"),
   notes: z
     .string()
     .max(2000)

@@ -75,7 +75,7 @@ class SessionEditorDailyRoutineAndExerciseTest {
         // History has Back Squat inside a block AND RDL logged as a standalone exercise,
         // while Barbell Hip Thrust has never been logged yet.
         val priorSession = SessionWithBlocks(
-            session = Session(id = 5L, cycleId = 1L, date = priorDate, title = "Prior Lower"),
+            session = Session(id = 5L, cycleId = 1L, date = priorDate, title = "Lower Day"),
             blocks = listOf(
                 BlockWithSets(
                     block = SessionBlock(
@@ -142,19 +142,19 @@ class SessionEditorDailyRoutineAndExerciseTest {
         assertEquals(SessionItemKind.BLOCK, expanded[0].itemKind)
         assertEquals("Squat Wave", expanded[0].block.title)
         assertEquals(listOf("100", "105"), expanded[0].exerciseSections[0].weights.toList())
-        assertTrue(expanded[0].exerciseSections[0].lastSessionDateLabel!!.startsWith("Pre-filled from last session ("))
+        assertTrue(expanded[0].exerciseSections[0].lastSessionDateLabel!!.startsWith("Pre-filled from last in Lower Day ("))
 
         // Item 1: Standalone RDL (pre-filled + inherited 8RM from prior RM + Routine Note preserved)
         assertEquals(SessionItemKind.EXERCISE, expanded[1].itemKind)
         assertEquals("3s eccentric", expanded[1].block.instructions)
         assertEquals(listOf("80", "85", "85"), expanded[1].exerciseSections[0].weights.toList())
-        assertTrue(expanded[1].exerciseSections[0].lastSessionDateLabel!!.startsWith("Pre-filled from last session ("))
+        assertTrue(expanded[1].exerciseSections[0].lastSessionDateLabel!!.startsWith("Pre-filled from last in Lower Day ("))
         assertEquals(listOf(TrackedPrSlot(2L, "Romanian Deadlift", 8)), expanded[1].trackedPrSlots.toList())
 
-        // Item 2: Unlogged Standalone Hip Thrust -> 4 empty tiles + "First time logging" subtitle
+        // Item 2: Unlogged Standalone Hip Thrust -> 4 empty tiles + "First time in this routine" subtitle
         assertEquals(SessionItemKind.EXERCISE, expanded[2].itemKind)
         assertEquals(listOf("", "", "", ""), expanded[2].exerciseSections[0].weights.toList())
-        assertEquals("First time logging — enter set weights", expanded[2].exerciseSections[0].lastSessionDateLabel)
+        assertEquals("First time in this routine — enter set weights", expanded[2].exerciseSections[0].lastSessionDateLabel)
     }
 
     @Test
@@ -319,7 +319,7 @@ class SessionEditorDailyRoutineAndExerciseTest {
         val allEx = exercises + airBike + pullUps
         val priorDate = LocalDate.of(2026, 11, 12)
         val priorSession = SessionWithBlocks(
-            session = Session(id = 9L, cycleId = 1L, date = priorDate, title = "Prior"),
+            session = Session(id = 9L, cycleId = 1L, date = priorDate, title = "Engine + Strength"),
             blocks = listOf(
                 BlockWithSets(
                     block = SessionBlock(
@@ -434,5 +434,271 @@ class SessionEditorDailyRoutineAndExerciseTest {
         val derivedBike = derived[1] as DailyRoutineItem.StandaloneExercise
         assertTrue(derivedBike.hasConfiguredTarget)
         assertEquals(listOf(15, 15, 0, 12), derivedBike.targetSpec!!.perSetValues)
+    }
+
+    @Test
+    fun `expandDailyRoutineForSession starts blank or target-only on first routine run without leaking other routines`() {
+        val rdl = Exercise(2L, "Romanian Deadlift", ExerciseCategory.BARBELL, MetricType.WEIGHT, "kg", true)
+        val squatBlock = AvailableBlock(
+            id = 10L,
+            title = "Squat Wave",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(backSquat.id, backSquat.name, true)),
+            trackedPrs = emptyList()
+        )
+        val otherRoutineSession = SessionWithBlocks(
+            session = Session(id = 1L, cycleId = 1L, date = LocalDate.of(2026, 12, 1), title = "Heavy Friday", dailyRoutineId = 888L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 11L, sessionId = 1L, position = 0, name = "Back Squat", mainExerciseId = backSquat.id, routineId = 10L, subBlock = "Squat Wave", dailyRoutineId = 888L),
+                    listOf(
+                        BlockSet(blockId = 11L, position = 0, reps = 5, weight = 140.0),
+                        BlockSet(blockId = 11L, position = 1, reps = 5, weight = 145.0)
+                    )
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 12L, sessionId = 1L, position = 1, name = "Romanian Deadlift", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = rdl.id, dailyRoutineId = 888L),
+                    listOf(BlockSet(blockId = 12L, position = 0, reps = 8, weight = 120.0))
+                )
+            )
+        )
+        val customSession = SessionWithBlocks(
+            session = Session(id = 2L, cycleId = 1L, date = LocalDate.of(2026, 12, 2), title = "Custom Workout"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 21L, sessionId = 2L, position = 0, name = "Romanian Deadlift", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = rdl.id),
+                    listOf(BlockSet(blockId = 21L, position = 0, reps = 6, weight = 130.0))
+                )
+            )
+        )
+
+        val firstTimeRoutine = DailyRoutine(
+            id = 900L,
+            title = "Monday Fresh",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(
+                    blockId = squatBlock.id,
+                    blockTitle = squatBlock.title,
+                    resolvedBlock = squatBlock,
+                    targetSetsCount = 3,
+                    exerciseTargets = mapOf(
+                        backSquat.id to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 5, listOf(5, 5, 5))
+                    )
+                ),
+                DailyRoutineItem.StandaloneExercise(rdl.id, rdl.name, note = "Slow", resolvedExercise = rdl)
+            )
+        )
+
+        val expanded = expandDailyRoutineForSession(
+            routine = firstTimeRoutine,
+            availableBlocks = listOf(squatBlock),
+            sessions = listOf(otherRoutineSession, customSession),
+            exercises = listOf(backSquat, rdl),
+            repMaxes = listOf(RepMax(id = 1L, exerciseId = backSquat.id, reps = 5, weight = 145.0, date = LocalDate.of(2026, 12, 1), sessionId = 1L)),
+            weightUnit = "kg"
+        )
+        assertEquals(2, expanded.size)
+        // Targets stay [5, 5, 5], weights stay blank, zero cross-routine leakage
+        assertFalse(expanded[0].hasPreFilledHistory)
+        assertEquals(listOf("5", "5", "5"), expanded[0].exerciseSections[0].repsInputs.toList())
+        assertEquals(listOf("", "", ""), expanded[0].exerciseSections[0].weights.toList())
+        assertTrue(expanded[0].exerciseSections[0].lastSessionDateLabel!!.startsWith("First time in this routine"))
+
+        assertFalse(expanded[1].hasPreFilledHistory)
+        assertEquals(listOf("", "", "", ""), expanded[1].exerciseSections[0].weights.toList())
+        assertTrue(expanded[1].exerciseSections[0].lastSessionDateLabel!!.startsWith("First time in this routine"))
+        assertEquals(900L, expanded[0].sourceDailyRoutineId)
+        assertEquals(900L, expanded[1].sourceDailyRoutineId)
+    }
+
+    @Test
+    fun `expandDailyRoutineForSession pairs duplicate slots independently from prior same-routine session`() {
+        val complex = AvailableBlock(
+            id = 20L,
+            title = "Front Squat Wave",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(backSquat.id, backSquat.name, true)),
+            trackedPrs = emptyList()
+        )
+        val routine = DailyRoutine(
+            id = 910L,
+            title = "Double Squat Day",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.BlockRef(complex.id, complex.title, complex),
+                DailyRoutineItem.BlockRef(complex.id, complex.title, complex),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Heavy", emptyList(), backSquat),
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Backoff", emptyList(), backSquat)
+            )
+        )
+        val priorSameRoutine = SessionWithBlocks(
+            session = Session(id = 30L, cycleId = 1L, date = LocalDate.of(2026, 12, 3), title = "Double Squat Day", dailyRoutineId = 910L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 301L, sessionId = 30L, position = 0, name = "Back Squat", mainExerciseId = backSquat.id, routineId = complex.id, subBlock = complex.title, dailyRoutineId = 910L),
+                    listOf(BlockSet(blockId = 301L, position = 0, reps = 3, weight = 120.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 302L, sessionId = 30L, position = 1, name = "Back Squat", mainExerciseId = backSquat.id, routineId = complex.id, subBlock = complex.title, dailyRoutineId = 910L),
+                    listOf(BlockSet(blockId = 302L, position = 0, reps = 3, weight = 95.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 303L, sessionId = 30L, position = 2, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 910L),
+                    listOf(BlockSet(blockId = 303L, position = 0, reps = 5, weight = 130.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 304L, sessionId = 30L, position = 3, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 910L),
+                    listOf(BlockSet(blockId = 304L, position = 0, reps = 10, weight = 80.0))
+                )
+            )
+        )
+
+        val expanded = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = listOf(complex),
+            sessions = listOf(priorSameRoutine),
+            exercises = listOf(backSquat),
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        )
+        assertEquals(4, expanded.size)
+        assertEquals(listOf("120"), expanded[0].exerciseSections[0].weights.toList())
+        assertEquals(listOf("95"), expanded[1].exerciseSections[0].weights.toList())
+        assertEquals(listOf("130"), expanded[2].exerciseSections[0].weights.toList())
+        assertEquals(listOf("80"), expanded[3].exerciseSections[0].weights.toList())
+    }
+
+    @Test
+    fun `ad-hoc Add Exercise pre-fills standalone only without leaking complex sets`() {
+        val complexOnlyHistory = SessionWithBlocks(
+            session = Session(id = 40L, cycleId = 1L, date = LocalDate.of(2026, 12, 4), title = "Heavy Complex Day"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 401L, sessionId = 40L, position = 0, name = "Back Squat", kind = BlockKind.COMPLEX, format = "", mainExerciseId = backSquat.id, routineId = 99L, subBlock = "Squat Wave"),
+                    listOf(BlockSet(blockId = 401L, position = 0, reps = 3, weight = 160.0))
+                )
+            )
+        )
+        val noLeak = buildLoadedStandaloneExerciseState(
+            exercise = backSquat,
+            sessions = listOf(complexOnlyHistory),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            routineFilter = null
+        )
+        assertFalse(noLeak.hasPreFilledHistory)
+        assertEquals(listOf("", "", "", ""), noLeak.exerciseSections[0].weights.toList())
+
+        val standaloneHistory = SessionWithBlocks(
+            session = Session(id = 41L, cycleId = 1L, date = LocalDate.of(2026, 12, 3), title = "Open Gym"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 411L, sessionId = 41L, position = 0, name = "Back Squat", kind = BlockKind.STRENGTH, format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id),
+                    listOf(BlockSet(blockId = 411L, position = 0, reps = 5, weight = 110.0))
+                )
+            )
+        )
+        val matchedStandalone = buildLoadedStandaloneExerciseState(
+            exercise = backSquat,
+            sessions = listOf(complexOnlyHistory, standaloneHistory),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            routineFilter = null
+        )
+        assertTrue(matchedStandalone.hasPreFilledHistory)
+        assertEquals(listOf("110"), matchedStandalone.exerciseSections[0].weights.toList())
+    }
+
+    @Test
+    fun `ad-hoc Add Complex pre-fills complex logs only without leaking standalone exercise sets`() {
+        val complex = AvailableBlock(
+            id = 55L,
+            title = "Clean Pull + Hang Clean",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(backSquat.id, backSquat.name, true)),
+            trackedPrs = emptyList()
+        )
+        val standaloneOnlyHistory = SessionWithBlocks(
+            session = Session(id = 50L, cycleId = 1L, date = LocalDate.of(2026, 12, 5), title = "Strength Day"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 501L, sessionId = 50L, position = 0, name = "Back Squat", kind = BlockKind.STRENGTH, format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id),
+                    listOf(BlockSet(blockId = 501L, position = 0, reps = 5, weight = 175.0))
+                )
+            )
+        )
+        val complexNoLeak = buildLoadedAvailableBlockState(
+            block = complex,
+            sessions = listOf(standaloneOnlyHistory),
+            exercises = listOf(backSquat),
+            weightUnit = "kg",
+            routineFilter = null
+        )
+        assertFalse(complexNoLeak.hasPreFilledHistory)
+        assertEquals(listOf("", "", ""), complexNoLeak.exerciseSections[0].weights.toList())
+
+        val complexHistory = SessionWithBlocks(
+            session = Session(id = 51L, cycleId = 1L, date = LocalDate.of(2026, 12, 4), title = " Oly Day"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 511L, sessionId = 51L, position = 0, name = "Back Squat", kind = BlockKind.COMPLEX, format = "", mainExerciseId = backSquat.id, routineId = complex.id, subBlock = complex.title),
+                    listOf(BlockSet(blockId = 511L, position = 0, reps = 2, weight = 90.0))
+                )
+            )
+        )
+        val complexMatched = buildLoadedAvailableBlockState(
+            block = complex,
+            sessions = listOf(standaloneOnlyHistory, complexHistory),
+            exercises = listOf(backSquat),
+            weightUnit = "kg",
+            routineFilter = null
+        )
+        assertTrue(complexMatched.hasPreFilledHistory)
+        assertEquals(listOf("90"), complexMatched.exerciseSections[0].weights.toList())
+    }
+
+    @Test
+    fun `resolveAppendedSessionRoutineLink and reassignSessionDailyRoutine manage attribution non-destructively`() {
+        val routineA = DailyRoutine(
+            id = 601L,
+            title = "Routine Alpha",
+            notes = "",
+            items = listOf(DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Heavy", emptyList(), backSquat))
+        )
+        val routineB = DailyRoutine(
+            id = 602L,
+            title = "Routine Beta",
+            notes = "",
+            items = listOf(DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "Speed", emptyList(), backSquat))
+        )
+        val blocksA = expandDailyRoutineForSession(routineA, emptyList(), emptyList(), listOf(backSquat), emptyList(), "kg")
+        val blocksB = expandDailyRoutineForSession(routineB, emptyList(), emptyList(), listOf(backSquat), emptyList(), "kg")
+
+        blocksA[0].exerciseSections[0].weights[0] = "125"
+        blocksB[0].exerciseSections[0].weights[0] = "85"
+
+        // Single-routine session links to Routine B
+        assertEquals(602L to "Routine Beta", resolveAppendedSessionRoutineLink(routineB, blocksB))
+
+        // Appended multi-routine session clears session-level link while keeping per-block attribution
+        val combined = blocksA + blocksB
+        assertEquals(null to "", resolveAppendedSessionRoutineLink(routineB, combined))
+        assertEquals(601L, blocksA[0].sourceDailyRoutineId)
+        assertEquals(602L, blocksB[0].sourceDailyRoutineId)
+
+        // Non-destructive re-attribution moves both blocks to Routine B while preserving entered weights
+        assertEquals(602L to "Routine Beta", reassignSessionDailyRoutine(routineB, combined))
+        assertEquals(602L, blocksA[0].sourceDailyRoutineId)
+        assertEquals(602L, blocksB[0].sourceDailyRoutineId)
+        assertEquals("125", blocksA[0].exerciseSections[0].weights[0])
+        assertEquals("85", blocksB[0].exerciseSections[0].weights[0])
+
+        // Unlinking clears all attributions while keeping entered weights intact
+        assertEquals(null to "", reassignSessionDailyRoutine(null, combined))
+        assertNull(blocksA[0].sourceDailyRoutineId)
+        assertNull(blocksB[0].sourceDailyRoutineId)
+        assertEquals("125", blocksA[0].exerciseSections[0].weights[0])
+        assertEquals("85", blocksB[0].exerciseSections[0].weights[0])
     }
 }

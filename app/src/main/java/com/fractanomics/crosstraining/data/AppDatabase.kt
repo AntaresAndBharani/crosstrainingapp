@@ -47,7 +47,7 @@ import java.time.LocalDate
         WeightEntry::class,
         DailyLog::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -185,6 +185,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sessions` ADD COLUMN `dailyRoutineId` INTEGER REFERENCES `routines`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sessions_dailyRoutineId` ON `sessions` (`dailyRoutineId`)")
+                db.execSQL("ALTER TABLE `session_blocks` ADD COLUMN `dailyRoutineId` INTEGER REFERENCES `routines`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_session_blocks_dailyRoutineId` ON `session_blocks` (`dailyRoutineId`)")
+                db.execSQL(
+                    """
+                    UPDATE `sessions`
+                    SET `dailyRoutineId` = (
+                        SELECT r.`id`
+                        FROM `routines` r
+                        WHERE r.`defaultFormat` = 'DAILY_ROUTINE'
+                          AND LOWER(TRIM(r.`name`)) = LOWER(TRIM(`sessions`.`title`))
+                          AND (
+                              SELECT COUNT(*)
+                              FROM `routines` r2
+                              WHERE r2.`defaultFormat` = 'DAILY_ROUTINE'
+                                AND LOWER(TRIM(r2.`name`)) = LOWER(TRIM(`sessions`.`title`))
+                          ) = 1
+                        LIMIT 1
+                    )
+                    WHERE TRIM(`sessions`.`title`) != '' AND `dailyRoutineId` IS NULL
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `session_blocks`
+                    SET `dailyRoutineId` = (
+                        SELECT s.`dailyRoutineId` FROM `sessions` s WHERE s.`id` = `session_blocks`.`sessionId`
+                    )
+                    WHERE `dailyRoutineId` IS NULL
+                      AND (SELECT s.`dailyRoutineId` FROM `sessions` s WHERE s.`id` = `session_blocks`.`sessionId`) IS NOT NULL
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -207,7 +245,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "crosstraining-demo.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build().also { DEMO = it }
             }
@@ -269,7 +307,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "crosstraining.db"
             )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
             .fallbackToDestructiveMigrationOnDowngrade()
             .addCallback(callback)
             .build()

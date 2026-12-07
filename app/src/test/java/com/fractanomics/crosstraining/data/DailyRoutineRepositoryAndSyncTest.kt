@@ -2,6 +2,11 @@ package com.fractanomics.crosstraining.data
 
 import com.fractanomics.crosstraining.data.firebase.AuthUser
 import com.fractanomics.crosstraining.data.firebase.UserCloudSyncManager
+import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.BlockSet
+import com.fractanomics.crosstraining.data.model.Cycle
+import com.fractanomics.crosstraining.data.model.Session
+import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
@@ -9,14 +14,17 @@ import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT
 import com.fractanomics.crosstraining.util.TrackedPrSlot
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDate
 
 class DailyRoutineRepositoryAndSyncTest {
 
@@ -162,5 +170,126 @@ class DailyRoutineRepositoryAndSyncTest {
         assertEquals(splitSquat!!.id, secondEx.exerciseId)
         assertEquals("3x10 each leg", secondEx.note)
         assertEquals(listOf(TrackedPrSlot(splitSquat.id, splitSquat.name, 5)), secondEx.defaultTrackedPrs)
+    }
+
+    @Test
+    fun `upload and download propagate dailyRoutineId safely across same-named routines, legacy omits, and explicit unlinks`() = runTest {
+        val cycleId = repository.saveCycle(Cycle(name = "Peak", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val squat = repository.getOrCreateExercise("Back Squat")
+        // Same title "Lower Power" in BOTH ab: and dr: namespaces
+        val abId = repository.saveAvailableBlock(
+            AvailableBlock(0L, "Lower Power", "Complex", listOf(AvailableBlockExercise(squat.id, squat.name, true)), emptyList())
+        )
+        val drId = repository.saveDailyRoutine(
+            DailyRoutine(0L, "Lower Power", "", listOf(DailyRoutineItem.BlockRef(abId, "Lower Power")))
+        )
+        val sessionId = repository.saveSession(
+            session = Session(cycleId = cycleId, date = LocalDate.of(2026, 12, 5), title = "Custom Session Title", dailyRoutineId = drId),
+            blocks = listOf(
+                BlockInsert(
+                    block = SessionBlock(
+                        sessionId = 0L,
+                        position = 0,
+                        name = squat.name,
+                        kind = BlockKind.COMPLEX,
+                        mainExerciseId = squat.id,
+                        routineId = abId,
+                        subBlock = "Lower Power",
+                        dailyRoutineId = drId
+                    ),
+                    sets = listOf(BlockSet(blockId = 0L, position = 0, reps = 5, weight = 120.0))
+                )
+            )
+        )
+
+        // 1. Verify upload emits dailyRoutineId + dailyRoutineName on both session and blocks
+        val uploadedCollections = mutableMapOf<String, Map<String, Any?>>()
+        UserCloudSyncManager.documentWriterForTesting = { col, data ->
+            uploadedCollections[col] = data
+        }
+        assertTrue(UserCloudSyncManager.uploadUserData(repository).isSuccess)
+        val uploadedSessionsDoc = uploadedCollections["sessions"]?.get("list") as List<*>
+        val uploadedSession = uploadedSessionsDoc.first() as Map<*, *>
+        val uploadedSessionMeta = uploadedSession["session"] as Map<*, *>
+        assertEquals(drId, (uploadedSessionMeta["dailyRoutineId"] as Number).toLong())
+        assertEquals("Lower Power", uploadedSessionMeta["dailyRoutineName"])
+        val uploadedBlockMeta = ((uploadedSession["blocks"] as List<*>).first() as Map<*, *>)["block"] as Map<*, *>
+        assertEquals(drId, (uploadedBlockMeta["dailyRoutineId"] as Number).toLong())
+        assertEquals("Lower Power", uploadedBlockMeta["dailyRoutineName"])
+        assertEquals(abId, (uploadedBlockMeta["routineId"] as Number).toLong())
+
+        // 2. Download newer remote payload omitting dailyRoutineId (pre-v12 device) -> preserves local dailyRoutineId!
+        UserCloudSyncManager.documentReaderForTesting = { uid, col ->
+            if (uid != "dr-sync-user") emptyList()
+            else when (col) {
+                "sessions" -> listOf(
+                    mapOf(
+                        "session" to mapOf(
+                            "cycleName" to "Peak",
+                            "date" to LocalDate.of(2026, 12, 5).toString(),
+                            "title" to "Custom Session Title",
+                            "notes" to "Edited on pre-v12 phone",
+                            "updatedAtMillis" to (System.currentTimeMillis() + 10_000L)
+                        ),
+                        "blocks" to listOf(
+                            mapOf(
+                                "name" to squat.name,
+                                "kind" to "COMPLEX",
+                                "format" to "",
+                                "position" to 0,
+                                "mainExerciseName" to squat.name,
+                                "routineName" to "Lower Power",
+                                "subBlock" to "Lower Power",
+                                "sets" to listOf(mapOf("position" to 0, "reps" to 5, "weight" to 125.0))
+                            )
+                        )
+                    )
+                )
+                else -> emptyList()
+            }
+        }
+        assertTrue(UserCloudSyncManager.downloadUserData(repository, importUnmarkedRemoteRecords = true).isSuccess)
+        val afterLegacyMerge = repository.sessionById(sessionId)!!
+        assertEquals("Edited on pre-v12 phone", afterLegacyMerge.session.notes)
+        assertEquals(drId, afterLegacyMerge.session.dailyRoutineId)
+        assertEquals(drId, afterLegacyMerge.blocks.single().block.dailyRoutineId)
+        assertEquals(abId, afterLegacyMerge.blocks.single().block.routineId)
+
+        // 3. Download remote payload WITH explicit dailyRoutineId = null -> unlinks cleanly!
+        UserCloudSyncManager.documentReaderForTesting = { uid, col ->
+            if (uid != "dr-sync-user") emptyList()
+            else when (col) {
+                "sessions" -> listOf(
+                    mapOf(
+                        "session" to (mapOf<String, Any?>(
+                            "cycleName" to "Peak",
+                            "date" to LocalDate.of(2026, 12, 5).toString(),
+                            "title" to "Custom Session Title",
+                            "notes" to "Unlinked remotely",
+                            "dailyRoutineId" to null,
+                            "updatedAtMillis" to (System.currentTimeMillis() + 20_000L)
+                        ) as Map<String, Any>),
+                        "blocks" to listOf(
+                            mapOf(
+                                "name" to squat.name,
+                                "kind" to "COMPLEX",
+                                "format" to "",
+                                "position" to 0,
+                                "mainExerciseName" to squat.name,
+                                "routineName" to "Lower Power",
+                                "subBlock" to "Lower Power",
+                                "dailyRoutineId" to null,
+                                "sets" to listOf(mapOf("position" to 0, "reps" to 5, "weight" to 125.0))
+                            )
+                        )
+                    )
+                )
+                else -> emptyList()
+            }
+        }
+        assertTrue(UserCloudSyncManager.downloadUserData(repository, importUnmarkedRemoteRecords = true).isSuccess)
+        val afterUnlink = repository.sessionById(sessionId)!!
+        assertNull(afterUnlink.session.dailyRoutineId)
+        assertNull(afterUnlink.blocks.single().block.dailyRoutineId)
     }
 }

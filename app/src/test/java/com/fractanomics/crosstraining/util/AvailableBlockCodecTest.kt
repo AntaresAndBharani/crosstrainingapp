@@ -590,4 +590,119 @@ class AvailableBlockCodecTest {
         assertEquals(listOf(1, 3), bikeSeed.groupIndices)
         assertEquals(ExerciseTargetMetric.CALORIES, bikeSeed.loggedMetric)
     }
+
+    @Test
+    fun `routineBlockPerformances excludes STANDALONE_EXERCISE blocks even when exercise and title match complex`() {
+        val complex = Routine(
+            id = 50L,
+            name = "Back Squat",
+            mainExerciseId = 1L,
+            defaultFormat = AVAILABLE_BLOCK_FORMAT
+        )
+        val standaloneSession = SessionWithBlocks(
+            session = Session(id = 500L, cycleId = 1L, date = LocalDate.of(2026, 12, 1), title = "Quick Strength"),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 5001L,
+                        sessionId = 500L,
+                        position = 0,
+                        name = "Back Squat",
+                        kind = BlockKind.STRENGTH,
+                        format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                        mainExerciseId = 1L
+                    ),
+                    sets = listOf(BlockSet(blockId = 5001L, position = 0, reps = 5, weight = 180.0))
+                )
+            )
+        )
+        val complexSession = SessionWithBlocks(
+            session = Session(id = 501L, cycleId = 1L, date = LocalDate.of(2026, 12, 2), title = "Complex Session"),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 5002L,
+                        sessionId = 501L,
+                        position = 0,
+                        name = "Back Squat",
+                        kind = BlockKind.STRENGTH,
+                        format = "",
+                        mainExerciseId = 1L,
+                        routineId = 50L,
+                        subBlock = "Back Squat"
+                    ),
+                    sets = listOf(BlockSet(blockId = 5002L, position = 0, reps = 3, weight = 120.0))
+                )
+            )
+        )
+
+        val perfs = listOf(standaloneSession, complexSession).routineBlockPerformances(50L, complex)
+        assertEquals(1, perfs.size)
+        assertEquals(5002L, perfs.single().block.id)
+        assertEquals(120.0, perfs.single().top ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun `clusterMatchingComplexBlocks and hydrateSessionBlocksForEditor disambiguate duplicate complex clusters and preserve sourceDailyRoutineId`() {
+        val complex = AvailableBlock(
+            id = 60L,
+            title = "Front Squat Wave",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(1L, "Back Squat", true)),
+            trackedPrs = emptyList()
+        )
+        val session = SessionWithBlocks(
+            session = Session(
+                id = 600L,
+                cycleId = 1L,
+                date = LocalDate.of(2026, 12, 3),
+                title = "Double Complex Day",
+                dailyRoutineId = null
+            ),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 6001L, sessionId = 600L, position = 0, name = "Back Squat",
+                        kind = BlockKind.STRENGTH, mainExerciseId = 1L, routineId = 60L,
+                        subBlock = "Front Squat Wave", dailyRoutineId = 801L
+                    ),
+                    sets = listOf(BlockSet(blockId = 6001L, position = 0, reps = 3, weight = 100.0))
+                ),
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 6002L, sessionId = 600L, position = 1, name = "Burpees",
+                        kind = BlockKind.GYMNASTICS, format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                        mainExerciseId = 3L, dailyRoutineId = 801L
+                    ),
+                    sets = listOf(BlockSet(blockId = 6002L, position = 0, reps = 10))
+                ),
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 6003L, sessionId = 600L, position = 2, name = "Back Squat",
+                        kind = BlockKind.STRENGTH, mainExerciseId = 1L, routineId = 60L,
+                        subBlock = "Front Squat Wave", dailyRoutineId = 802L
+                    ),
+                    sets = listOf(BlockSet(blockId = 6003L, position = 0, reps = 3, weight = 115.0))
+                )
+            )
+        )
+
+        val clusters = AvailableBlockCodec.clusterMatchingComplexBlocks(session.blocks) { bws ->
+            AvailableBlockCodec.matchesAvailableBlock(bws.block, complex)
+        }
+        assertEquals(2, clusters.size)
+        assertEquals(6001L, clusters[0].single().block.id)
+        assertEquals(6003L, clusters[1].single().block.id)
+
+        val hydrated = AvailableBlockCodec.hydrateSessionBlocksForEditor(
+            session = session,
+            availableBlocks = listOf(complex),
+            exercises = listOf(backSquat, burpees),
+            sessionRepMaxes = emptyList()
+        )
+        assertEquals(3, hydrated.simplifiedBlocks.size)
+        assertEquals(801L, hydrated.simplifiedBlocks[0].sourceDailyRoutineId)
+        assertEquals(801L, hydrated.simplifiedBlocks[1].sourceDailyRoutineId)
+        assertEquals(802L, hydrated.simplifiedBlocks[2].sourceDailyRoutineId)
+    }
 }

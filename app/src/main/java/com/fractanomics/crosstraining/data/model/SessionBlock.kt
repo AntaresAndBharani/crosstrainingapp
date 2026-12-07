@@ -35,9 +35,15 @@ import androidx.room.PrimaryKey
             parentColumns = ["id"],
             childColumns = ["routineId"],
             onDelete = ForeignKey.SET_NULL
+        ),
+        ForeignKey(
+            entity = Routine::class,
+            parentColumns = ["id"],
+            childColumns = ["dailyRoutineId"],
+            onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index("sessionId"), Index("mainExerciseId"), Index("routineId")]
+    indices = [Index("sessionId"), Index("mainExerciseId"), Index("routineId"), Index("dailyRoutineId")]
 )
 data class SessionBlock(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -56,5 +62,7 @@ data class SessionBlock(
     val section: String = "",
     val exerciseIdsCsv: String = "",
     val subBlock: String = "",
-    val isCompleted: Boolean = true
+    val isCompleted: Boolean = true,
+    /** Source Daily Routine ID attributing this block (supports appended multi-routine sessions). */
+    val dailyRoutineId: Long? = null
 )

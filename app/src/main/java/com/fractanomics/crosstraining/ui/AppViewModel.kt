@@ -1256,7 +1256,8 @@ class AppViewModel(
             startedAtEpochMillis = startedAtEpochMillis,
             endedAtEpochMillis = endedAtEpochMillis,
             durationSeconds = durationSeconds,
-            timingBreakdownJson = timingBreakdownJson
+            timingBreakdownJson = timingBreakdownJson,
+            dailyRoutineId = dailyRoutineId
         )
 
     /** Resolve each block's exercise (creating new ones) and map drafts to entities. */
@@ -1305,7 +1306,8 @@ class AppViewModel(
                     section = bd.section,
                     exerciseIdsCsv = bd.exerciseIdsCsv,
                     subBlock = bd.subBlock,
-                    isCompleted = bd.isCompleted
+                    isCompleted = bd.isCompleted,
+                    dailyRoutineId = bd.dailyRoutineId ?: draft.dailyRoutineId
                 ),
                 sets = bd.sets.map { sd ->
                     BlockSet(
