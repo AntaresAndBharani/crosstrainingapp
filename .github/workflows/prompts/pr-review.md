@@ -18,6 +18,8 @@ You are acting as the automated **PR Review & Auto-Fix Engineer (Claude Opus 5.5
    - Check **Environment Isolation & Repository Hygiene**:
      - Ensure machine-specific paths (such as `org.gradle.java.home`) are never committed to `gradle.properties`.
      - Verify unit test coverage (`app/src/test/`) for changed domain and UI logic, and verify `CHANGELOG.md` (`## [Unreleased]`) is updated when appropriate.
+   - Check **Architecture Diagram Freshness (`docs/architecture.md`)**:
+     - Verify `docs/architecture.md` is updated in the PR whenever changes add, remove, or modify runtime/cloud systems, Room entities/migrations, Firebase/Firestore/MCP/Sheets/GCP integrations, Android platform services, feature call sites/triggers, or CI/automation workflows/scripts (auto-fixing deterministic drift in-place when safe), and confirm the PR description declares `Architecture Impact`.
 2. **Run Lightweight Script Verification When Applicable:**
    - Do **not** run heavy Gradle builds inside this review job (full Android JVM unit tests and cross-platform script tests run automatically in the parallel `PR CI & Test Verification` workflow and are polled on the exact commit SHA before merging).
    - If PowerShell scripts (`scripts/`) or GitHub Actions workflows (`.github/workflows/`) were touched, run `pwsh -NoProfile -File ./scripts/tests/Invoke-ScriptTests.ps1` to verify script and static workflow contracts pass.

@@ -39,6 +39,10 @@ no cost.
 - Room (KSP) for local persistence
 - minSdk 26 · targetSdk/compileSdk 35
 
+## Architecture & Infrastructure
+
+See [`docs/architecture.md`](docs/architecture.md) for the canonical runtime, Firebase/Cloud Run MCP, Google Sheets bridge, GCP billing kill-switch, and GitHub Actions CI/CD diagrams, system inventory, and feature-to-system call matrix (also see [`mcp-server/README.md`](mcp-server/README.md) for MCP client setup).
+
 ## Build it yourself (no Android Studio required)
 
 The build runs in **GitHub Actions** — you don't need a local Android SDK.

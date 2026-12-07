@@ -138,3 +138,32 @@ Assert-True -Condition ($PrReviewPromptText -match 'run_in_background' -and $PrR
 
 Assert-True -Condition ($PrReviewPromptText -match 'Advisor Mode Guidance' -and $PrReviewPromptText -match '--advisor opus') `
             -TestName "static: prompts/pr-review.md documents Opus advisor consultation guidance"
+
+# ---------------------------------------------------------------------------
+# 4. Architecture Diagram Standard Contract (docs/architecture.md, README.md)
+# ---------------------------------------------------------------------------
+$ArchitectureDocPath = [System.IO.Path]::GetFullPath(
+    (Join-Path $PSScriptRoot "../../docs/architecture.md")
+)
+$ReadmePath = [System.IO.Path]::GetFullPath(
+    (Join-Path $PSScriptRoot "../../README.md")
+)
+
+Assert-True -Condition ([System.IO.File]::Exists($ArchitectureDocPath)) `
+            -TestName "static: docs/architecture.md exists"
+
+$ArchitectureDocText = [System.IO.File]::ReadAllText($ArchitectureDocPath, [System.Text.Encoding]::UTF8)
+
+Assert-True -Condition ($ArchitectureDocText -match 'View 1' -and $ArchitectureDocText -match 'View 2' -and $ArchitectureDocText -match 'System & Infrastructure Inventory' -and $ArchitectureDocText -match 'Functionality' -and $ArchitectureDocText -match 'Automation & Pipeline Matrix' -and $ArchitectureDocText -match '```mermaid') `
+            -TestName "static: docs/architecture.md includes View 1, View 2, inventory/call/automation matrices, and Mermaid diagrams"
+
+Assert-True -Condition ([System.IO.File]::Exists($ReadmePath)) `
+            -TestName "static: README.md exists"
+
+$ReadmeText = [System.IO.File]::ReadAllText($ReadmePath, [System.Text.Encoding]::UTF8)
+
+Assert-True -Condition ($ReadmeText -match 'docs/architecture\.md') `
+            -TestName "static: README.md links to docs/architecture.md"
+
+Assert-True -Condition ($PrReviewPromptText -match 'docs/architecture\.md' -and $PrReviewPromptText -match 'Architecture Impact') `
+            -TestName "static: prompts/pr-review.md checks docs/architecture.md freshness and Architecture Impact"

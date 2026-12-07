@@ -1,6 +1,7 @@
 # Architecture & Tech Stack Guidelines
 
 ## 1. Clean Architecture & Layering
+- **System & Infrastructure Map:** See [`docs/architecture.md`](../../docs/architecture.md) for the canonical runtime, cloud/MCP, and CI/CD diagrams, system inventory, and feature-to-system call matrix.
 - **UI Layer (`com.fractanomics.crosstraining.ui`):**
   - Jetpack Compose screens and reusable components.
   - ViewModels orchestrate UI state and handle user events. No direct database or network access in UI.
