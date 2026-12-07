@@ -98,7 +98,9 @@ data class ActiveLoadedBlockSnapshot(
     val customWeightOverrideFlags: Map<String, Boolean> = emptyMap(),
     val explicitlyAppliedPrKeys: Map<String, Boolean> = emptyMap(),
     val sourceRoutineItem: ActiveRoutineItemSnapshot? = null,
-    val exerciseSections: List<ActiveExerciseSectionSnapshot> = emptyList()
+    val exerciseSections: List<ActiveExerciseSectionSnapshot> = emptyList(),
+    val sourceDailyRoutineId: Long? = null,
+    val sourceDailyRoutineTitle: String = ""
 ) {
     fun countLoggedSets(): Int {
         if (exerciseSections.isEmpty()) return 0
@@ -147,6 +149,7 @@ data class ActiveLegacyBlockSnapshot(
     val exerciseIdsCsv: String = "",
     val subBlock: String = "",
     val isCompleted: Boolean = true,
+    val dailyRoutineId: Long? = null,
     val sets: List<ActiveLegacySetSnapshot> = listOf(ActiveLegacySetSnapshot())
 ) {
     fun isBlankPlaceholder(): Boolean =

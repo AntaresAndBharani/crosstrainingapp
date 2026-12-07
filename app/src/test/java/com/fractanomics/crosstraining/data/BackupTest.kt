@@ -186,5 +186,64 @@ class BackupTest {
         assertNull(leg.endedAtEpochMillis)
         assertNull(leg.durationSeconds)
         assertNull(leg.timingBreakdownJson)
+        assertNull(leg.dailyRoutineId)
+    }
+
+    @Test
+    fun `roundTrip_dailyRoutineIdOnSessionsAndBlocks_andLegacyPreV12ShortRowsDecodeNull`() {
+        val session = Session(
+            id = 12L,
+            cycleId = 2L,
+            date = LocalDate.of(2026, 12, 7),
+            title = "Custom Heavy Morning",
+            notes = "Tracked under Push Day",
+            dailyRoutineId = 77L
+        )
+        val blkInRoutine = com.fractanomics.crosstraining.data.model.SessionBlock(
+            id = 101L,
+            sessionId = 12L,
+            position = 0,
+            name = "Back Squat",
+            kind = com.fractanomics.crosstraining.data.model.BlockKind.STRENGTH,
+            format = "STANDALONE_EXERCISE",
+            mainExerciseId = 5L,
+            dailyRoutineId = 77L
+        )
+        val blkAdHoc = com.fractanomics.crosstraining.data.model.SessionBlock(
+            id = 102L,
+            sessionId = 12L,
+            position = 1,
+            name = "Calves",
+            kind = com.fractanomics.crosstraining.data.model.BlockKind.ACCESSORY,
+            format = "STANDALONE_EXERCISE",
+            mainExerciseId = 9L,
+            dailyRoutineId = null
+        )
+
+        val csv = BackupCsv.encode(
+            BackupData(
+                sessions = listOf(session),
+                blocks = listOf(blkInRoutine, blkAdHoc)
+            )
+        )
+        assertTrue(csv.contains(",dailyRoutineId\n"))
+        val decoded = BackupCsv.decode(csv)
+        assertEquals(77L, decoded.sessions.single().dailyRoutineId)
+        assertEquals(2, decoded.blocks.size)
+        assertEquals(77L, decoded.blocks[0].dailyRoutineId)
+        assertNull(decoded.blocks[1].dailyRoutineId)
+
+        val preV12Csv = """
+            #crosstraining-backup-v5
+            #sessions
+            id,cycleId,date,title,notes,startedAtEpochMillis,endedAtEpochMillis,durationSeconds,timingBreakdownJson
+            20,2,20120,Legacy Morning,Notes,,,,
+            #blocks
+            id,sessionId,position,name,kind,format,scheme,mainExerciseId,routineId,description,resultText,resultValue,notes,section,exerciseIdsCsv,subBlock
+            201,20,0,Back Squat,STRENGTH,STANDALONE_EXERCISE,,5,,,,,,,,
+        """.trimIndent()
+        val legacyDecoded = BackupCsv.decode(preV12Csv)
+        assertNull(legacyDecoded.sessions.single().dailyRoutineId)
+        assertNull(legacyDecoded.blocks.single().dailyRoutineId)
     }
 }

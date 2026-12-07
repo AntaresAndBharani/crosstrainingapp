@@ -3,12 +3,14 @@ package com.fractanomics.crosstraining.util
 import com.fractanomics.crosstraining.data.analytics.PeakRelativeStrength
 import com.fractanomics.crosstraining.data.analytics.RelativeStrengthAnalytics
 import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
 import com.fractanomics.crosstraining.data.model.RoutineBlock
 import com.fractanomics.crosstraining.data.model.RoutineWithBlocks
+import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.data.model.WeightEntry
@@ -143,7 +145,8 @@ data class ConstituentProgressSummary(
     val peakTopPercentBw: PeakRelativeStrength? = null,
     val lastTopPercentBw: Double? = null,
     val lastTopPercentBwEstimated: Boolean = false,
-    val topPercentBwDelta: Double? = null
+    val topPercentBwDelta: Double? = null,
+    val blockExercises: List<AvailableBlockExercise> = emptyList()
 )
 
 data class DecodedDrItemHeader(
@@ -493,6 +496,61 @@ object DailyRoutineCodec {
         }
     }
 
+    fun blockBelongsToDailyRoutine(
+        session: Session,
+        block: SessionBlock,
+        routine: DailyRoutine,
+        sessionHasAnyExplicitBlockRoutine: Boolean
+    ): Boolean {
+        if (block.dailyRoutineId != null) {
+            return routine.id > 0L && block.dailyRoutineId == routine.id
+        }
+        if (session.dailyRoutineId != null) {
+            return routine.id > 0L && session.dailyRoutineId == routine.id
+        }
+        if (sessionHasAnyExplicitBlockRoutine) {
+            return false
+        }
+        val routineTitleLower = routine.title.trim().lowercase()
+        val titleMatch = routineTitleLower.isNotEmpty() &&
+            session.title.trim().lowercase() == routineTitleLower
+        val legacyDirectId = routine.id > 0L && block.routineId == routine.id
+        return titleMatch || legacyDirectId
+    }
+
+    fun sessionBelongsToDailyRoutine(
+        sw: SessionWithBlocks,
+        routine: DailyRoutine
+    ): Boolean {
+        val sessionHasExplicitBlock = sw.blocks.any { it.block.dailyRoutineId != null }
+        if (sw.session.dailyRoutineId != null) {
+            return routine.id > 0L && (
+                sw.session.dailyRoutineId == routine.id ||
+                    sw.blocks.any { it.block.dailyRoutineId == routine.id }
+                )
+        }
+        if (sessionHasExplicitBlock) {
+            return routine.id > 0L && sw.blocks.any { it.block.dailyRoutineId == routine.id }
+        }
+        val routineTitleLower = routine.title.trim().lowercase()
+        val titleMatch = routineTitleLower.isNotEmpty() &&
+            sw.session.title.trim().lowercase() == routineTitleLower
+        val legacyDirectId = routine.id > 0L &&
+            sw.blocks.any { it.block.routineId == routine.id }
+        return titleMatch || legacyDirectId
+    }
+
+    fun isStandaloneExerciseBlock(block: SessionBlock): Boolean {
+        if (block.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)) return true
+        if (block.routineId != null || block.subBlock.isNotBlank()) return false
+        return block.kind != BlockKind.COMPLEX && block.kind != BlockKind.SUPERSET
+    }
+
+    fun matchesStandaloneExerciseOnly(
+        sessionBlock: SessionBlock,
+        exercise: Exercise
+    ): Boolean = isStandaloneExerciseBlock(sessionBlock) && matchesStandaloneOrSingleExercise(sessionBlock, exercise)
+
     fun resolveLastDailyRoutineSessionDate(
         routine: DailyRoutine,
         sessions: List<SessionWithBlocks>
@@ -501,14 +559,7 @@ object DailyRoutineCodec {
             compareByDescending<SessionWithBlocks> { it.session.date }
                 .thenByDescending { it.session.id }
         )
-        val routineTitleLower = routine.title.trim().lowercase()
-        val match = sorted.firstOrNull { sw ->
-            val titleMatch = routineTitleLower.isNotEmpty() &&
-                sw.session.title.trim().lowercase() == routineTitleLower
-            val routineIdMatch = routine.id > 0L &&
-                sw.blocks.any { it.block.routineId == routine.id }
-            titleMatch || routineIdMatch
-        }
+        val match = sorted.firstOrNull { sw -> sessionBelongsToDailyRoutine(sw, routine) }
         return match?.session?.date?.formatShort()
     }
 
@@ -535,7 +586,10 @@ object DailyRoutineCodec {
         exercise: Exercise,
         sessions: List<SessionWithBlocks>,
         weightUnit: String = "kg",
-        excludeSessionId: Long? = null
+        excludeSessionId: Long? = null,
+        routineFilter: DailyRoutine? = null,
+        occurrenceIndex: Int = 0,
+        totalOccurrences: Int = 1
     ): LastExerciseSessionSummary? {
         val sortedSessions = sessions
             .asSequence()
@@ -547,9 +601,18 @@ object DailyRoutineCodec {
             .toList()
 
         for (sw in sortedSessions) {
-            val matching = sw.blocks
-                .filter { bws -> matchesStandaloneOrSingleExercise(bws.block, exercise) }
+            val sessionHasExplicit = sw.blocks.any { it.block.dailyRoutineId != null }
+            val rawMatching = sw.blocks
+                .filter { bws ->
+                    matchesStandaloneExerciseOnly(bws.block, exercise) &&
+                        (routineFilter == null || blockBelongsToDailyRoutine(sw.session, bws.block, routineFilter, sessionHasExplicit))
+                }
                 .sortedBy { it.block.position }
+            val matching = if (routineFilter != null && totalOccurrences > 1) {
+                listOfNotNull(rawMatching.getOrNull(occurrenceIndex))
+            } else {
+                rawMatching
+            }
             if (matching.isEmpty()) continue
 
             val candidateBlock = matching.firstOrNull { bws ->
@@ -645,6 +708,24 @@ object DailyRoutineCodec {
             }
         }
 
+    internal fun routineItemSlotKey(item: DailyRoutineItem): String = when (item) {
+        is DailyRoutineItem.BlockRef ->
+            if (item.blockId > 0L) "B:id:${item.blockId}" else "B:name:${item.blockTitle.trim().lowercase()}"
+        is DailyRoutineItem.StandaloneExercise ->
+            if (item.exerciseId > 0L) "E:id:${item.exerciseId}" else "E:name:${item.exerciseName.trim().lowercase()}"
+    }
+
+    internal fun computeItemSlotOccurrences(items: List<DailyRoutineItem>): List<Pair<Int, Int>> {
+        val keys = items.map { routineItemSlotKey(it) }
+        val totals = keys.groupingBy { it }.eachCount()
+        val seen = mutableMapOf<String, Int>()
+        return keys.map { key ->
+            val occ = seen.getOrDefault(key, 0)
+            seen[key] = occ + 1
+            occ to (totals[key] ?: 1)
+        }
+    }
+
     fun computeDailyRoutineProgress(
         routine: DailyRoutine,
         sessions: List<SessionWithBlocks>,
@@ -657,8 +738,10 @@ object DailyRoutineCodec {
         val exercisesByLowerName = exercises.associateBy { it.name.trim().lowercase() }
         val unit = weightUnit.ifBlank { "kg" }
         val weightIndex = RelativeStrengthAnalytics.buildActiveWeightIndex(weightEntries)
+        val slotOccurrences = computeItemSlotOccurrences(routine.items)
 
         return routine.items.mapIndexed { idx, item ->
+            val (occurrenceIndex, totalOccurrences) = slotOccurrences[idx]
             when (item) {
                 is DailyRoutineItem.BlockRef -> {
                     val block = item.resolvedBlock ?: AvailableBlock(
@@ -668,21 +751,33 @@ object DailyRoutineCodec {
                         exercises = emptyList(),
                         trackedPrs = emptyList()
                     )
+                    val routineBlockPredicate: (SessionWithBlocks, BlockWithSets) -> Boolean = { sw, bws ->
+                        val sessionHasExplicit = sw.blocks.any { it.block.dailyRoutineId != null }
+                        blockBelongsToDailyRoutine(sw.session, bws.block, routine, sessionHasExplicit)
+                    }
                     val performances = sessions.flatMap { sw ->
-                        sw.blocks
-                            .filter { bws ->
-                                !bws.block.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true) &&
-                                    AvailableBlockCodec.matchesAvailableBlock(bws.block, block)
-                            }
-                            .map { bws ->
-                                BlockPerformance(
-                                    date = sw.session.date,
-                                    sessionId = sw.session.id,
-                                    sessionTitle = sw.session.title,
-                                    block = bws.block,
-                                    sets = bws.sets.sortedBy { it.position }
-                                )
-                            }
+                        val sessionPredicate: (BlockWithSets) -> Boolean = { bws ->
+                            routineBlockPredicate(sw, bws) &&
+                                AvailableBlockCodec.matchesAvailableBlock(bws.block, block)
+                        }
+                        val matchedBlocks = if (totalOccurrences > 1) {
+                            AvailableBlockCodec.clusterMatchingComplexBlocks(sw.blocks, sessionPredicate)
+                                .getOrNull(occurrenceIndex)
+                                .orEmpty()
+                        } else {
+                            sw.blocks
+                                .filter(sessionPredicate)
+                                .sortedBy { it.block.position }
+                        }
+                        matchedBlocks.map { bws ->
+                            BlockPerformance(
+                                date = sw.session.date,
+                                sessionId = sw.session.id,
+                                sessionTitle = sw.session.title,
+                                block = bws.block,
+                                sets = bws.sets.sortedBy { it.position }
+                            )
+                        }
                     }.sortedWith(compareBy({ it.date }, { it.sessionId }, { it.block.position }))
 
                     val dayPerfs = performances.byDay()
@@ -690,13 +785,42 @@ object DailyRoutineCodec {
                         block = block,
                         sessions = sessions,
                         exercises = exercises,
-                        weightUnit = unit
+                        weightUnit = unit,
+                        blockPredicate = routineBlockPredicate,
+                        occurrenceIndex = occurrenceIndex,
+                        totalOccurrences = totalOccurrences
                     )
                     val targetExIds = (
                         block.exercises.map { it.id } +
                             block.trackedPrs.map { it.movementId } +
                             performances.mapNotNull { it.block.mainExerciseId }
                         ).filter { it > 0L }.toSet()
+
+                    val resolvedBlockExercises = buildList {
+                        val seenKeys = mutableSetOf<String>()
+                        block.exercises.forEach { ex ->
+                            val k = if (ex.id > 0L) "id:${ex.id}" else "name:${ex.name.trim().lowercase()}"
+                            if (seenKeys.add(k)) add(ex)
+                        }
+                        performances.forEach { perf ->
+                            val parsedCsv = RoutineTargetCodec.parseExerciseIdsPreservingOrder(perf.block.exerciseIdsCsv)
+                            val exId = perf.block.mainExerciseId?.takeIf { it > 0L } ?: parsedCsv.singleOrNull() ?: 0L
+                            val exObj = exId.takeIf { it > 0L }?.let { exercisesById[it] }
+                            val exName = exObj?.name ?: perf.block.name.trim()
+                            if (exName.isNotEmpty()) {
+                                val k = if (exId > 0L) "id:$exId" else "name:${exName.lowercase()}"
+                                if (seenKeys.add(k)) {
+                                    add(
+                                        AvailableBlockExercise(
+                                            id = exId,
+                                            name = exName,
+                                            tracksRepMax = exObj?.tracksRepMax == true
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     val resolvedDisplayUnit = resolveProgressDisplayUnit(
                         performances = performances,
@@ -721,7 +845,8 @@ object DailyRoutineCodec {
                         exercisesById = exercisesById,
                         unit = resolvedDisplayUnit,
                         weightUnit = unit,
-                        weightIndex = weightIndex
+                        weightIndex = weightIndex,
+                        blockExercises = resolvedBlockExercises
                     )
                 }
 
@@ -731,24 +856,37 @@ object DailyRoutineCodec {
                         ?: exercisesByLowerName[item.exerciseName.trim().lowercase()]
                         ?: Exercise(id = item.exerciseId, name = item.exerciseName)
                     val performances = sessions.flatMap { sw ->
-                        sw.blocks
-                            .filter { bws -> matchesStandaloneOrSingleExercise(bws.block, ex) }
-                            .map { bws ->
-                                BlockPerformance(
-                                    date = sw.session.date,
-                                    sessionId = sw.session.id,
-                                    sessionTitle = sw.session.title,
-                                    block = bws.block,
-                                    sets = bws.sets.sortedBy { it.position }
-                                )
+                        val sessionHasExplicit = sw.blocks.any { it.block.dailyRoutineId != null }
+                        val allMatching = sw.blocks
+                            .filter { bws ->
+                                blockBelongsToDailyRoutine(sw.session, bws.block, routine, sessionHasExplicit) &&
+                                    matchesStandaloneExerciseOnly(bws.block, ex)
                             }
+                            .sortedBy { it.block.position }
+                        val slotMatched = if (totalOccurrences > 1) {
+                            listOfNotNull(allMatching.getOrNull(occurrenceIndex))
+                        } else {
+                            allMatching
+                        }
+                        slotMatched.map { bws ->
+                            BlockPerformance(
+                                date = sw.session.date,
+                                sessionId = sw.session.id,
+                                sessionTitle = sw.session.title,
+                                block = bws.block,
+                                sets = bws.sets.sortedBy { it.position }
+                            )
+                        }
                     }.sortedWith(compareBy({ it.date }, { it.sessionId }, { it.block.position }))
 
                     val dayPerfs = performances.byDay()
                     val lastExSummary = resolveLastExerciseSession(
                         exercise = ex,
                         sessions = sessions,
-                        weightUnit = unit
+                        weightUnit = unit,
+                        routineFilter = routine,
+                        occurrenceIndex = occurrenceIndex,
+                        totalOccurrences = totalOccurrences
                     )
                     val targetExIds = setOfNotNull(ex.id.takeIf { it > 0L })
                     val resolvedDisplayUnit = resolveProgressDisplayUnit(
@@ -780,7 +918,7 @@ object DailyRoutineCodec {
         }
     }
 
-    private fun resolveProgressDisplayUnit(
+    internal fun resolveProgressDisplayUnit(
         performances: List<BlockPerformance>,
         fallbackMetric: ExerciseTargetMetric?,
         fallbackExercise: Exercise?,
@@ -841,7 +979,8 @@ object DailyRoutineCodec {
         exercisesById: Map<Long, Exercise>,
         unit: String,
         weightUnit: String,
-        weightIndex: NavigableMap<LocalDate, WeightEntry>
+        weightIndex: NavigableMap<LocalDate, WeightEntry>,
+        blockExercises: List<AvailableBlockExercise> = emptyList()
     ): ConstituentProgressSummary {
         val allTimeTop = performances.mapNotNull { it.top }.maxOrNull()
         val latestDay = dayPerfs.lastOrNull()
@@ -969,7 +1108,8 @@ object DailyRoutineCodec {
             peakTopPercentBw = peakTopPercentBw,
             lastTopPercentBw = lastTopPercentBw,
             lastTopPercentBwEstimated = latestBw?.isEstimated == true,
-            topPercentBwDelta = topPercentBwDelta
+            topPercentBwDelta = topPercentBwDelta,
+            blockExercises = blockExercises
         )
     }
 }

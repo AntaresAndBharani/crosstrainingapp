@@ -19,9 +19,15 @@ import java.time.LocalDate
             parentColumns = ["id"],
             childColumns = ["cycleId"],
             onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = Routine::class,
+            parentColumns = ["id"],
+            childColumns = ["dailyRoutineId"],
+            onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index("cycleId")]
+    indices = [Index("cycleId"), Index("dailyRoutineId")]
 )
 data class Session(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -35,5 +41,7 @@ data class Session(
     /** Wall-clock (or manually entered) total duration in seconds. */
     val durationSeconds: Int? = null,
     /** Compact JSON of ordered stage/transition segments (see SessionTimingCodec). */
-    val timingBreakdownJson: String? = null
+    val timingBreakdownJson: String? = null,
+    /** Linked Daily Routine template ID when this session was logged/attributed to a single Daily Routine. */
+    val dailyRoutineId: Long? = null
 )

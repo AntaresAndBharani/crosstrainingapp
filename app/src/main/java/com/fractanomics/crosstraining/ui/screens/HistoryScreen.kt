@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +94,31 @@ import com.fractanomics.crosstraining.ui.trimmed
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 
+internal fun resolveSessionRoutineTitles(
+    item: SessionWithBlocks,
+    dailyRoutineTitlesById: Map<Long, String>
+): List<String> {
+    val linkedIds = buildList {
+        item.session.dailyRoutineId?.let { add(it) }
+        item.blocks.forEach { b -> b.block.dailyRoutineId?.let { add(it) } }
+    }.distinct()
+    return linkedIds.mapNotNull { id -> dailyRoutineTitlesById[id]?.takeIf { it.isNotBlank() } }.distinct()
+}
+
+internal fun resolveSessionRoutineBadgeLabel(
+    item: SessionWithBlocks,
+    dailyRoutineTitlesById: Map<Long, String>
+): String? {
+    val titles = resolveSessionRoutineTitles(item, dailyRoutineTitlesById)
+    if (titles.isEmpty()) return null
+    if (titles.size == 1) {
+        val only = titles.first()
+        if (only.equals(item.session.title.trim(), ignoreCase = true)) return null
+        return only
+    }
+    return "${titles.size} routines"
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HistoryScreen(
@@ -107,6 +133,10 @@ fun HistoryScreen(
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
+    val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
+    val dailyRoutineTitlesById = remember(dailyRoutines) {
+        dailyRoutines.associate { it.id to it.title }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var pendingCloudDeletes by remember { mutableIntStateOf(0) }
@@ -130,13 +160,14 @@ fun HistoryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedCycleFilter by remember { mutableStateOf<Long?>(null) }
 
-    val filteredSessions = remember(sessions, searchQuery, selectedCycleFilter) {
+    val filteredSessions = remember(sessions, searchQuery, selectedCycleFilter, dailyRoutineTitlesById) {
         sessions.filter { s ->
             val matchesCycle = selectedCycleFilter == null || s.session.cycleId == selectedCycleFilter
             val query = searchQuery.trim().lowercase()
             val matchesSearch = query.isBlank() ||
                 s.session.title.lowercase().contains(query) ||
                 s.session.notes.lowercase().contains(query) ||
+                resolveSessionRoutineTitles(s, dailyRoutineTitlesById).any { it.lowercase().contains(query) } ||
                 s.blocks.any { b ->
                     b.block.name.lowercase().contains(query) ||
                     (b.block.mainExerciseId?.let { exerciseNames[it]?.lowercase() }?.contains(query) == true)
@@ -228,6 +259,7 @@ fun HistoryScreen(
                             exerciseNames = exerciseNames,
                             exercisesById = exercisesById,
                             cycleName = cycleNames[item.session.cycleId],
+                            routineBadgeLabel = resolveSessionRoutineBadgeLabel(item, dailyRoutineTitlesById),
                             resolvedBw = resolvedBw,
                             weightUnit = weightUnit,
                             onEdit = { onOpenEditor(item.session.id, false) },
@@ -324,6 +356,7 @@ private fun CompactSessionCard(
     exerciseNames: Map<Long, String>,
     exercisesById: Map<Long, Exercise>,
     cycleName: String?,
+    routineBadgeLabel: String? = null,
     resolvedBw: ResolvedBodyWeight = ResolvedBodyWeight(BodyWeightMatchKind.UNAVAILABLE, null, null, null),
     weightUnit: String = "kg",
     onEdit: () -> Unit,
@@ -404,6 +437,22 @@ private fun CompactSessionCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
+                            )
+                        }
+                    }
+
+                    if (!routineBadgeLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = "Routine: $routineBadgeLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }

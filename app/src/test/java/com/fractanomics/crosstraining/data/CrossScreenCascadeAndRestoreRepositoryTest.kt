@@ -299,6 +299,146 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
     }
 
     @Test
+    fun `deleteRoutineCapturingBackup and restoreRoutineBackup preserve Session and SessionBlock dailyRoutineId`() = runTest {
+        val db = RoomFidelityFakeDatabase()
+        val repo = Repository(db, passThroughRunner())
+
+        val cycleId = repo.saveCycle(Cycle(name = "Strength", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val backSquat = repo.getOrCreateExercise("Back Squat")
+        val routineId = repo.saveDailyRoutine(
+            DailyRoutine(
+                id = 0L,
+                title = "Lower Power",
+                notes = "",
+                items = listOf(DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name))
+            )
+        )
+        val routine = repo.getAllRoutinesWithBlocksOnce().single { it.routine.id == routineId }.routine
+
+        val sessionId = repo.saveSession(
+            session = Session(cycleId = cycleId, date = LocalDate.of(2026, 12, 2), title = "Custom Day", dailyRoutineId = routineId),
+            blocks = listOf(
+                BlockInsert(
+                    block = SessionBlock(
+                        sessionId = 0L,
+                        position = 0,
+                        name = backSquat.name,
+                        kind = BlockKind.STRENGTH,
+                        format = "STANDALONE_EXERCISE",
+                        mainExerciseId = backSquat.id,
+                        dailyRoutineId = routineId
+                    ),
+                    sets = listOf(BlockSet(blockId = 0L, position = 0, reps = 5, weight = 120.0))
+                )
+            )
+        )
+
+        val backup = repo.deleteRoutineCapturingBackup(routine)
+        assertNull(db.sessionDao().getByIdOnce(sessionId)!!.session.dailyRoutineId)
+        assertNull(db.blockDao().getBlocksForSessionOnce(sessionId).single().dailyRoutineId)
+
+        // Restoring the routine re-links both Session.dailyRoutineId and SessionBlock.dailyRoutineId
+        repo.restoreRoutineBackup(backup)
+        assertEquals(routineId, db.sessionDao().getByIdOnce(sessionId)!!.session.dailyRoutineId)
+        assertEquals(routineId, db.blockDao().getBlocksForSessionOnce(sessionId).single().dailyRoutineId)
+    }
+
+    @Test
+    fun `restoreDeletedSession safely nulls dailyRoutineId if linked Daily Routine was deleted`() = runTest {
+        val db = RoomFidelityFakeDatabase()
+        val repo = Repository(db, passThroughRunner())
+
+        val cycleId = repo.saveCycle(Cycle(name = "Base", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val squat = repo.getOrCreateExercise("Back Squat")
+        val routineId = repo.saveDailyRoutine(
+            DailyRoutine(0L, "Push/Pull", "", listOf(DailyRoutineItem.StandaloneExercise(squat.id, squat.name)))
+        )
+        val sessionId = repo.saveSession(
+            session = Session(cycleId = cycleId, date = LocalDate.of(2026, 12, 4), title = "Push/Pull", dailyRoutineId = routineId),
+            blocks = listOf(
+                BlockInsert(
+                    block = SessionBlock(sessionId = 0L, position = 0, name = squat.name, kind = BlockKind.STRENGTH, format = "STANDALONE_EXERCISE", mainExerciseId = squat.id, dailyRoutineId = routineId),
+                    sets = listOf(BlockSet(blockId = 0L, position = 0, reps = 5, weight = 100.0))
+                )
+            )
+        )
+
+        val sessionBackup = repo.deleteSessionCapturingBackup(sessionId)!!
+        val routine = repo.getAllRoutinesWithBlocksOnce().single { it.routine.id == routineId }.routine
+        repo.deleteRoutine(routine)
+
+        // Restoring session after its routine was deleted must null dailyRoutineId instead of throwing FK violation
+        val restoredSessionId = repo.restoreDeletedSession(sessionBackup)
+        val restored = repo.sessionById(restoredSessionId)!!
+        assertNull(restored.session.dailyRoutineId)
+        assertNull(restored.blocks.single().block.dailyRoutineId)
+    }
+
+    @Test
+    fun `saveSession and updateSession safely null deleted routineId and dailyRoutineId FKs`() = runTest {
+        val db = RoomFidelityFakeDatabase()
+        val repo = Repository(db, passThroughRunner())
+
+        val cycleId = repo.saveCycle(Cycle(name = "Base", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val squat = repo.getOrCreateExercise("Back Squat")
+        val complexId = repo.saveAvailableBlock(
+            AvailableBlock(0L, "Squat Wave", "", listOf(AvailableBlockExercise(squat.id, squat.name, true)), emptyList())
+        )
+        val routineId = repo.saveDailyRoutine(
+            DailyRoutine(0L, "Lower Day", "", listOf(DailyRoutineItem.BlockRef(complexId, "Squat Wave")))
+        )
+
+        // Delete both complex and daily routine BEFORE saveSession executes (simulates deleted library routine while Log/Edit draft held stale IDs)
+        val routinesById = repo.getAllRoutinesWithBlocksOnce().associate { it.routine.id to it.routine }
+        repo.deleteRoutine(routinesById[routineId]!!)
+        repo.deleteRoutine(routinesById[complexId]!!)
+
+        val savedSessionId = repo.saveSession(
+            session = Session(cycleId = cycleId, date = LocalDate.of(2026, 12, 6), title = "Lower Day", dailyRoutineId = routineId),
+            blocks = listOf(
+                BlockInsert(
+                    block = SessionBlock(
+                        sessionId = 0L,
+                        position = 0,
+                        name = squat.name,
+                        kind = BlockKind.COMPLEX,
+                        mainExerciseId = squat.id,
+                        routineId = complexId,
+                        subBlock = "Squat Wave",
+                        dailyRoutineId = routineId
+                    ),
+                    sets = listOf(BlockSet(blockId = 0L, position = 0, reps = 5, weight = 100.0))
+                )
+            )
+        )
+        val saved = repo.sessionById(savedSessionId)!!
+        assertNull(saved.session.dailyRoutineId)
+        assertNull(saved.blocks.single().block.routineId)
+        assertNull(saved.blocks.single().block.dailyRoutineId)
+
+        // Also verify updateSession strips newly stale IDs without throwing FK violation
+        val anotherRoutineId = repo.saveDailyRoutine(
+            DailyRoutine(0L, "Upper Day", "", listOf(DailyRoutineItem.StandaloneExercise(squat.id, squat.name)))
+        )
+        val anotherRoutine = repo.getAllRoutinesWithBlocksOnce().single { it.routine.id == anotherRoutineId }.routine
+        repo.deleteRoutine(anotherRoutine)
+
+        repo.updateSession(
+            session = saved.session.copy(dailyRoutineId = anotherRoutineId),
+            blocks = listOf(
+                BlockInsert(
+                    block = saved.blocks.single().block.copy(routineId = complexId, dailyRoutineId = anotherRoutineId),
+                    sets = saved.blocks.single().sets
+                )
+            )
+        )
+        val updated = repo.sessionById(savedSessionId)!!
+        assertNull(updated.session.dailyRoutineId)
+        assertNull(updated.blocks.single().block.routineId)
+        assertNull(updated.blocks.single().block.dailyRoutineId)
+    }
+
+    @Test
     fun `restoreDeletedSession cleanly handles auto-increment DAO fallback without PK collisions`() = runTest {
         val db = FakeSampleAppDatabase()
         val repo = Repository(db, FakeTransactionRunner(db))
@@ -367,9 +507,18 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
             override suspend fun delete(routine: Routine) {
                 routinesStorage.removeAll { it.id == routine.id }
                 routineBlocksStorage.removeAll { it.routineId == routine.id }
+                for (i in sessionsStorage.indices) {
+                    if (sessionsStorage[i].dailyRoutineId == routine.id) {
+                        sessionsStorage[i] = sessionsStorage[i].copy(dailyRoutineId = null)
+                    }
+                }
                 for (i in blocksStorage.indices) {
-                    if (blocksStorage[i].routineId == routine.id) {
-                        blocksStorage[i] = blocksStorage[i].copy(routineId = null)
+                    val blk = blocksStorage[i]
+                    if (blk.routineId == routine.id || blk.dailyRoutineId == routine.id) {
+                        blocksStorage[i] = blk.copy(
+                            routineId = if (blk.routineId == routine.id) null else blk.routineId,
+                            dailyRoutineId = if (blk.dailyRoutineId == routine.id) null else blk.dailyRoutineId
+                        )
                     }
                 }
             }
@@ -382,6 +531,9 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
 
         private val sessionDaoImpl = object : SessionDao {
             override suspend fun insertSession(session: Session): Long {
+                require(session.dailyRoutineId == null || routinesStorage.any { it.id == session.dailyRoutineId }) {
+                    "FOREIGN KEY constraint failed on sessions.dailyRoutineId=${session.dailyRoutineId}"
+                }
                 val id = if (session.id > 0L) session.id else (sessionsStorage.maxOfOrNull { it.id } ?: 0L) + 1L
                 sessionsStorage.removeAll { it.id == id }
                 sessionsStorage.add(session.copy(id = id))
@@ -419,6 +571,12 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
 
         private val blockDaoImpl = object : BlockDao {
             override suspend fun insertBlock(block: SessionBlock): Long {
+                require(block.routineId == null || routinesStorage.any { it.id == block.routineId }) {
+                    "FOREIGN KEY constraint failed on session_blocks.routineId=${block.routineId}"
+                }
+                require(block.dailyRoutineId == null || routinesStorage.any { it.id == block.dailyRoutineId }) {
+                    "FOREIGN KEY constraint failed on session_blocks.dailyRoutineId=${block.dailyRoutineId}"
+                }
                 val id = if (block.id > 0L) block.id else (blocksStorage.maxOfOrNull { it.id } ?: 0L) + 1L
                 blocksStorage.removeAll { it.id == id }
                 blocksStorage.add(block.copy(id = id))

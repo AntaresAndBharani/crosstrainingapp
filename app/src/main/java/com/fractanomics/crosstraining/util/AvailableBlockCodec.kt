@@ -115,7 +115,8 @@ data class HydratedAvailableBlockSeed(
     val rawIsCompleted: Boolean = true,
     val exercises: List<HydratedBlockExerciseSeed>,
     val persistedRepMaxes: List<RepMax>,
-    val isStandaloneExercise: Boolean = false
+    val isStandaloneExercise: Boolean = false,
+    val sourceDailyRoutineId: Long? = null
 )
 
 data class SessionBlockHydrationResult(
@@ -407,14 +408,19 @@ object AvailableBlockCodec {
     }
 
     /**
-     * Matches whether a logged [SessionBlock] belongs to [block], supporting both local `routineId`
-     * matches and cross-device title/subBlock matches when local IDs differ after sync.
+     * Matches whether a logged [SessionBlock] belongs to [block], excluding standalone exercises
+     * and honoring explicit `routineId` when present, with title/subBlock fallback when `routineId == null`.
      */
     fun matchesAvailableBlock(
         sessionBlock: SessionBlock,
         block: AvailableBlock
     ): Boolean {
-        if (block.id > 0L && sessionBlock.routineId == block.id) return true
+        if (sessionBlock.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)) {
+            return false
+        }
+        if (block.id > 0L && sessionBlock.routineId != null) {
+            return sessionBlock.routineId == block.id
+        }
         val title = block.title.trim()
         if (title.isEmpty()) return false
         return sessionBlock.subBlock.equals(title, ignoreCase = true) ||
@@ -422,15 +428,57 @@ object AvailableBlockCodec {
     }
 
     /**
+     * Groups matching [SessionBlock] rows inside a single session into per-occurrence complex clusters,
+     * preserving session order and splitting whenever a non-matching block intervenes or an exercise repeats.
+     */
+    fun clusterMatchingComplexBlocks(
+        orderedSessionBlocks: List<BlockWithSets>,
+        predicate: (BlockWithSets) -> Boolean
+    ): List<List<BlockWithSets>> {
+        val sorted = orderedSessionBlocks.sortedBy { it.block.position }
+        val clusters = mutableListOf<MutableList<BlockWithSets>>()
+        val currentClusterExKeys = mutableSetOf<String>()
+        var inRun = false
+
+        for (bws in sorted) {
+            if (!predicate(bws)) {
+                inRun = false
+                currentClusterExKeys.clear()
+                continue
+            }
+            val parsedIds = RoutineTargetCodec.parseExerciseIdsPreservingOrder(bws.block.exerciseIdsCsv)
+            val exId = bws.block.mainExerciseId?.takeIf { it > 0L } ?: parsedIds.singleOrNull()
+            val exKey = if (exId != null && exId > 0L) {
+                "id:$exId"
+            } else {
+                "name:${bws.block.name.trim().lowercase()}"
+            }
+            if (!inRun || exKey in currentClusterExKeys) {
+                clusters += mutableListOf(bws)
+                currentClusterExKeys.clear()
+                currentClusterExKeys += exKey
+                inRun = true
+            } else {
+                clusters.last().add(bws)
+                currentClusterExKeys += exKey
+            }
+        }
+        return clusters
+    }
+
+    /**
      * Extracts per-exercise set weights and a formatted footer summary from the most recent
-     * logged [SessionWithBlocks] for [block].
+     * logged [SessionWithBlocks] for [block], optionally scoped by [blockPredicate] and occurrence slot.
      */
     fun resolveLastBlockSession(
         block: AvailableBlock,
         sessions: List<SessionWithBlocks>,
         exercises: List<Exercise>,
         weightUnit: String = "kg",
-        excludeSessionId: Long? = null
+        excludeSessionId: Long? = null,
+        blockPredicate: ((SessionWithBlocks, BlockWithSets) -> Boolean)? = null,
+        occurrenceIndex: Int = 0,
+        totalOccurrences: Int = 1
     ): LastBlockSessionSummary? {
         val byId = exercises.associateBy { it.id }
         val sortedSessions = sessions
@@ -445,9 +493,19 @@ object AvailableBlockCodec {
         var fallbackSummary: LastBlockSessionSummary? = null
 
         for (sw in sortedSessions) {
-            val matching = sw.blocks
-                .filter { bws -> matchesAvailableBlock(bws.block, block) }
-                .sortedBy { it.block.position }
+            val predicate: (BlockWithSets) -> Boolean = { bws ->
+                matchesAvailableBlock(bws.block, block) &&
+                    (blockPredicate == null || blockPredicate(sw, bws))
+            }
+            val matching = if (totalOccurrences > 1) {
+                clusterMatchingComplexBlocks(sw.blocks, predicate)
+                    .getOrNull(occurrenceIndex)
+                    .orEmpty()
+            } else {
+                sw.blocks
+                    .filter(predicate)
+                    .sortedBy { it.block.position }
+            }
             if (matching.isEmpty()) continue
 
             val byExerciseId = linkedMapOf<Long, List<Double?>>()
@@ -730,10 +788,11 @@ object AvailableBlockCodec {
             }
 
             val rawSub = bws.block.subBlock.trim()
+            val drSuffix = bws.block.dailyRoutineId?.let { ":dr=$it" }.orEmpty()
             val signature = when {
                 isStandaloneEx -> "standalone_ex:$idx"
-                matchedBlock != null -> "ab:${matchedBlock.id}"
-                rawSub.isNotEmpty() -> "sub:${rawSub.lowercase()}"
+                matchedBlock != null -> "ab:${matchedBlock.id}$drSuffix"
+                rawSub.isNotEmpty() -> "sub:${rawSub.lowercase()}$drSuffix"
                 else -> "single:$idx"
             }
             if (signature != lastSignature || signature.startsWith("single:") || signature.startsWith("standalone_ex:")) {
@@ -890,7 +949,9 @@ object AvailableBlockCodec {
                 rawIsCompleted = firstBlock.isCompleted,
                 exercises = exerciseSeeds,
                 persistedRepMaxes = persistedRms,
-                isStandaloneExercise = firstBlock.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)
+                isStandaloneExercise = firstBlock.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true),
+                sourceDailyRoutineId = groupBlocks.firstNotNullOfOrNull { it.block.dailyRoutineId }
+                    ?: session.session.dailyRoutineId
             )
         }
 

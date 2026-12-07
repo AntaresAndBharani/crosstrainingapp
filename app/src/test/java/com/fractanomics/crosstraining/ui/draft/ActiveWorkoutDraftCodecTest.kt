@@ -352,4 +352,64 @@ class ActiveWorkoutDraftCodecTest {
         assertNotNull(decoded)
         assertEquals(timing, decoded!!.timingDraft)
     }
+
+    @Test
+    fun `sourceDailyRoutineId and sourceDailyRoutineTitle round-trip per loaded block cleanly`() {
+        val today = LocalDate.of(2026, 12, 7)
+        val draft = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = today.toEpochDay(),
+            loadedRoutineId = null,
+            loadedBlocks = listOf(
+                ActiveLoadedBlockSnapshot(
+                    uiKey = "blk-a",
+                    itemKind = "BLOCK",
+                    blockId = 11L,
+                    blockTitle = "Snatch Wave",
+                    sourceDailyRoutineId = 42L,
+                    sourceDailyRoutineTitle = "Olympic A"
+                ),
+                ActiveLoadedBlockSnapshot(
+                    uiKey = "ex-b",
+                    itemKind = "EXERCISE",
+                    blockId = 0L,
+                    blockTitle = "Back Squat",
+                    sourceDailyRoutineId = 43L,
+                    sourceDailyRoutineTitle = "Strength B"
+                )
+            )
+        )
+        val decoded = ActiveWorkoutDraftCodec.decode(ActiveWorkoutDraftCodec.encode(draft))
+        assertNotNull(decoded)
+        assertEquals(2, decoded!!.loadedBlocks.size)
+        assertEquals(42L, decoded.loadedBlocks[0].sourceDailyRoutineId)
+        assertEquals("Olympic A", decoded.loadedBlocks[0].sourceDailyRoutineTitle)
+        assertEquals(43L, decoded.loadedBlocks[1].sourceDailyRoutineId)
+        assertEquals("Strength B", decoded.loadedBlocks[1].sourceDailyRoutineTitle)
+    }
+
+    @Test
+    fun `legacy block dailyRoutineId round-trips cleanly in ActiveWorkoutDraftCodec`() {
+        val today = LocalDate.of(2026, 12, 7)
+        val draft = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = today.toEpochDay(),
+            loadedRoutineId = null,
+            legacyBlocks = listOf(
+                ActiveLegacyBlockSnapshot(
+                    name = "Quick Bench",
+                    kind = "STRENGTH",
+                    dailyRoutineId = 88L
+                ),
+                ActiveLegacyBlockSnapshot(
+                    name = "Ad-hoc Curls",
+                    kind = "ACCESSORY",
+                    dailyRoutineId = null
+                )
+            )
+        )
+        val decoded = ActiveWorkoutDraftCodec.decode(ActiveWorkoutDraftCodec.encode(draft))
+        assertNotNull(decoded)
+        assertEquals(2, decoded!!.legacyBlocks.size)
+        assertEquals(88L, decoded.legacyBlocks[0].dailyRoutineId)
+        assertNull(decoded.legacyBlocks[1].dailyRoutineId)
+    }
 }

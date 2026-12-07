@@ -139,7 +139,7 @@ class DailyRoutineProgressTest {
                         ),
                         sets = listOf(BlockSet(blockId = 1001L, position = 0, reps = 5, weight = 100.0))
                     ),
-                    // Ad-hoc standalone log outside Daily Routine still contributes to RDL trend!
+                    // Standalone exercise logged inside this Daily Routine contributes to RDL trend
                     BlockWithSets(
                         block = SessionBlock(
                             id = 1002L,
@@ -154,8 +154,27 @@ class DailyRoutineProgressTest {
                     )
                 )
             ),
+            // Separate workout outside this Daily Routine must NOT leak into Lower Day RDL trend
             SessionWithBlocks(
-                session = Session(id = 102L, cycleId = 1L, date = day2, title = "Lower Day"),
+                session = Session(id = 103L, cycleId = 1L, date = day1.plusDays(1), title = "Upper Pull", dailyRoutineId = 99L),
+                blocks = listOf(
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 1005L,
+                            sessionId = 103L,
+                            position = 0,
+                            name = "Romanian Deadlift",
+                            kind = BlockKind.STRENGTH,
+                            format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = 2L,
+                            dailyRoutineId = 99L
+                        ),
+                        sets = listOf(BlockSet(blockId = 1005L, position = 0, reps = 5, weight = 140.0))
+                    )
+                )
+            ),
+            SessionWithBlocks(
+                session = Session(id = 102L, cycleId = 1L, date = day2, title = "Lower Day", dailyRoutineId = 30L),
                 blocks = listOf(
                     BlockWithSets(
                         block = SessionBlock(
@@ -166,7 +185,8 @@ class DailyRoutineProgressTest {
                             kind = BlockKind.STRENGTH,
                             mainExerciseId = 1L,
                             routineId = 5L,
-                            subBlock = "Squat Wave"
+                            subBlock = "Squat Wave",
+                            dailyRoutineId = 30L
                         ),
                         sets = listOf(BlockSet(blockId = 1003L, position = 0, reps = 5, weight = 105.0))
                     ),
@@ -178,7 +198,8 @@ class DailyRoutineProgressTest {
                             name = "Romanian Deadlift",
                             kind = BlockKind.STRENGTH,
                             format = STANDALONE_EXERCISE_SESSION_FORMAT,
-                            mainExerciseId = 2L
+                            mainExerciseId = 2L,
+                            dailyRoutineId = 30L
                         ),
                         sets = listOf(BlockSet(blockId = 1004L, position = 0, reps = 8, weight = 80.0))
                     )
@@ -206,15 +227,92 @@ class DailyRoutineProgressTest {
         assertEquals(105.0, summaries[0].allTimeTop ?: 0.0, 0.001)
         assertTrue(summaries[0].bestPrBadges.any { it.contains("5RM Back Squat") })
 
-        // RDL stayed flat 0 kg
+        // RDL stayed flat 0 kg (140 kg from routine 99 did not leak)
         assertEquals(DailyRoutineItemType.EXERCISE, summaries[1].itemType)
         assertEquals(ConstituentTrendDirection.FLAT, summaries[1].trendDirection)
+        assertEquals(80.0, summaries[1].allTimeTop ?: 0.0, 0.001)
         assertEquals("3s eccentric", summaries[1].subtitle)
 
         // Hip Thrust never logged
         assertEquals(DailyRoutineItemType.EXERCISE, summaries[2].itemType)
         assertEquals(ConstituentTrendDirection.NONE, summaries[2].trendDirection)
         assertNull(summaries[2].lastTop)
+    }
+
+    @Test
+    fun `resolveDefaultSelectedDailyRoutine prefers explicit dailyRoutineId even when session title was customized`() {
+        val routineA = DailyRoutine(id = 10L, title = "Day A", notes = "", items = emptyList())
+        val routineB = DailyRoutine(id = 20L, title = "Day B", notes = "", items = emptyList())
+        val sessions = listOf(
+            SessionWithBlocks(
+                session = Session(id = 1L, cycleId = 1L, date = LocalDate.of(2026, 11, 10), title = "Day A", dailyRoutineId = 10L),
+                blocks = emptyList()
+            ),
+            SessionWithBlocks(
+                // Renamed session title that would fool title-only lookup into picking routineA,
+                // yet explicit dailyRoutineId points to routineB
+                session = Session(id = 2L, cycleId = 1L, date = LocalDate.of(2026, 11, 18), title = "Day A", dailyRoutineId = 20L),
+                blocks = emptyList()
+            )
+        )
+        val selected = resolveDefaultSelectedDailyRoutine(listOf(routineA, routineB), sessions)
+        assertEquals(20L, selected?.id)
+    }
+
+    @Test
+    fun `filterComplexDrillDownPerformances filters per exercise and resolves mixed-metric units cleanly`() {
+        val airBike = Exercise(10L, "Air Bike", ExerciseCategory.MACHINE, MetricType.CALORIES, "cal", false)
+        val complex = AvailableBlock(
+            id = 55L,
+            title = "Engine Mixed",
+            instructions = "",
+            exercises = listOf(
+                AvailableBlockExercise(1L, "Back Squat", true),
+                AvailableBlockExercise(10L, "Air Bike", false)
+            ),
+            trackedPrs = emptyList()
+        )
+        val routine = DailyRoutine(
+            id = 31L,
+            title = "Mixed Day",
+            notes = "",
+            items = listOf(DailyRoutineItem.BlockRef(55L, "Engine Mixed", complex))
+        )
+        val d1 = LocalDate.of(2026, 11, 20)
+        val session = SessionWithBlocks(
+            session = Session(id = 201L, cycleId = 1L, date = d1, title = "Mixed Day", dailyRoutineId = 31L),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(id = 1L, sessionId = 201L, position = 0, name = "Back Squat", kind = BlockKind.STRENGTH, mainExerciseId = 1L, routineId = 55L, subBlock = "Engine Mixed", dailyRoutineId = 31L),
+                    sets = listOf(BlockSet(blockId = 1L, position = 0, reps = 5, weight = 110.0))
+                ),
+                BlockWithSets(
+                    block = SessionBlock(id = 2L, sessionId = 201L, position = 1, name = "Air Bike", kind = BlockKind.CARDIO, mainExerciseId = 10L, routineId = 55L, subBlock = "Engine Mixed", notes = "[log_metric=CALORIES]", dailyRoutineId = 31L),
+                    sets = listOf(BlockSet(blockId = 2L, position = 0, reps = 1, metricValue = 22.0))
+                )
+            )
+        )
+        val summary = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routine,
+            sessions = listOf(session),
+            repMaxes = emptyList(),
+            exercises = listOf(backSquat, airBike),
+            weightUnit = "kg"
+        ).single()
+
+        val exMap = mapOf(1L to backSquat, 10L to airBike)
+        val (allPerfs, allUnit) = filterComplexDrillDownPerformances(summary, null, exMap, "kg")
+        assertEquals(2, allPerfs.size)
+        assertEquals("kg", allUnit)
+
+        val (sqPerfs, sqUnit) = filterComplexDrillDownPerformances(summary, complex.exercises[0], exMap, "kg")
+        assertEquals(1, sqPerfs.size)
+        assertEquals("kg", sqUnit)
+
+        val (bikePerfs, bikeUnit) = filterComplexDrillDownPerformances(summary, complex.exercises[1], exMap, "kg")
+        assertEquals(1, bikePerfs.size)
+        assertEquals("cal", bikeUnit)
+        assertEquals(22.0, bikePerfs.single().top ?: 0.0, 0.001)
     }
 
     @Test

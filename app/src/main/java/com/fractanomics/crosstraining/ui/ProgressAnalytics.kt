@@ -8,6 +8,7 @@ import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
+import com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT
 import java.time.LocalDate
 
 /**
@@ -66,14 +67,16 @@ fun List<SessionWithBlocks>.blockPerformances(exerciseId: Long): List<BlockPerfo
 /** All block occurrences performing routine [routineId] or matching routine [routine], oldest first. */
 fun List<SessionWithBlocks>.routineBlockPerformances(routineId: Long, routine: Routine? = null): List<BlockPerformance> =
     performances { b ->
-        b.routineId == routineId ||
-            (routine != null && routine.name.isNotBlank() && (
-                b.subBlock.equals(routine.name, ignoreCase = true) ||
-                    b.name.equals(routine.name, ignoreCase = true)
-                )) ||
-            (routine != null && routine.mainExerciseId != null &&
-                b.routineId == null && b.subBlock.isBlank() &&
-                b.mainExerciseId == routine.mainExerciseId)
+        if (b.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)) {
+            return@performances false
+        }
+        if (b.routineId != null) {
+            return@performances b.routineId == routineId
+        }
+        routine != null && routine.name.isNotBlank() && (
+            b.subBlock.equals(routine.name, ignoreCase = true) ||
+                b.name.equals(routine.name, ignoreCase = true)
+            )
     }
 
 /** Attribution metadata connecting a [RepMax] record to the block and session where it was achieved. */

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +50,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -97,6 +99,7 @@ import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
@@ -310,7 +313,9 @@ internal class LoadedAvailableBlockState(
     val itemKind: SessionItemKind = SessionItemKind.BLOCK,
     val sourceRoutineItem: DailyRoutineItem? = null,
     val lastSessionDateFormatted: String? = null,
-    val hasPreFilledHistory: Boolean = false
+    val hasPreFilledHistory: Boolean = false,
+    initialSourceDailyRoutineId: Long? = null,
+    initialSourceDailyRoutineTitle: String = ""
 ) {
     val exerciseSections: SnapshotStateList<LoadedAvailableBlockExerciseState> = exerciseStates.toMutableStateList()
     val trackedPrSlots: SnapshotStateList<TrackedPrSlot> = initialTrackedPrs.toMutableStateList()
@@ -319,6 +324,8 @@ internal class LoadedAvailableBlockState(
     val persistedSessionPrKeys: SnapshotStateMap<String, Boolean> = mutableStateMapOf()
     val explicitlyAppliedPrKeys: SnapshotStateMap<String, Boolean> = mutableStateMapOf()
     var mutationCount by mutableIntStateOf(0)
+    var sourceDailyRoutineId by mutableStateOf<Long?>(initialSourceDailyRoutineId)
+    var sourceDailyRoutineTitle by mutableStateOf(initialSourceDailyRoutineTitle)
 
     val isCompactComplex: Boolean
         get() = itemKind == SessionItemKind.BLOCK && exerciseSections.size >= 2
@@ -941,7 +948,8 @@ internal class LoadedAvailableBlockState(
                     exerciseIdsCsv = "",
                     subBlock = if (isStandaloneEx) "" else block.title,
                     isCompleted = rawIsCompleted,
-                    newRepMaxes = activeSessionPrs.map { RepMaxDraft(it.movementId, it.rmReps, it.candidateWeight) }
+                    newRepMaxes = activeSessionPrs.map { RepMaxDraft(it.movementId, it.rmReps, it.candidateWeight) },
+                    dailyRoutineId = sourceDailyRoutineId
                 )
             )
         }
@@ -1052,7 +1060,8 @@ internal class LoadedAvailableBlockState(
                 subBlock = if (isStandaloneEx) "" else block.title.ifBlank { exState.subBlockTitle },
                 isCompleted = exState.rawIsCompleted,
                 newRepMaxes = prsForThis.map { RepMaxDraft(it.movementId, it.rmReps, it.candidateWeight) },
-                notes = encodedNotes
+                notes = encodedNotes,
+                dailyRoutineId = sourceDailyRoutineId
             )
         }
     }
@@ -1072,15 +1081,19 @@ internal class LoadedAvailableBlockState(
 
 internal fun firstTimeSubtitleForMetric(
     metric: ExerciseTargetMetric,
-    libraryMetricType: MetricType = MetricType.WEIGHT
-): String = when (metric) {
-    ExerciseTargetMetric.CALORIES -> "First time logging — enter calories"
-    ExerciseTargetMetric.TIME_SECONDS -> "First time logging — enter time (sec)"
-    ExerciseTargetMetric.METERS -> "First time logging — enter meters"
-    ExerciseTargetMetric.REPS -> if (libraryMetricType == MetricType.REPS) {
-        "First time logging — enter reps & optional weight"
-    } else {
-        "First time logging — enter set weights"
+    libraryMetricType: MetricType = MetricType.WEIGHT,
+    routineTitle: String? = null
+): String {
+    val prefix = if (!routineTitle.isNullOrBlank()) "First time in this routine" else "First time logging"
+    return when (metric) {
+        ExerciseTargetMetric.CALORIES -> "$prefix — enter calories"
+        ExerciseTargetMetric.TIME_SECONDS -> "$prefix — enter time (sec)"
+        ExerciseTargetMetric.METERS -> "$prefix — enter meters"
+        ExerciseTargetMetric.REPS -> if (libraryMetricType == MetricType.REPS) {
+            "$prefix — enter reps & optional weight"
+        } else {
+            "$prefix — enter set weights"
+        }
     }
 }
 
@@ -1096,7 +1109,8 @@ private fun buildTargetOrPrefillExerciseState(
     lastLoggedMetric: ExerciseTargetMetric?,
     lastDateFormatted: String?,
     defaultEmptyTileCount: Int,
-    rawFormat: String = ""
+    rawFormat: String = "",
+    routineTitle: String? = null
 ): LoadedAvailableBlockExerciseState {
     if (targetSetsCount != null && targetSpec != null) {
         val cleanSets = targetSetsCount.coerceAtLeast(1)
@@ -1141,10 +1155,14 @@ private fun buildTargetOrPrefillExerciseState(
             if (hasSkipped) roundIdx + 1 else null
         }
         val banner = "Target: ${formatDailyRoutineTargetSummary(cleanSets, targetSpec)}"
-        val dateLabel = if (hasPriorWeights) {
-            "Pre-filled weights from last session ($lastDateFormatted)"
-        } else {
-            null
+        val dateLabel = when {
+            hasPriorWeights && !routineTitle.isNullOrBlank() ->
+                "Pre-filled weights from last in $routineTitle ($lastDateFormatted)"
+            hasPriorWeights ->
+                "Pre-filled weights from last session ($lastDateFormatted)"
+            !routineTitle.isNullOrBlank() && activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT ->
+                "First time in this routine — enter set weights"
+            else -> null
         }
         return LoadedAvailableBlockExerciseState(
             exerciseId = exerciseId,
@@ -1199,10 +1217,15 @@ private fun buildTargetOrPrefillExerciseState(
                 ""
             }
         }
+        val prefillLabel = if (!routineTitle.isNullOrBlank()) {
+            "Pre-filled from last in $routineTitle ($lastDateFormatted)"
+        } else {
+            "Pre-filled from last session ($lastDateFormatted)"
+        }
         return LoadedAvailableBlockExerciseState(
             exerciseId = exerciseId,
             exerciseName = exerciseName,
-            lastSessionDateLabel = "Pre-filled from last session ($lastDateFormatted)",
+            lastSessionDateLabel = prefillLabel,
             initialWeights = initialWeights,
             initialPerSetReps = initialPerSetReps,
             rawFormat = rawFormat,
@@ -1217,7 +1240,7 @@ private fun buildTargetOrPrefillExerciseState(
     return LoadedAvailableBlockExerciseState(
         exerciseId = exerciseId,
         exerciseName = exerciseName,
-        lastSessionDateLabel = firstTimeSubtitleForMetric(defaultMetric, libraryMetricType),
+        lastSessionDateLabel = firstTimeSubtitleForMetric(defaultMetric, libraryMetricType, routineTitle = routineTitle),
         initialWeights = emptyTiles,
         rawFormat = rawFormat,
         initialMetric = defaultMetric,
@@ -1236,16 +1259,28 @@ internal fun buildLoadedAvailableBlockState(
     routineTargetSetsCount: Int? = null,
     routineExerciseTargets: Map<Long, RoutineExerciseTargetSpec> = emptyMap(),
     routineExerciseTargetsByName: Map<String, RoutineExerciseTargetSpec> = emptyMap(),
-    sourceRoutineItem: DailyRoutineItem? = null
+    sourceRoutineItem: DailyRoutineItem? = null,
+    routineFilter: DailyRoutine? = null,
+    occurrenceIndex: Int = 0,
+    totalOccurrences: Int = 1
 ): LoadedAvailableBlockState {
     val exercisesById = exercises.associateBy { it.id }
     val exercisesByLowerName = exercises.associateBy { it.name.trim().lowercase() }
+    val blockPredicate: ((SessionWithBlocks, BlockWithSets) -> Boolean)? = routineFilter?.let { filter ->
+        { sw, bws ->
+            val hasExplicit = sw.blocks.any { it.block.dailyRoutineId != null }
+            DailyRoutineCodec.blockBelongsToDailyRoutine(sw.session, bws.block, filter, hasExplicit)
+        }
+    }
     val lastSession = AvailableBlockCodec.resolveLastBlockSession(
         block = block,
         sessions = sessions,
         exercises = exercises,
         weightUnit = weightUnit,
-        excludeSessionId = editingSessionId
+        excludeSessionId = editingSessionId,
+        blockPredicate = blockPredicate,
+        occurrenceIndex = occurrenceIndex,
+        totalOccurrences = totalOccurrences
     )
     val resolvedSlots = AvailableBlockCodec.normalizeTrackedPrSlots(
         block.trackedPrs.map { slot ->
@@ -1279,7 +1314,8 @@ internal fun buildLoadedAvailableBlockState(
                 lastMetricValues = prevMetrics,
                 lastLoggedMetric = prevLoggedMetric,
                 lastDateFormatted = lastSession?.dateFormatted,
-                defaultEmptyTileCount = 3
+                defaultEmptyTileCount = 3,
+                routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
             )
             LoadedAvailableBlockExerciseState(
                 exerciseId = built.exerciseId,
@@ -1305,13 +1341,20 @@ internal fun buildLoadedAvailableBlockState(
                 initialSkippedFlags = built.skippedFlags.toList()
             )
         }
+        val showPreFill = !isEditMode &&
+            lastSession?.dateFormatted != null &&
+            exStates.any { it.lastSessionDateLabel?.startsWith("Pre-filled") == true }
         return LoadedAvailableBlockState(
             block = block,
             exerciseStates = exStates,
             initialTrackedPrs = resolvedSlots,
             isEditMode = isEditMode,
             editingSessionId = editingSessionId,
-            sourceRoutineItem = sourceRoutineItem
+            sourceRoutineItem = sourceRoutineItem,
+            lastSessionDateFormatted = if (showPreFill) lastSession?.dateFormatted else null,
+            hasPreFilledHistory = showPreFill,
+            initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
+            initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
         )
     }
 
@@ -1529,7 +1572,9 @@ internal fun buildLoadedAvailableBlockState(
         editingSessionId = editingSessionId,
         sourceRoutineItem = sourceRoutineItem,
         lastSessionDateFormatted = if (showPreFill) lastSession?.dateFormatted else null,
-        hasPreFilledHistory = showPreFill
+        hasPreFilledHistory = showPreFill,
+        initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
+        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
     )
 }
 
@@ -1573,7 +1618,8 @@ internal fun buildHydratedBlockState(
     seed: HydratedAvailableBlockSeed,
     exercises: List<Exercise>,
     editingSessionId: Long?,
-    isEditMode: Boolean = true
+    isEditMode: Boolean = true,
+    dailyRoutines: List<DailyRoutine> = emptyList()
 ): LoadedAvailableBlockState {
     val byId = exercises.associateBy { it.id }
     val byLowerName = exercises.associateBy { it.name.trim().lowercase() }
@@ -1751,6 +1797,10 @@ internal fun buildHydratedBlockState(
         }
     )
 
+    val hydratedDailyRoutineTitle = seed.sourceDailyRoutineId?.let { drId ->
+        dailyRoutines.firstOrNull { it.id == drId }?.title
+    }.orEmpty()
+
     return LoadedAvailableBlockState(
         block = effectiveBlock,
         exerciseStates = exStates,
@@ -1763,7 +1813,9 @@ internal fun buildHydratedBlockState(
         rawSection = seed.rawSection,
         rawKind = seed.rawKind,
         rawIsCompleted = seed.rawIsCompleted,
-        itemKind = if (seed.isStandaloneExercise) SessionItemKind.EXERCISE else SessionItemKind.BLOCK
+        itemKind = if (seed.isStandaloneExercise) SessionItemKind.EXERCISE else SessionItemKind.BLOCK,
+        initialSourceDailyRoutineId = seed.sourceDailyRoutineId,
+        initialSourceDailyRoutineTitle = hydratedDailyRoutineTitle
     )
 }
 
@@ -1778,13 +1830,19 @@ internal fun buildLoadedStandaloneExerciseState(
     editingSessionId: Long? = null,
     targetSetsCount: Int? = null,
     targetSpec: RoutineExerciseTargetSpec? = null,
-    sourceRoutineItem: DailyRoutineItem? = null
+    sourceRoutineItem: DailyRoutineItem? = null,
+    routineFilter: DailyRoutine? = null,
+    occurrenceIndex: Int = 0,
+    totalOccurrences: Int = 1
 ): LoadedAvailableBlockState {
     val last = DailyRoutineCodec.resolveLastExerciseSession(
         exercise = exercise,
         sessions = sessions,
         weightUnit = weightUnit,
-        excludeSessionId = editingSessionId
+        excludeSessionId = editingSessionId,
+        routineFilter = routineFilter,
+        occurrenceIndex = occurrenceIndex,
+        totalOccurrences = totalOccurrences
     )
     val meaningfulLast = last?.takeIf { it.topWeight != null }
     val exState = buildTargetOrPrefillExerciseState(
@@ -1799,7 +1857,8 @@ internal fun buildLoadedStandaloneExerciseState(
         lastLoggedMetric = meaningfulLast?.loggedMetric,
         lastDateFormatted = meaningfulLast?.dateFormatted,
         defaultEmptyTileCount = 4,
-        rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT
+        rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
+        routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
     )
     val filteredRepMaxes = if (editingSessionId != null) {
         repMaxes.filter { it.sessionId != editingSessionId }
@@ -1824,6 +1883,7 @@ internal fun buildLoadedStandaloneExerciseState(
         ),
         trackedPrs = resolvedPrSlots
     )
+    val showPreFill = !isEditMode && meaningfulLast?.dateFormatted != null
     return LoadedAvailableBlockState(
         block = backingBlock,
         exerciseStates = listOf(exState),
@@ -1832,7 +1892,11 @@ internal fun buildLoadedStandaloneExerciseState(
         editingSessionId = editingSessionId,
         rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
         itemKind = SessionItemKind.EXERCISE,
-        sourceRoutineItem = sourceRoutineItem
+        sourceRoutineItem = sourceRoutineItem,
+        lastSessionDateFormatted = if (showPreFill) meaningfulLast?.dateFormatted else null,
+        hasPreFilledHistory = showPreFill,
+        initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
+        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
     )
 }
 
@@ -1923,7 +1987,9 @@ internal fun LoadedAvailableBlockState.toActiveLoadedBlockSnapshot(): ActiveLoad
                 rawNotes = sec.rawNotes,
                 libraryMetricType = sec.libraryMetricType.name
             )
-        }
+        },
+        sourceDailyRoutineId = sourceDailyRoutineId,
+        sourceDailyRoutineTitle = sourceDailyRoutineTitle
     )
 }
 
@@ -2027,7 +2093,9 @@ internal fun restoreLoadedAvailableBlockState(
         itemKind = runCatching { SessionItemKind.valueOf(snap.itemKind) }.getOrDefault(SessionItemKind.BLOCK),
         sourceRoutineItem = restoredRoutineItem,
         lastSessionDateFormatted = snap.lastSessionDateFormatted,
-        hasPreFilledHistory = snap.hasPreFilledHistory
+        hasPreFilledHistory = snap.hasPreFilledHistory,
+        initialSourceDailyRoutineId = snap.sourceDailyRoutineId,
+        initialSourceDailyRoutineTitle = snap.sourceDailyRoutineTitle
     ).apply {
         prWeightOverrides.putAll(snap.prWeightOverrides)
         customWeightOverrideFlags.putAll(snap.customWeightOverrideFlags)
@@ -3997,6 +4065,231 @@ internal fun LoadDailyRoutineSheet(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-destructive bottom sheet for changing which Daily Routine a workout session (and its logged
+ * exercises/complexes) is attributed to without clearing or altering any logged sets.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun LinkDailyRoutineSheet(
+    dailyRoutines: List<DailyRoutine>,
+    currentSessionRoutineId: Long?,
+    distinctBlockRoutineIds: List<Long>,
+    onDismiss: () -> Unit,
+    onSelectRoutine: (DailyRoutine?) -> Unit,
+    onKeepPerItemLinks: (() -> Unit)? = null
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(dailyRoutines, query) {
+        DailyRoutineCodec.filterDailyRoutines(dailyRoutines, query)
+    }
+    val hasMultipleBlockRoutines = currentSessionRoutineId == null && distinctBlockRoutineIds.size > 1
+    val effectiveSingleRoutineId = currentSessionRoutineId ?: distinctBlockRoutineIds.singleOrNull()
+    val isNoneSelected = !hasMultipleBlockRoutines && effectiveSingleRoutineId == null
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Daily Routine Attribution",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Choose which Daily Routine this workout counts toward. Logged exercises and sets will not be changed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (dailyRoutines.size > 5) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search routines...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear routine search")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasMultipleBlockRoutines && onKeepPerItemLinks != null) {
+                    OutlinedCard(
+                        onClick = onKeepPerItemLinks,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RadioButton(selected = true, onClick = null)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Keep per-item routine links (${distinctBlockRoutineIds.size} routines)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Each complex & exercise keeps the routine it was appended from",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedCard(
+                    onClick = { onSelectRoutine(null) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        if (isNoneSelected) 1.5.dp else 1.dp,
+                        if (isNoneSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    colors = CardDefaults.outlinedCardColors(
+                        containerColor = if (isNoneSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RadioButton(selected = isNoneSelected, onClick = null)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "None (Custom workout)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Counts toward exercise & complex history only, not any Daily Routine",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (filtered.isEmpty() && query.isNotBlank()) {
+                    Text(
+                        text = "No Daily Routines matching \"$query\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    filtered.forEach { routine ->
+                        val selected = !hasMultipleBlockRoutines && effectiveSingleRoutineId == routine.id
+                        val subtitle = buildString {
+                            append("${routine.blockCount} ")
+                            append(if (routine.blockCount == 1) "Complex" else "Complexes")
+                            append(" · ${routine.exerciseCount} ")
+                            append(if (routine.exerciseCount == 1) "Exercise" else "Exercises")
+                        }
+                        OutlinedCard(
+                            onClick = { onSelectRoutine(routine) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            colors = CardDefaults.outlinedCardColors(
+                                containerColor = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(selected = selected, onClick = null)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = routine.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }

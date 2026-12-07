@@ -412,6 +412,8 @@ internal fun CompactComplexLogCard(
                         } else {
                             null
                         },
+                        sourceDailyRoutineTitle = blockState.sourceDailyRoutineTitle,
+                        isEditMode = blockState.isEditMode,
                         onAddSet = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             blockState.addComplexSet()
@@ -1336,6 +1338,8 @@ private fun InlineCompactInputBox(
 @Composable
 private fun ComplexTableFooterRow(
     lastSessionDateFormatted: String?,
+    sourceDailyRoutineTitle: String = "",
+    isEditMode: Boolean = false,
     onAddSet: () -> Unit
 ) {
     Row(
@@ -1355,9 +1359,18 @@ private fun ComplexTableFooterRow(
                 style = MaterialTheme.typography.labelLarge
             )
         }
-        if (!lastSessionDateFormatted.isNullOrBlank()) {
+        val footerText = when {
+            !lastSessionDateFormatted.isNullOrBlank() && sourceDailyRoutineTitle.isNotBlank() ->
+                stringResource(R.string.complex_prefilled_from_routine, sourceDailyRoutineTitle, lastSessionDateFormatted)
+            !lastSessionDateFormatted.isNullOrBlank() ->
+                stringResource(R.string.complex_prefilled_from, lastSessionDateFormatted)
+            !isEditMode && sourceDailyRoutineTitle.isNotBlank() ->
+                stringResource(R.string.complex_first_time_in_routine, sourceDailyRoutineTitle)
+            else -> null
+        }
+        if (!footerText.isNullOrBlank()) {
             Text(
-                text = stringResource(R.string.complex_prefilled_from, lastSessionDateFormatted),
+                text = footerText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

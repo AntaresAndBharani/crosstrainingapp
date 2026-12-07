@@ -385,4 +385,132 @@ class AppDatabaseMigrationTest {
         assertTrue(cursor.isNull(5))
         cursor.close()
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate11To12_addsDailyRoutineAttributionAndBackfillsUnambiguousSessions() {
+        helper.createDatabase(TEST_DB, 11).apply {
+            val cycleValues = ContentValues().apply {
+                put("id", 1L)
+                put("name", "Strength Cycle")
+                put("startDate", 19000L)
+                putNull("endDate")
+                put("goal", "Base")
+                put("isActive", 1)
+                put("type", "STRENGTH_WEIGHTLIFTING")
+                put("fastDaysOfWeek", 0)
+                put("restDaysOfWeek", 0)
+                putNull("startingWeightKg")
+                putNull("targetWeightKg")
+                put("isBaselineAutoDerived", 0)
+            }
+            insert("cycles", SQLiteDatabase.CONFLICT_REPLACE, cycleValues)
+
+            fun insertRoutine(id: Long, name: String, defaultFormat: String) {
+                insert(
+                    "routines",
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                    ContentValues().apply {
+                        put("id", id)
+                        put("name", name)
+                        putNull("mainExerciseId")
+                        put("description", "")
+                        put("defaultFormat", defaultFormat)
+                    }
+                )
+            }
+            insertRoutine(100L, "Lower Body A", "DAILY_ROUTINE")
+            insertRoutine(101L, "Upper Push", "DAILY_ROUTINE")
+            insertRoutine(102L, "upper push", "DAILY_ROUTINE")
+            insertRoutine(103L, "DT Complex", "AVAILABLE_BLOCK")
+
+            fun insertSession(id: Long, date: Long, title: String) {
+                insert(
+                    "sessions",
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                    ContentValues().apply {
+                        put("id", id)
+                        put("cycleId", 1L)
+                        put("date", date)
+                        put("title", title)
+                        put("notes", "")
+                    }
+                )
+            }
+            insertSession(10L, 20000L, "  lower body a  ")
+            insertSession(11L, 20001L, "Upper Push")
+            insertSession(12L, 20002L, "DT Complex")
+
+            fun insertBlock(id: Long, sessionId: Long, name: String) {
+                insert(
+                    "session_blocks",
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                    ContentValues().apply {
+                        put("id", id)
+                        put("sessionId", sessionId)
+                        put("position", 0)
+                        put("name", name)
+                        put("kind", "STRENGTH")
+                        put("format", "")
+                        put("scheme", "")
+                        putNull("mainExerciseId")
+                        putNull("routineId")
+                        put("description", "")
+                        put("resultText", "")
+                        putNull("resultValue")
+                        put("notes", "")
+                        put("section", "")
+                        put("exerciseIdsCsv", "")
+                        put("subBlock", "")
+                        put("isCompleted", 1)
+                    }
+                )
+            }
+            insertBlock(1000L, 10L, "Back Squat")
+            insertBlock(1001L, 11L, "Bench Press")
+            close()
+        }
+
+        val dbV12 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            12,
+            true,
+            AppDatabase.MIGRATION_11_12
+        )
+
+        dbV12.query("SELECT id, dailyRoutineId FROM sessions ORDER BY id").use { cursor ->
+            assertEquals(3, cursor.count)
+            assertTrue(cursor.moveToFirst())
+            assertEquals(10L, cursor.getLong(0))
+            assertEquals(100L, cursor.getLong(1))
+            assertTrue(cursor.moveToNext())
+            assertEquals(11L, cursor.getLong(0))
+            assertTrue(cursor.isNull(1))
+            assertTrue(cursor.moveToNext())
+            assertEquals(12L, cursor.getLong(0))
+            assertTrue(cursor.isNull(1))
+        }
+
+        dbV12.query("SELECT id, dailyRoutineId FROM session_blocks ORDER BY id").use { cursor ->
+            assertEquals(2, cursor.count)
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1000L, cursor.getLong(0))
+            assertEquals(100L, cursor.getLong(1))
+            assertTrue(cursor.moveToNext())
+            assertEquals(1001L, cursor.getLong(0))
+            assertTrue(cursor.isNull(1))
+        }
+
+        dbV12.execSQL("PRAGMA foreign_keys = ON")
+        dbV12.execSQL("DELETE FROM routines WHERE id = 100")
+
+        dbV12.query("SELECT dailyRoutineId FROM sessions WHERE id = 10").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertTrue(cursor.isNull(0))
+        }
+        dbV12.query("SELECT dailyRoutineId FROM session_blocks WHERE id = 1000").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertTrue(cursor.isNull(0))
+        }
+    }
 }
