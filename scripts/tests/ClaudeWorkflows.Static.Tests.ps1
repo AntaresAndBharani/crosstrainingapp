@@ -4,6 +4,7 @@
     - .github/workflows/claude.yml
     - .github/workflows/pr-review.yml
     - .github/workflows/prompts/pr-review.md
+    plus the architecture diagram standard contract (docs/architecture.md, README.md link).
     Dot-sourced by Invoke-ScriptTests.ps1.
 #>
 
@@ -17,7 +18,7 @@ $PrReviewPromptPath = [System.IO.Path]::GetFullPath(
     (Join-Path $PSScriptRoot "../../.github/workflows/prompts/pr-review.md")
 )
 
-Write-Host "--- static hygiene: claude.yml, pr-review.yml & prompts/pr-review.md ---"
+Write-Host "--- static hygiene: claude.yml, pr-review.yml, prompts/pr-review.md & docs/architecture.md ---"
 
 # ---------------------------------------------------------------------------
 # 1. Interactive @claude Workflow (.github/workflows/claude.yml)
