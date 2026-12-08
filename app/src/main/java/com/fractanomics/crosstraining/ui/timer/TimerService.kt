@@ -62,6 +62,7 @@ class TimerService : Service() {
 
     private lateinit var timerEngine: TimerEngine
     private lateinit var notificationManager: NotificationManagerCompat
+    internal lateinit var wakeLockController: TimerWakeLockController
     internal lateinit var teardownController: TimerTeardownController
     internal lateinit var actionDispatcher: TimerNotificationActionDispatcher
 
@@ -69,6 +70,9 @@ class TimerService : Service() {
         super.onCreate()
         timerEngine = TimerEngineProvider.get(this)
         notificationManager = NotificationManagerCompat.from(this)
+        wakeLockController = TimerWakeLockController(
+            wakeLock = AndroidTimerWakeLock(this)
+        )
         createNotificationChannel()
 
         mediaSession = MediaSessionCompat(this, "TimerServiceMediaSession").apply {
@@ -95,6 +99,9 @@ class TimerService : Service() {
             },
             onStopService = {
                 stopSelf()
+            },
+            onReleaseWakeLock = {
+                wakeLockController.release()
             }
         )
 
@@ -116,9 +123,17 @@ class TimerService : Service() {
             val notification = buildNotification(timerEngine.snapshot.value)
             startForeground(NOTIFICATION_ID, notification)
             timerEngine.start()
+            wakeLockController.syncForSnapshot(
+                timerEngine.snapshot.value,
+                isServiceActive = teardownController.isServiceActive
+            )
             startObservingTimer()
         } else {
             actionDispatcher.handleAction(action)
+            wakeLockController.syncForSnapshot(
+                timerEngine.snapshot.value,
+                isServiceActive = teardownController.isServiceActive
+            )
         }
         return START_NOT_STICKY
     }
@@ -128,7 +143,9 @@ class TimerService : Service() {
         observerJob = serviceScope.launch {
             timerEngine.snapshot.collectLatest { snapshot ->
                 val terminated = teardownController.onSnapshotUpdated(snapshot)
-                if (!terminated && teardownController.isServiceActive) {
+                val active = !terminated && teardownController.isServiceActive
+                wakeLockController.syncForSnapshot(snapshot, isServiceActive = active)
+                if (active) {
                     val notification = buildNotification(snapshot)
                     try {
                         notificationManager.notify(NOTIFICATION_ID, notification)
@@ -212,6 +229,7 @@ class TimerService : Service() {
 
     override fun onDestroy() {
         teardownController.performGracefulTeardown()
+        wakeLockController.release()
         observerJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
