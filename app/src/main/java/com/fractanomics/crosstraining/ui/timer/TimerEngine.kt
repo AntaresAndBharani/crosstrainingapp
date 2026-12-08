@@ -1,10 +1,12 @@
 package com.fractanomics.crosstraining.ui.timer
 
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class RemovedTimerStageSnapshot(
@@ -23,15 +26,35 @@ data class RemovedTimerStageSnapshot(
     val transitionWasRunning: Boolean = false
 )
 
+private data class CoalescedTickBucket(
+    val origin: TimerOrigin,
+    val kind: TimerTickKind,
+    val label: String,
+    val sourceBlockKey: String?,
+    val fromLabel: String?,
+    val toLabel: String?,
+    var deltaSeconds: Int
+) {
+    fun matches(other: TimerActiveTick): Boolean =
+        origin == other.origin &&
+            kind == other.kind &&
+            label == other.label &&
+            sourceBlockKey == other.sourceBlockKey &&
+            fromLabel == other.fromLabel &&
+            toLabel == other.toLabel
+}
+
 class TimerEngine(
     private val context: Context? = null,
     private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val alertController: TimerAlertController = AndroidTimerAlertController(context)
+    private val alertController: TimerAlertController = AndroidTimerAlertController(context),
+    private val monotonicClockMillis: (() -> Long)? = null
 ) {
 
     private val scope = CoroutineScope(coroutineDispatcher + Job())
     private var timerJob: Job? = null
+    private var loopGeneration: Long = 0L
 
     private var config = WorkoutTimerConfig()
     val currentConfig: WorkoutTimerConfig get() = config
@@ -52,10 +75,14 @@ class TimerEngine(
      */
     val activeTicks: SharedFlow<TimerActiveTick> = _activeTicks.asSharedFlow()
 
-    private fun emitActiveTick(current: TimerSnapshot) {
+    private fun buildActiveTick(
+        current: TimerSnapshot,
+        deltaSeconds: Int = 1,
+        wallClockMillis: Long = clockMillis()
+    ): TimerActiveTick? {
         val cfg = current.activeConfig
         val stageLabel = cfg.workoutLabel.ifBlank { cfg.mode.label }
-        val tick = when (current.phase) {
+        return when (current.phase) {
             TimerPhase.WORK, TimerPhase.REST -> TimerActiveTick(
                 origin = cfg.origin,
                 kind = if (cfg.isWarmupStage) TimerTickKind.WARMUP else TimerTickKind.STAGE,
@@ -63,8 +90,8 @@ class TimerEngine(
                 sourceBlockKey = cfg.sourceBlockKey,
                 fromLabel = null,
                 toLabel = null,
-                deltaSeconds = 1,
-                wallClockMillis = clockMillis()
+                deltaSeconds = deltaSeconds,
+                wallClockMillis = wallClockMillis
             )
             TimerPhase.TRANSITION -> {
                 val next = current.queuedNextStage?.config
@@ -77,13 +104,81 @@ class TimerEngine(
                     sourceBlockKey = null,
                     fromLabel = from,
                     toLabel = to,
-                    deltaSeconds = 1,
-                    wallClockMillis = clockMillis()
+                    deltaSeconds = deltaSeconds,
+                    wallClockMillis = wallClockMillis
                 )
             }
-            else -> return
+            else -> null
         }
-        _activeTicks.tryEmit(tick)
+    }
+
+    private fun emitActiveTick(current: TimerSnapshot) {
+        buildActiveTick(current, deltaSeconds = 1, wallClockMillis = clockMillis())?.let {
+            _activeTicks.tryEmit(it)
+        }
+    }
+
+    private fun recordCoalescedTick(buckets: MutableList<CoalescedTickBucket>, current: TimerSnapshot) {
+        val tick = buildActiveTick(current, deltaSeconds = 1, wallClockMillis = 0L) ?: return
+        val last = buckets.lastOrNull()
+        if (last != null && last.matches(tick)) {
+            last.deltaSeconds += tick.deltaSeconds
+        } else {
+            buckets += CoalescedTickBucket(
+                origin = tick.origin,
+                kind = tick.kind,
+                label = tick.label,
+                sourceBlockKey = tick.sourceBlockKey,
+                fromLabel = tick.fromLabel,
+                toLabel = tick.toLabel,
+                deltaSeconds = tick.deltaSeconds
+            )
+        }
+    }
+
+    private fun flushCoalescedTicks(buckets: List<CoalescedTickBucket>, trailingUnsteppedSeconds: Int) {
+        if (buckets.isEmpty()) return
+        val effectiveEndWallMs = clockMillis() - trailingUnsteppedSeconds.coerceAtLeast(0).toLong() * 1_000L
+        val totalActiveSeconds = buckets.sumOf { it.deltaSeconds }
+        var cumulativeActive = 0
+        for (bucket in buckets) {
+            cumulativeActive += bucket.deltaSeconds
+            val remainingAfterBucket = (totalActiveSeconds - cumulativeActive).coerceAtLeast(0)
+            val bucketWallMs = effectiveEndWallMs - remainingAfterBucket.toLong() * 1_000L
+            _activeTicks.tryEmit(
+                TimerActiveTick(
+                    origin = bucket.origin,
+                    kind = bucket.kind,
+                    label = bucket.label,
+                    sourceBlockKey = bucket.sourceBlockKey,
+                    fromLabel = bucket.fromLabel,
+                    toLabel = bucket.toLabel,
+                    deltaSeconds = bucket.deltaSeconds,
+                    wallClockMillis = bucketWallMs
+                )
+            )
+        }
+    }
+
+    private fun readCurrentMonotonicOrNull(): Long? = when {
+        monotonicClockMillis != null -> monotonicClockMillis.invoke()
+        context != null -> SystemClock.elapsedRealtime()
+        else -> null
+    }
+
+    private fun stopLoop() {
+        loopGeneration++
+        timerJob?.cancel()
+        timerJob = null
+    }
+
+    private fun startLoop() {
+        stopLoop()
+        val generation = loopGeneration
+        val initialAnchorMs = readCurrentMonotonicOrNull()
+        timerJob = scope.launch {
+            runAnchoredLoop(generation, initialAnchorMs)
+        }
     }
 
     /** Configures an idle/non-running timer stage with an optional single-slot queued next stage. */
@@ -129,7 +224,7 @@ class TimerEngine(
         newConfig: WorkoutTimerConfig,
         queuedStages: List<QueuedTimerStage> = emptyList()
     ) {
-        timerJob?.cancel()
+        stopLoop()
         alertController.stopTone()
         alertController.cancelVibration()
         config = newConfig
@@ -150,26 +245,20 @@ class TimerEngine(
     }
 
     fun start() {
-        if (_snapshot.value.isRunning) return
+        val current = _snapshot.value
+        if (current.isRunning) return
 
-        timerJob?.cancel()
-        timerJob = scope.launch {
-            if (_snapshot.value.phase == TimerPhase.IDLE || _snapshot.value.phase == TimerPhase.FINISHED) {
-                if (config.prepCountdownSeconds > 0) {
-                    runPrepPhase()
-                } else {
-                    startMainTimer()
-                }
-            } else {
-                // Resume paused timer (PREP, WORK, REST, or TRANSITION)
-                _snapshot.value = _snapshot.value.copy(isRunning = true)
-                runTimerLoop()
-            }
+        if (current.phase == TimerPhase.IDLE || current.phase == TimerPhase.FINISHED) {
+            launchConfiguredStage()
+        } else {
+            // Resume paused timer (PREP, WORK, REST, or TRANSITION) without re-firing entry alerts
+            _snapshot.value = current.copy(isRunning = true)
+            startLoop()
         }
     }
 
     fun pause() {
-        timerJob?.cancel()
+        stopLoop()
         _snapshot.value = _snapshot.value.copy(isRunning = false)
     }
 
@@ -233,7 +322,7 @@ class TimerEngine(
     fun restartCurrentStage() {
         val preservedQueue = _snapshot.value.queuedStages.map { syncStageAlerts(it) }
         val preservedCompleted = _snapshot.value.completedStagesCount
-        timerJob?.cancel()
+        stopLoop()
         alertController.stopTone()
         alertController.cancelVibration()
         _snapshot.value = _snapshot.value.copy(
@@ -254,7 +343,7 @@ class TimerEngine(
         val current = _snapshot.value
         if (current.phase != TimerPhase.FINISHED) return
 
-        timerJob?.cancel()
+        stopLoop()
         val syncedNext = nextConfig.copy(
             soundEnabled = config.soundEnabled,
             vibrationEnabled = config.vibrationEnabled
@@ -285,13 +374,14 @@ class TimerEngine(
                 queuedStages = queued,
                 totalSecondsRemaining = totalRem
             )
-            timerJob = scope.launch { runTimerLoop() }
+            startLoop()
         } else {
             promoteToConfig(
                 nextConfig = syncedNext,
                 newQueuedStages = emptyList(),
                 incrementCompletedStages = true,
-                forceRun = true
+                forceRun = true,
+                fromLoop = false
             )
         }
     }
@@ -418,7 +508,7 @@ class TimerEngine(
         }
         if (current.phase == TimerPhase.TRANSITION && sanitized.isEmpty()) {
             _snapshot.value = current.copy(queuedStages = emptyList())
-            finishTimer(totalElapsedOverride = current.totalSecondsElapsed)
+            finishTimer(totalElapsedOverride = current.totalSecondsElapsed, fromLoop = false)
             return
         }
         val recalculatedTotal = calculateTotalSecondsRemaining(
@@ -457,7 +547,7 @@ class TimerEngine(
         if (current.phase == TimerPhase.TRANSITION && idx == 0) {
             if (sanitizedStage.transitionSeconds <= 0) {
                 _snapshot.value = current.copy(queuedStages = updatedList)
-                promoteQueuedNextStage(forceRun = current.isRunning)
+                promoteQueuedNextStage(forceRun = current.isRunning, fromLoop = false)
                 return
             }
             val previousTransition = current.queuedStages.first().transitionSeconds
@@ -480,6 +570,7 @@ class TimerEngine(
                     queuedStages = updatedList,
                     totalSecondsRemaining = totalRem
                 )
+                if (current.isRunning) startLoop()
                 return
             }
         }
@@ -527,7 +618,7 @@ class TimerEngine(
         if (current.phase == TimerPhase.TRANSITION && oldHeadId != null && newHead != null && newHead.id != oldHeadId) {
             if (newHead.transitionSeconds <= 0) {
                 _snapshot.value = current.copy(queuedStages = reordered)
-                promoteQueuedNextStage(forceRun = current.isRunning)
+                promoteQueuedNextStage(forceRun = current.isRunning, fromLoop = false)
                 return
             }
             val nextRem = newHead.transitionSeconds.coerceIn(1, 3600)
@@ -549,6 +640,7 @@ class TimerEngine(
                 queuedStages = reordered,
                 totalSecondsRemaining = totalRem
             )
+            if (current.isRunning) startLoop()
             return
         }
         setQueuedStages(reordered)
@@ -577,7 +669,7 @@ class TimerEngine(
             val newHead = nextQueue.first()
             if (newHead.transitionSeconds <= 0) {
                 _snapshot.value = current.copy(queuedStages = nextQueue)
-                promoteQueuedNextStage(forceRun = current.isRunning)
+                promoteQueuedNextStage(forceRun = current.isRunning, fromLoop = false)
                 return snapshot
             }
             val nextRem = newHead.transitionSeconds.coerceIn(1, 3600)
@@ -599,6 +691,7 @@ class TimerEngine(
                 queuedStages = nextQueue,
                 totalSecondsRemaining = totalRem
             )
+            if (current.isRunning) startLoop()
             return snapshot
         }
         setQueuedStages(nextQueue)
@@ -625,7 +718,7 @@ class TimerEngine(
                 remainingRoundsRestOverrideSeconds = null,
                 queuedStages = restoredQueue
             )
-            timerJob?.cancel()
+            stopLoop()
             _snapshot.value = current.copy(
                 phase = TimerPhase.TRANSITION,
                 isRunning = snapshot.transitionWasRunning,
@@ -639,7 +732,7 @@ class TimerEngine(
                 totalSecondsRemaining = totalRem
             )
             if (snapshot.transitionWasRunning) {
-                timerJob = scope.launch { runTimerLoop() }
+                startLoop()
             }
             return true
         }
@@ -667,6 +760,7 @@ class TimerEngine(
                 queuedStages = nextQueue,
                 totalSecondsRemaining = totalRem
             )
+            if (current.isRunning) startLoop()
             return true
         }
         setQueuedStages(nextQueue)
@@ -716,9 +810,9 @@ class TimerEngine(
         val clamped = newSeconds.coerceIn(0, 3600)
         if (clamped == 0) {
             if (current.queuedNextStage != null) {
-                promoteQueuedNextStage(forceRun = current.isRunning)
+                promoteQueuedNextStage(forceRun = current.isRunning, fromLoop = false)
             } else {
-                finishTimer()
+                finishTimer(fromLoop = false)
             }
             return
         }
@@ -800,18 +894,20 @@ class TimerEngine(
             current.phase != TimerPhase.TRANSITION
         ) return
 
-        val wasRunning = current.isRunning
         if (current.phase == TimerPhase.TRANSITION) {
-            promoteQueuedNextStage(forceRun = true)
+            if (current.queuedNextStage != null) {
+                promoteQueuedNextStage(forceRun = true, fromLoop = false)
+            } else {
+                finishTimer(fromLoop = false)
+            }
             return
         }
 
-        timerJob?.cancel()
+        stopLoop()
         advanceToNextPhaseOrRound(fromLoop = false)
-        if (_snapshot.value.isRunning && _snapshot.value.phase != TimerPhase.FINISHED && !wasRunning) {
-            timerJob = scope.launch { runTimerLoop() }
-        } else if (wasRunning && _snapshot.value.isRunning && _snapshot.value.phase != TimerPhase.FINISHED) {
-            timerJob = scope.launch { runTimerLoop() }
+        val after = _snapshot.value
+        if (after.isRunning && after.phase != TimerPhase.FINISHED && timerJob?.isActive != true) {
+            startLoop()
         }
     }
 
@@ -840,7 +936,7 @@ class TimerEngine(
             ) {
                 return
             }
-            timerJob?.cancel()
+            stopLoop()
             val finalRound = current.totalRounds.coerceAtLeast(1)
             val roundSecs = config.baseWorkDurationSeconds()
             val restSecs = config.baseRestDurationSeconds()
@@ -892,6 +988,7 @@ class TimerEngine(
                 roundTotalSeconds = workSecs,
                 totalSecondsRemaining = remainingTotal
             )
+            if (current.isRunning) startLoop()
             return
         }
 
@@ -931,6 +1028,7 @@ class TimerEngine(
             targetRepsCurrentRound = if (config.mode == TimerMode.DEATH_BY) prevRound else 1,
             totalSecondsRemaining = remainingTotal
         )
+        if (current.isRunning) startLoop()
     }
 
     private fun resetInternal(
@@ -938,7 +1036,7 @@ class TimerEngine(
         resetCompletedStages: Boolean,
         resetAlerts: Boolean = false
     ) {
-        timerJob?.cancel()
+        stopLoop()
         if (resetAlerts) {
             alertController.stopTone()
             alertController.cancelVibration()
@@ -971,12 +1069,12 @@ class TimerEngine(
     }
 
     private fun launchConfiguredStage() {
-        timerJob?.cancel()
         if (config.prepCountdownSeconds > 0) {
-            timerJob = scope.launch { runPrepPhase() }
+            enterPrepPhase()
         } else {
-            timerJob = scope.launch { startMainTimer() }
+            enterWorkRound1(totalElapsedBase = 0, isRunning = true)
         }
+        startLoop()
     }
 
     private fun canEditRemainingRounds(current: TimerSnapshot): Boolean =
@@ -1003,8 +1101,8 @@ class TimerEngine(
         )
     }
 
-    private suspend fun runPrepPhase() {
-        var prepLeft = config.prepCountdownSeconds
+    private fun enterPrepPhase() {
+        val prepLeft = config.prepCountdownSeconds.coerceAtLeast(1)
         val current = _snapshot.value
         val totalSecs = calculateTotalSecondsRemaining(
             config = config,
@@ -1024,7 +1122,7 @@ class TimerEngine(
             totalRounds = config.totalRounds,
             roundSecondsRemaining = prepLeft,
             roundSecondsElapsed = 0,
-            roundTotalSeconds = config.prepCountdownSeconds,
+            roundTotalSeconds = prepLeft,
             totalSecondsElapsed = 0,
             totalSecondsRemaining = totalSecs,
             targetRepsCurrentRound = 1,
@@ -1035,27 +1133,8 @@ class TimerEngine(
             remainingRoundsDurationOverrideSeconds = null,
             remainingRoundsRestOverrideSeconds = null
         )
-
-        while (prepLeft > 0) {
-            if (prepLeft in 1..3 && config.soundEnabled) playBeep(high = false)
-            if (prepLeft in 1..3 && config.vibrationEnabled) vibrateShort()
-
-            delay(1000)
-            prepLeft--
-            _snapshot.value = _snapshot.value.copy(
-                roundSecondsRemaining = prepLeft,
-                roundSecondsElapsed = config.prepCountdownSeconds - prepLeft
-            )
-        }
-
-        if (config.soundEnabled) playBeep(high = true)
-        if (config.vibrationEnabled) vibrateLong()
-        startMainTimer()
-    }
-
-    private suspend fun startMainTimer() {
-        enterWorkRound1(totalElapsedBase = 0, isRunning = true)
-        runTimerLoop()
+        if (prepLeft in 1..3 && config.soundEnabled) playBeep(high = false)
+        if (prepLeft in 1..3 && config.vibrationEnabled) vibrateShort()
     }
 
     private fun enterWorkRound1(totalElapsedBase: Int, isRunning: Boolean) {
@@ -1092,62 +1171,190 @@ class TimerEngine(
         )
     }
 
-    private suspend fun runTimerLoop() {
-        while (_snapshot.value.isRunning && _snapshot.value.phase != TimerPhase.FINISHED) {
-            delay(1000)
-            val current = _snapshot.value
-            emitActiveTick(current)
+    private suspend fun runAnchoredLoop(generation: Long, initialAnchorMs: Long?) {
+        var virtualClockMs = 0L
+        val useVirtualClock = initialAnchorMs == null
+        fun nowMono(): Long = when {
+            useVirtualClock -> virtualClockMs
+            monotonicClockMillis != null -> monotonicClockMillis.invoke()
+            else -> SystemClock.elapsedRealtime()
+        }
 
-            val newRoundRemaining = current.roundSecondsRemaining - 1
-            val newRoundElapsed = current.roundSecondsElapsed + 1
-            val newTotalElapsed = current.totalSecondsElapsed + 1
-            val newTotalRemaining = (current.totalSecondsRemaining - 1).coerceAtLeast(0)
+        val startMono = initialAnchorMs ?: 0L
+        var lastObservedMs = startMono
+        var nextTickAtMs = startMono + 1_000L
+
+        while (currentCoroutineContext().isActive &&
+            loopGeneration == generation &&
+            _snapshot.value.isRunning &&
+            _snapshot.value.phase != TimerPhase.FINISHED
+        ) {
+            val beforeSleepMs = nowMono()
+            if (!useVirtualClock && beforeSleepMs < lastObservedMs) {
+                lastObservedMs = beforeSleepMs
+                nextTickAtMs = beforeSleepMs + 1_000L
+            }
+            val sleepMs = (nextTickAtMs - beforeSleepMs).coerceAtLeast(1L)
+            delay(sleepMs)
+            if (useVirtualClock) {
+                virtualClockMs += sleepMs
+            }
+            if (!currentCoroutineContext().isActive ||
+                loopGeneration != generation ||
+                !_snapshot.value.isRunning ||
+                _snapshot.value.phase == TimerPhase.FINISHED
+            ) {
+                return
+            }
+
+            val afterWakeMs = nowMono()
+            if (!useVirtualClock && afterWakeMs < lastObservedMs) {
+                lastObservedMs = afterWakeMs
+                nextTickAtMs = afterWakeMs + 1_000L
+                continue
+            }
+            if (afterWakeMs < nextTickAtMs) {
+                lastObservedMs = afterWakeMs
+                continue
+            }
+
+            val ticksDue = (((afterWakeMs - nextTickAtMs) / 1_000L) + 1L)
+                .coerceAtMost(MAX_CATCH_UP_SECONDS.toLong())
+                .toInt()
+            nextTickAtMs += ticksDue.toLong() * 1_000L
+            lastObservedMs = afterWakeMs
+
+            if (ticksDue == 1) {
+                stepSingleSecond(suppressAlerts = false, tickCollector = null)
+            } else {
+                val coalesced = mutableListOf<CoalescedTickBucket>()
+                var stepsTaken = 0
+                var finishAlertFired = false
+                for (i in 0 until ticksDue) {
+                    if (!_snapshot.value.isRunning || _snapshot.value.phase == TimerPhase.FINISHED) break
+                    val isLastCatchUpTick = (i == ticksDue - 1)
+                    stepSingleSecond(
+                        suppressAlerts = !isLastCatchUpTick,
+                        tickCollector = coalesced
+                    )
+                    stepsTaken++
+                    if (_snapshot.value.phase == TimerPhase.FINISHED) {
+                        if (isLastCatchUpTick) {
+                            finishAlertFired = true
+                        }
+                        break
+                    }
+                }
+                flushCoalescedTicks(
+                    buckets = coalesced,
+                    trailingUnsteppedSeconds = (ticksDue - stepsTaken).coerceAtLeast(0)
+                )
+                if (_snapshot.value.phase == TimerPhase.FINISHED && !finishAlertFired) {
+                    if (config.soundEnabled) playBeep(high = true)
+                    if (config.vibrationEnabled) vibrateLong()
+                }
+            }
+        }
+    }
+
+    private fun stepSingleSecond(
+        suppressAlerts: Boolean,
+        tickCollector: MutableList<CoalescedTickBucket>?
+    ) {
+        val current = _snapshot.value
+        if (current.phase == TimerPhase.PREP) {
+            val newPrepLeft = (current.roundSecondsRemaining - 1).coerceAtLeast(0)
             val sound = current.activeConfig.soundEnabled
             val vibrate = current.activeConfig.vibrationEnabled
+            if (newPrepLeft > 0) {
+                _snapshot.value = current.copy(
+                    roundSecondsRemaining = newPrepLeft,
+                    roundSecondsElapsed = (current.roundTotalSeconds - newPrepLeft).coerceAtLeast(0)
+                )
+                if (!suppressAlerts) {
+                    if (newPrepLeft in 1..3 && sound) playBeep(high = false)
+                    if (newPrepLeft in 1..3 && vibrate) vibrateShort()
+                }
+            } else {
+                if (!suppressAlerts) {
+                    if (sound) playBeep(high = true)
+                    if (vibrate) vibrateLong()
+                }
+                enterWorkRound1(totalElapsedBase = 0, isRunning = true)
+            }
+            return
+        }
 
+        if (tickCollector == null) {
+            emitActiveTick(current)
+        } else {
+            recordCoalescedTick(tickCollector, current)
+        }
+
+        val newRoundRemaining = current.roundSecondsRemaining - 1
+        val newRoundElapsed = current.roundSecondsElapsed + 1
+        val newTotalElapsed = current.totalSecondsElapsed + 1
+        val newTotalRemaining = (current.totalSecondsRemaining - 1).coerceAtLeast(0)
+        val sound = current.activeConfig.soundEnabled
+        val vibrate = current.activeConfig.vibrationEnabled
+
+        if (!suppressAlerts) {
             if (newRoundRemaining in 1..3 && sound) {
                 playBeep(high = false)
             }
             if (newRoundRemaining in 1..3 && vibrate) {
                 vibrateShort()
             }
+        }
 
-            if (newRoundRemaining <= 0) {
+        if (newRoundRemaining <= 0) {
+            if (!suppressAlerts) {
                 if (sound) playBeep(high = true)
                 if (vibrate) vibrateLong()
-                advanceToNextPhaseOrRound(
-                    fromLoop = true,
-                    totalElapsedOverride = newTotalElapsed
-                )
-            } else {
-                _snapshot.value = current.copy(
-                    roundSecondsRemaining = newRoundRemaining,
-                    roundSecondsElapsed = newRoundElapsed,
-                    totalSecondsElapsed = newTotalElapsed,
-                    totalSecondsRemaining = newTotalRemaining
-                )
             }
+            advanceToNextPhaseOrRound(
+                fromLoop = true,
+                totalElapsedOverride = newTotalElapsed,
+                suppressAlerts = true
+            )
+        } else {
+            _snapshot.value = current.copy(
+                roundSecondsRemaining = newRoundRemaining,
+                roundSecondsElapsed = newRoundElapsed,
+                totalSecondsElapsed = newTotalElapsed,
+                totalSecondsRemaining = newTotalRemaining
+            )
         }
     }
 
     private fun advanceToNextPhaseOrRound(
         fromLoop: Boolean = false,
-        totalElapsedOverride: Int? = null
+        totalElapsedOverride: Int? = null,
+        suppressAlerts: Boolean = false
     ) {
         val current = _snapshot.value
         val elapsedToCarry = totalElapsedOverride ?: current.totalSecondsElapsed
 
         if (current.phase == TimerPhase.PREP) {
-            if (!fromLoop) timerJob?.cancel()
+            if (!fromLoop) stopLoop()
             enterWorkRound1(totalElapsedBase = 0, isRunning = current.isRunning)
             return
         }
 
         if (current.phase == TimerPhase.TRANSITION) {
             if (current.queuedNextStage != null) {
-                promoteQueuedNextStage(forceRun = true, totalElapsedBase = elapsedToCarry)
+                promoteQueuedNextStage(
+                    forceRun = true,
+                    totalElapsedBase = elapsedToCarry,
+                    fromLoop = fromLoop,
+                    suppressAlerts = suppressAlerts
+                )
             } else {
-                finishTimer(totalElapsedOverride = elapsedToCarry)
+                finishTimer(
+                    totalElapsedOverride = elapsedToCarry,
+                    fromLoop = fromLoop,
+                    suppressAlerts = suppressAlerts
+                )
             }
             return
         }
@@ -1181,7 +1388,12 @@ class TimerEngine(
         if (current.currentRound < current.totalRounds) {
             advanceToNextWorkRound(current, elapsedToCarry)
         } else {
-            handleStageEnd(current, elapsedToCarry)
+            handleStageEnd(
+                current = current,
+                elapsedToCarry = elapsedToCarry,
+                fromLoop = fromLoop,
+                suppressAlerts = suppressAlerts
+            )
         }
     }
 
@@ -1218,10 +1430,19 @@ class TimerEngine(
         )
     }
 
-    private fun handleStageEnd(current: TimerSnapshot, elapsedToCarry: Int) {
+    private fun handleStageEnd(
+        current: TimerSnapshot,
+        elapsedToCarry: Int,
+        fromLoop: Boolean = false,
+        suppressAlerts: Boolean = false
+    ) {
         val queued = current.queuedNextStage
         if (queued == null) {
-            finishTimer(totalElapsedOverride = elapsedToCarry)
+            finishTimer(
+                totalElapsedOverride = elapsedToCarry,
+                fromLoop = fromLoop,
+                suppressAlerts = suppressAlerts
+            )
             return
         }
 
@@ -1250,13 +1471,20 @@ class TimerEngine(
                 totalSecondsRemaining = totalRem
             )
         } else {
-            promoteQueuedNextStage(forceRun = true, totalElapsedBase = elapsedToCarry)
+            promoteQueuedNextStage(
+                forceRun = true,
+                totalElapsedBase = elapsedToCarry,
+                fromLoop = fromLoop,
+                suppressAlerts = suppressAlerts
+            )
         }
     }
 
     private fun promoteQueuedNextStage(
         forceRun: Boolean,
-        totalElapsedBase: Int = _snapshot.value.totalSecondsElapsed
+        totalElapsedBase: Int = _snapshot.value.totalSecondsElapsed,
+        fromLoop: Boolean = false,
+        suppressAlerts: Boolean = false
     ) {
         val currentQueue = _snapshot.value.queuedStages
         val head = currentQueue.firstOrNull() ?: return
@@ -1265,7 +1493,9 @@ class TimerEngine(
             newQueuedStages = currentQueue.drop(1),
             incrementCompletedStages = true,
             forceRun = forceRun,
-            totalElapsedBase = totalElapsedBase
+            totalElapsedBase = totalElapsedBase,
+            fromLoop = fromLoop,
+            suppressAlerts = suppressAlerts
         )
     }
 
@@ -1274,12 +1504,16 @@ class TimerEngine(
         newQueuedStages: List<QueuedTimerStage>,
         incrementCompletedStages: Boolean,
         forceRun: Boolean,
-        totalElapsedBase: Int = _snapshot.value.totalSecondsElapsed
+        totalElapsedBase: Int = _snapshot.value.totalSecondsElapsed,
+        fromLoop: Boolean = false,
+        suppressAlerts: Boolean = false
     ) {
         val current = _snapshot.value
         val preservedSound = config.soundEnabled
         val preservedVibration = config.vibrationEnabled
-        timerJob?.cancel()
+        if (!fromLoop) {
+            stopLoop()
+        }
         config = nextConfig.copy(
             soundEnabled = preservedSound,
             vibrationEnabled = preservedVibration
@@ -1321,15 +1555,23 @@ class TimerEngine(
             completedStagesCount = nextCompletedCount
         )
 
-        if (config.soundEnabled) playBeep(high = true)
-        if (config.vibrationEnabled) vibrateLong()
-        if (forceRun) {
-            timerJob = scope.launch { runTimerLoop() }
+        if (!suppressAlerts) {
+            if (config.soundEnabled) playBeep(high = true)
+            if (config.vibrationEnabled) vibrateLong()
+        }
+        if (!fromLoop && forceRun) {
+            startLoop()
         }
     }
 
-    private fun finishTimer(totalElapsedOverride: Int? = null) {
-        timerJob?.cancel()
+    private fun finishTimer(
+        totalElapsedOverride: Int? = null,
+        fromLoop: Boolean = false,
+        suppressAlerts: Boolean = false
+    ) {
+        if (!fromLoop) {
+            stopLoop()
+        }
         val current = _snapshot.value
         _snapshot.value = current.copy(
             phase = TimerPhase.FINISHED,
@@ -1340,11 +1582,13 @@ class TimerEngine(
             remainingRoundsDurationOverrideSeconds = null,
             remainingRoundsRestOverrideSeconds = null
         )
-        if (config.soundEnabled) {
-            playBeep(high = true)
-        }
-        if (config.vibrationEnabled) {
-            vibrateLong()
+        if (!suppressAlerts) {
+            if (config.soundEnabled) {
+                playBeep(high = true)
+            }
+            if (config.vibrationEnabled) {
+                vibrateLong()
+            }
         }
     }
 
@@ -1388,13 +1632,14 @@ class TimerEngine(
     }
 
     fun release() {
-        timerJob?.cancel()
+        stopLoop()
         alertController.release()
     }
 
     companion object {
         const val MIN_CURRENT_INTERVAL_SECONDS: Int = 1
         const val MAX_CURRENT_INTERVAL_SECONDS: Int = 86_400
+        const val MAX_CATCH_UP_SECONDS: Int = 86_400
 
         fun getInstance(context: Context): TimerEngine = TimerEngineProvider.get(context)
 

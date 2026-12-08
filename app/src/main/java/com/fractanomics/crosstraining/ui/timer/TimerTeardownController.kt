@@ -9,7 +9,8 @@ class TimerTeardownController(
     private val onStopForeground: (removeNotification: Boolean) -> Unit,
     private val onDismissNotification: () -> Unit,
     private val onReleaseMediaSession: () -> Unit,
-    private val onStopService: () -> Unit
+    private val onStopService: () -> Unit,
+    private val onReleaseWakeLock: () -> Unit = {}
 ) {
     var isServiceActive: Boolean = false
         private set
@@ -59,7 +60,8 @@ class TimerTeardownController(
      * 1. Stops foreground state and removes notification.
      * 2. Dismisses the notification from the system notification manager.
      * 3. Releases MediaSessionCompat to avoid resource leaks.
-     * 4. Stops the foreground service.
+     * 4. Releases any held partial wake lock.
+     * 5. Stops the foreground service.
      */
     fun performGracefulTeardown() {
         if (!isServiceActive && isMediaSessionReleased && isNotificationDismissed) return
@@ -70,6 +72,7 @@ class TimerTeardownController(
         isNotificationDismissed = true
         onReleaseMediaSession()
         isMediaSessionReleased = true
+        onReleaseWakeLock()
         onStopService()
     }
 }
