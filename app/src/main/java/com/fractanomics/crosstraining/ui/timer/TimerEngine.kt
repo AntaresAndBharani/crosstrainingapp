@@ -199,7 +199,9 @@ class TimerEngine(
             config = newConfig
             val sanitizedQueue = queuedStages.map {
                 syncStageAlerts(
-                    stage = it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)),
+                    stage = it.copy(
+                        transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(it.transitionSeconds)
+                    ),
                     soundEnabled = newConfig.soundEnabled,
                     vibrationEnabled = newConfig.vibrationEnabled
                 )
@@ -230,7 +232,9 @@ class TimerEngine(
         config = newConfig
         val sanitizedQueue = queuedStages.map {
             syncStageAlerts(
-                stage = it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)),
+                stage = it.copy(
+                    transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(it.transitionSeconds)
+                ),
                 soundEnabled = newConfig.soundEnabled,
                 vibrationEnabled = newConfig.vibrationEnabled
             )
@@ -348,7 +352,7 @@ class TimerEngine(
             soundEnabled = config.soundEnabled,
             vibrationEnabled = config.vibrationEnabled
         )
-        val sanitizedTransition = transitionSeconds.coerceAtLeast(0)
+        val sanitizedTransition = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(transitionSeconds)
         if (sanitizedTransition > 0) {
             val queued = listOf(QueuedTimerStage(config = syncedNext, transitionSeconds = sanitizedTransition))
             val totalRem = calculateTotalSecondsRemaining(
@@ -504,7 +508,9 @@ class TimerEngine(
     fun setQueuedStages(stages: List<QueuedTimerStage>) {
         val current = _snapshot.value
         val sanitized = stages.map {
-            syncStageAlerts(it.copy(transitionSeconds = it.transitionSeconds.coerceAtLeast(0)))
+            syncStageAlerts(
+                it.copy(transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(it.transitionSeconds))
+            )
         }
         if (current.phase == TimerPhase.TRANSITION && sanitized.isEmpty()) {
             _snapshot.value = current.copy(queuedStages = emptyList())
@@ -537,7 +543,7 @@ class TimerEngine(
         val sanitizedStage = syncStageAlerts(
             updated.copy(
                 id = stageId,
-                transitionSeconds = updated.transitionSeconds.coerceAtLeast(0)
+                transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(updated.transitionSeconds)
             )
         )
         val updatedList = current.queuedStages.toMutableList().apply {
@@ -769,7 +775,9 @@ class TimerEngine(
 
     /** Appends a new stage to the tail of [TimerSnapshot.queuedStages]. */
     fun appendQueuedStage(stage: QueuedTimerStage) {
-        val sanitized = stage.copy(transitionSeconds = stage.transitionSeconds.coerceAtLeast(0))
+        val sanitized = stage.copy(
+            transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(stage.transitionSeconds)
+        )
         setQueuedStages(_snapshot.value.queuedStages + sanitized)
     }
 
@@ -785,15 +793,72 @@ class TimerEngine(
         setQueuedStages(updatedQueue)
     }
 
-    /** Updates the config of [TimerSnapshot.queuedNextStage] (or initializes with 60s transition if absent). */
-    fun updateQueuedNextConfig(nextConfig: WorkoutTimerConfig) {
+    /** Updates the config of [TimerSnapshot.queuedNextStage] (or initializes with [defaultTransitionSeconds] if absent). */
+    fun updateQueuedNextConfig(
+        nextConfig: WorkoutTimerConfig,
+        defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    ) {
         val existingHead = _snapshot.value.queuedStages.firstOrNull()
         val updatedHead = if (existingHead != null) {
             existingHead.copy(config = nextConfig)
         } else {
-            QueuedTimerStage(config = nextConfig, transitionSeconds = 60)
+            QueuedTimerStage(
+                config = nextConfig,
+                transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(defaultTransitionSeconds)
+            )
         }
         setQueuedNextStage(updatedHead)
+    }
+
+    /** Updates only [transitionSeconds] (`0..3600`) for a queued stage identified by [stageId]. */
+    fun updateQueuedStageTransition(stageId: String, transitionSeconds: Int) {
+        val existing = _snapshot.value.queuedStages.firstOrNull { it.id == stageId } ?: return
+        updateQueuedStage(
+            stageId = stageId,
+            updated = existing.copy(
+                transitionSeconds = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(transitionSeconds)
+            )
+        )
+    }
+
+    private fun resolveBulkEligibleStartIndex(current: TimerSnapshot): Int? = when (current.phase) {
+        TimerPhase.TRANSITION -> 1
+        TimerPhase.PREP, TimerPhase.WORK, TimerPhase.REST ->
+            if (current.activeConfig.isWarmupStage) 1 else 0
+        TimerPhase.IDLE, TimerPhase.FINISHED -> null
+    }
+
+    /** Sets all eligible upcoming block-to-block transitions uniformly to [transitionSeconds] (`0..3600`). */
+    fun setUpcomingTransitions(transitionSeconds: Int) {
+        val current = _snapshot.value
+        val startIdx = resolveBulkEligibleStartIndex(current) ?: return
+        if (startIdx > current.queuedStages.lastIndex) return
+        val clamped = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(transitionSeconds)
+        val updated = current.queuedStages.mapIndexed { idx, stage ->
+            if (idx >= startIdx) stage.copy(transitionSeconds = clamped) else stage
+        }
+        setQueuedStages(updated)
+    }
+
+    /** Shifts each eligible upcoming block-to-block transition relatively by [deltaSeconds], clamped `0..3600`. */
+    fun adjustUpcomingTransitions(deltaSeconds: Int) {
+        val current = _snapshot.value
+        val startIdx = resolveBulkEligibleStartIndex(current) ?: return
+        if (startIdx > current.queuedStages.lastIndex) return
+        val updated = current.queuedStages.mapIndexed { idx, stage ->
+            if (idx >= startIdx) {
+                val shifted = (stage.transitionSeconds.toLong() + deltaSeconds.toLong())
+                    .coerceIn(
+                        WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS.toLong(),
+                        WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS.toLong()
+                    )
+                    .toInt()
+                stage.copy(transitionSeconds = shifted)
+            } else {
+                stage
+            }
+        }
+        setQueuedStages(updated)
     }
 
     /** Adjusts remaining countdown seconds while in [TimerPhase.TRANSITION]. */
@@ -807,7 +872,7 @@ class TimerEngine(
     fun setTransitionRemaining(newSeconds: Int) {
         val current = _snapshot.value
         if (current.phase != TimerPhase.TRANSITION) return
-        val clamped = newSeconds.coerceIn(0, 3600)
+        val clamped = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(newSeconds)
         if (clamped == 0) {
             if (current.queuedNextStage != null) {
                 promoteQueuedNextStage(forceRun = current.isRunning, fromLoop = false)

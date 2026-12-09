@@ -53,7 +53,7 @@ flowchart LR
     VM --> TextParse
     VM --> BackupMod
     Repo -->|"atomic DAO access"| Room
-    VM -->|"theme, unit, role, drafts"| Prefs
+    VM -->|"theme, unit, role, timer defaults, drafts"| Prefs
     Screens -->|"Google Sign-In sheet"| CredMgr
     CredMgr -->|"ID token -> signInWithCredential"| SyncMgr
     SyncMgr -->|"auth & syncMutex"| FBAuth
@@ -75,7 +75,7 @@ flowchart LR
 | System | Hosting / Provider | Auth / Secret Names | Guardrails / Notes | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **Room SQLite (`crosstraining.db`, `crosstraining-demo.db`)** | On-device Android SQLite (Room `2.6.1`, KSP) | None (local app sandbox) | Schema `v12`, `exportSchema = true` (`5.json`–`12.json`); explicit migrations `1->12` registered on both `build()` and `demo()`; `crosstraining.db` included in Android Auto Backup (`allowBackup="true"`) | Offline-first source of truth for 11 tables (`cycles`, `exercises`, `routines`, `routine_blocks`, `sessions`, `session_blocks`, `block_sets`, `rep_maxes`, `cycle_goals`, `weight_entries`, `daily_logs`) |
-| **`SharedPreferences("crosstraining-prefs")`** | On-device Android XML preferences | None (local app sandbox) | No Jetpack DataStore used; Real vs. Demo workout/library JSON drafts stored under isolated keys (`active_workout_draft_real` / `_demo`, `library_drafts_real` / `_demo`); demo toggle resets to Real on launch | Persists theme, weight unit, user role, warm-up defaults, "Remember Me" auth flags, and crash-safe workout/library drafts |
+| **`SharedPreferences("crosstraining-prefs")`** | On-device Android XML preferences | None (local app sandbox) | No Jetpack DataStore used; Real vs. Demo workout/library JSON drafts stored under isolated keys (`active_workout_draft_real` / `_demo`, `library_drafts_real` / `_demo`); demo toggle resets to Real on launch | Persists theme, weight unit, user role, warm-up & timer transition defaults, "Remember Me" auth flags, and crash-safe workout/library drafts |
 | **AndroidX Credential Manager** | On-device Google Play Services / OS (`androidx.credentials:1.3.0`, `googleid:1.1.1`) | `R.string.default_web_client_id` (public OAuth client ID) | Uses `GetGoogleIdOption` + `GoogleIdTokenCredential`; `play-services-auth` is in Gradle deps while legacy `GoogleSignInClient` is unused | Interactive Google account selection producing ID tokens for Firebase Auth |
 | **Firebase Authentication** | Firebase (`virgymia-c2cc7`) | Android `google-services.json`; Cloud Run `FIREBASE_WEB_API_KEY` (public Web SDK key on `/authorize`) | Supports Google ID token link/sign-in, Email/Password, Password Reset, and Anonymous fallback (`5s` timeout); Cloud Run uses `firebase-admin/auth` public-key verification (no `roles/firebaseauth.admin`) | Identifies athletes/coaches (`uid`), isolates user cloud documents, and authenticates `/authorize` logins |
 | **Cloud Firestore** | Google Cloud / Firebase (`virgymia-c2cc7`) | Firebase Auth ID token (Android) / GCP compute SA `roles/datastore.user` (Cloud Run) | Strict `environments/{production|snapshot}` isolation (`BuildConfig.APP_ENV` / MCP `env`); `syncMutex` + `20s` timeout + empty-overwrite guard + 90-day tombstone purge; `cycles` is local-only; Cloud Run serializes writes via mutex + `db.runTransaction` (10,000-item doc cap) | Cross-device cloud backup & bidirectional MCP sync (`users/{uid}/data/{exercises,routines,sessions,cycle_goals,rep_maxes,weight_entries,daily_logs}`) plus community `shared_workouts/{code}` |

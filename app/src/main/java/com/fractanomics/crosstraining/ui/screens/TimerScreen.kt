@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.ui.components.ActiveContinuousTimerCard
+import com.fractanomics.crosstraining.ui.components.DurationTapToTypeDialog
 import com.fractanomics.crosstraining.ui.components.NextModeConfigSheet
 import com.fractanomics.crosstraining.ui.components.RecoveryBadgeTone
 import com.fractanomics.crosstraining.ui.components.ReorderItemsSheet
@@ -63,13 +64,15 @@ import com.fractanomics.crosstraining.ui.timer.asStandaloneQuickTimer
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerService
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TimerScreen(
     outerPadding: PaddingValues,
-    onOpenDrawer: () -> Unit = {}
+    onOpenDrawer: () -> Unit = {},
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
 ) {
     val context = LocalContext.current
     val timerEngine = remember { TimerEngineProvider.get(context) }
@@ -86,6 +89,7 @@ fun TimerScreen(
         )
     }
     var editingStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
+    var editingTransitionStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var showNextModeSheet by remember { mutableStateOf(false) }
     var continueFromFinishedMode by remember { mutableStateOf(false) }
     var showReorderQueueSheet by remember { mutableStateOf(false) }
@@ -210,7 +214,8 @@ fun TimerScreen(
                             onMoveStage = { stageId, delta ->
                                 timerEngine.moveQueuedStage(stageId, delta)
                             },
-                            onOpenReorderQueue = { showReorderQueueSheet = true }
+                            onOpenReorderQueue = { showReorderQueueSheet = true },
+                            onEditStageTransition = { stage -> editingTransitionStage = stage }
                         )
 
                         Button(
@@ -261,7 +266,8 @@ fun TimerScreen(
                     onMoveQueuedStage = { stageId, delta ->
                         timerEngine.moveQueuedStage(stageId, delta)
                     },
-                    onOpenReorderQueue = { showReorderQueueSheet = true }
+                    onOpenReorderQueue = { showReorderQueueSheet = true },
+                    defaultTransitionSeconds = defaultTransitionSeconds
                 )
             }
         }
@@ -274,6 +280,7 @@ fun TimerScreen(
             baseSoundEnabled = snapshot.activeConfig.soundEnabled,
             baseVibrationEnabled = snapshot.activeConfig.vibrationEnabled,
             isContinueFromFinished = continueFromFinishedMode,
+            defaultTransitionSeconds = defaultTransitionSeconds,
             onDismiss = {
                 showNextModeSheet = false
                 editingStage = null
@@ -296,6 +303,22 @@ fun TimerScreen(
                 if (currentEditing != null) {
                     handleRemoveStageWithUndo(currentEditing.id)
                 }
+            }
+        )
+    }
+
+    editingTransitionStage?.let { targetStage ->
+        val stageTitle = targetStage.config.workoutLabel.ifBlank { targetStage.config.mode.label }
+        DurationTapToTypeDialog(
+            title = "Transition before $stageTitle",
+            initialSeconds = targetStage.transitionSeconds,
+            minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+            maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+            helperText = "Pick a preset or enter 0–3600 seconds (0s starts immediately).",
+            quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
+            onDismiss = { editingTransitionStage = null },
+            onConfirm = { secs ->
+                timerEngine.updateQueuedStageTransition(targetStage.id, secs)
             }
         )
     }

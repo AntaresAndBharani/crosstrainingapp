@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -60,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
+import com.fractanomics.crosstraining.ui.timer.BulkTransitionAdjustmentUiState
 import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
 import com.fractanomics.crosstraining.ui.timer.QueuedTimerStage
 import com.fractanomics.crosstraining.ui.timer.SessionTimerBlockEntry
@@ -89,10 +93,15 @@ private sealed class QueueSheetEditTarget {
     data object ContinueFromFinished : QueueSheetEditTarget()
 }
 
+private sealed class PreStartTransitionDialogTarget {
+    data class SingleStage(val stage: QueuedTimerStage) : PreStartTransitionDialogTarget()
+    data object Bulk : PreStartTransitionDialogTarget()
+}
+
 /**
  * In-session modal bottom sheet presenting:
  * - Routine-aware pre-start queue setup with Block Anchor Strip, 6-mode starting configurator
- *   (defaulting to E3MOM × sets), and editable auto-extrapolated remaining queue (`1:00` transitions);
+ *   (defaulting to E3MOM × sets), and editable auto-extrapolated remaining queue (configurable default transitions, factory `2:00`, with Warm-up → Block 1 starting directly at `0s`);
  * - Or active multi-stage continuous workout timer execution & live queue editing.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -110,6 +119,9 @@ fun InSessionTimerSheet(
     warmupDefaults: WorkoutWarmupDefaults = WorkoutWarmupDefaults.FACTORY_DEFAULT,
     onSaveWarmupDefaults: (WorkoutWarmupDefaults) -> Unit = {},
     onResetWarmupDefaults: () -> Unit = {},
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+    onSaveDefaultTransitionSeconds: (Int) -> Unit = {},
+    onResetDefaultTransitionSeconds: () -> Unit = {},
     onStartService: () -> Unit = {},
     timerOrigin: TimerOrigin = TimerOrigin.LOG_SESSION
 ) {
@@ -118,9 +130,12 @@ fun InSessionTimerSheet(
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isEngineActive = snapshot.phase != TimerPhase.IDLE
     var editTarget by remember { mutableStateOf<QueueSheetEditTarget?>(null) }
+    var preStartTransitionDialog by remember { mutableStateOf<PreStartTransitionDialogTarget?>(null) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showReorderQueueSheet by remember { mutableStateOf(false) }
+
+    val cleanDefaultTransition = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(defaultTransitionSeconds)
 
     val baseConfig = timerEngine.currentConfig.copy(
         soundEnabled = false,
@@ -148,12 +163,14 @@ fun InSessionTimerSheet(
                 TimerQueueAnchor.Warmup -> WorkoutTimerQueueBuilder.buildFromWarmup(
                     entries = sessionBlocks,
                     warmupDefaults = warmupDefaults,
-                    baseConfig = baseConfig
+                    baseConfig = baseConfig,
+                    defaultTransitionSeconds = cleanDefaultTransition
                 )
                 is TimerQueueAnchor.Block -> WorkoutTimerQueueBuilder.buildFromAnchor(
                     entries = sessionBlocks,
                     anchorIndex = safeInitialAnchor.index,
-                    baseConfig = baseConfig
+                    baseConfig = baseConfig,
+                    defaultTransitionSeconds = cleanDefaultTransition
                 )
             }
         }
@@ -203,6 +220,13 @@ fun InSessionTimerSheet(
         if (showDefaultsSavedNotice) {
             delay(2_200L)
             showDefaultsSavedNotice = false
+        }
+    }
+    var showTransitionDefaultSavedNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(showTransitionDefaultSavedNotice) {
+        if (showTransitionDefaultSavedNotice) {
+            delay(2_200L)
+            showTransitionDefaultSavedNotice = false
         }
     }
 
@@ -267,6 +291,18 @@ fun InSessionTimerSheet(
             }
             hasCustomizedQueue = true
         }
+    }
+
+    fun updateAllEligibleTransitions(secs: Int, baselineDefault: Int = cleanDefaultTransition) {
+        val sanitized = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(secs)
+        val startIdx = if (draftConfig.isWarmupStage) 1 else 0
+        draftQueuedStages = draftQueuedStages.mapIndexed { idx, stage ->
+            if (idx >= startIdx) stage.copy(transitionSeconds = sanitized) else stage
+        }
+        if (!hasSessionBlocks) {
+            timerEngine.setQueuedStages(draftQueuedStages)
+        }
+        hasCustomizedQueue = hasCustomizedQueue || sanitized != baselineDefault
     }
 
     ModalBottomSheet(
@@ -374,34 +410,38 @@ fun InSessionTimerSheet(
                     onMoveQueuedStage = { stageId, delta ->
                         timerEngine.moveQueuedStage(stageId, delta)
                     },
-                    onOpenReorderQueue = { showReorderQueueSheet = true }
+                    onOpenReorderQueue = { showReorderQueueSheet = true },
+                    defaultTransitionSeconds = cleanDefaultTransition
                 )
             } else if (hasSessionBlocks) {
                 // Routine-aware Block Anchor Strip + Starting Configurator + Extrapolated Queue Timeline
                 val isWarmupSelected = selectedAnchor is TimerQueueAnchor.Warmup
-                val reAnchorTo: (TimerQueueAnchor, WorkoutWarmupDefaults) -> Unit = { target, defaultsToUse ->
-                    val rebuilt = when (target) {
-                        TimerQueueAnchor.Warmup -> WorkoutTimerQueueBuilder.buildFromWarmup(
-                            entries = sessionBlocks,
-                            warmupDefaults = defaultsToUse,
-                            baseConfig = draftConfig
-                        )
-                        is TimerQueueAnchor.Block -> WorkoutTimerQueueBuilder.buildFromAnchor(
-                            entries = sessionBlocks,
-                            anchorIndex = target.index,
-                            baseConfig = draftConfig
-                        )
-                    }
-                    if (rebuilt != null) {
-                        selectedAnchor = when (target) {
-                            TimerQueueAnchor.Warmup -> TimerQueueAnchor.Warmup
-                            is TimerQueueAnchor.Block -> TimerQueueAnchor.Block(rebuilt.anchorIndex)
+                val reAnchorTo: (TimerQueueAnchor, WorkoutWarmupDefaults, Int) -> Unit =
+                    { target, defaultsToUse, transitionDefaultToUse ->
+                        val rebuilt = when (target) {
+                            TimerQueueAnchor.Warmup -> WorkoutTimerQueueBuilder.buildFromWarmup(
+                                entries = sessionBlocks,
+                                warmupDefaults = defaultsToUse,
+                                baseConfig = draftConfig,
+                                defaultTransitionSeconds = transitionDefaultToUse
+                            )
+                            is TimerQueueAnchor.Block -> WorkoutTimerQueueBuilder.buildFromAnchor(
+                                entries = sessionBlocks,
+                                anchorIndex = target.index,
+                                baseConfig = draftConfig,
+                                defaultTransitionSeconds = transitionDefaultToUse
+                            )
                         }
-                        draftConfig = rebuilt.startingConfig
-                        draftQueuedStages = rebuilt.queuedStages
-                        hasCustomizedQueue = false
+                        if (rebuilt != null) {
+                            selectedAnchor = when (target) {
+                                TimerQueueAnchor.Warmup -> TimerQueueAnchor.Warmup
+                                is TimerQueueAnchor.Block -> TimerQueueAnchor.Block(rebuilt.anchorIndex)
+                            }
+                            draftConfig = rebuilt.startingConfig
+                            draftQueuedStages = rebuilt.queuedStages
+                            hasCustomizedQueue = false
+                        }
                     }
-                }
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -421,7 +461,7 @@ fun InSessionTimerSheet(
                             item(key = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY) {
                                 FilterChip(
                                     selected = isWarmupSelected,
-                                    onClick = { reAnchorTo(TimerQueueAnchor.Warmup, warmupDefaults) },
+                                    onClick = { reAnchorTo(TimerQueueAnchor.Warmup, warmupDefaults, cleanDefaultTransition) },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                     leadingIcon = {
                                         Icon(
@@ -460,7 +500,7 @@ fun InSessionTimerSheet(
                             val isBlockSelected = (selectedAnchor as? TimerQueueAnchor.Block)?.index == idx
                             FilterChip(
                                 selected = isBlockSelected,
-                                onClick = { reAnchorTo(TimerQueueAnchor.Block(idx), warmupDefaults) },
+                                onClick = { reAnchorTo(TimerQueueAnchor.Block(idx), warmupDefaults, cleanDefaultTransition) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 label = {
                                     Text(
@@ -537,32 +577,6 @@ fun InSessionTimerSheet(
                         isWarmupMode = isWarmupSelected
                     )
 
-                    if (isWarmupSelected && draftQueuedStages.isNotEmpty()) {
-                        val block1Transition = draftQueuedStages.first().transitionSeconds
-                        Text("Transition to Block 1:", style = MaterialTheme.typography.labelMedium)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS.forEach { secs ->
-                                FilterChip(
-                                    selected = block1Transition == secs,
-                                    onClick = {
-                                        draftQueuedStages = draftQueuedStages.mapIndexed { idx, stage ->
-                                            if (idx == 0) stage.copy(transitionSeconds = secs) else stage
-                                        }
-                                        // Never clear a prior customization (removed/edited/added stages)
-                                        // just because the Block 1 transition matches the saved default.
-                                        hasCustomizedQueue = hasCustomizedQueue ||
-                                            secs != warmupDefaults.transitionAfterSeconds
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
-                                )
-                            }
-                        }
-                    }
-
                     Text("3-2-1 Prep Countdown:", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0, 3, 5, 10).forEach { prep ->
@@ -609,8 +623,6 @@ fun InSessionTimerSheet(
 
                     if (isWarmupSelected) {
                         val cleanSavedDefaults = warmupDefaults.sanitized()
-                        val firstTransitionSecs = draftQueuedStages.firstOrNull()?.transitionSeconds
-                            ?: cleanSavedDefaults.transitionAfterSeconds
                         val draftDefaultsCandidate = WorkoutWarmupDefaults(
                             enabledByDefault = cleanSavedDefaults.enabledByDefault,
                             mode = draftConfig.mode,
@@ -618,8 +630,7 @@ fun InSessionTimerSheet(
                             intervalSeconds = draftConfig.intervalSeconds,
                             workSeconds = draftConfig.workSeconds,
                             restSeconds = draftConfig.restSeconds,
-                            totalRounds = draftConfig.totalRounds,
-                            transitionAfterSeconds = firstTransitionSecs
+                            totalRounds = draftConfig.totalRounds
                         ).sanitized()
 
                         WarmupDefaultsCard(
@@ -637,7 +648,43 @@ fun InSessionTimerSheet(
                             onResetFactoryDefaults = {
                                 onResetWarmupDefaults()
                                 showDefaultsSavedNotice = false
-                                reAnchorTo(TimerQueueAnchor.Warmup, WorkoutWarmupDefaults.FACTORY_DEFAULT)
+                                reAnchorTo(TimerQueueAnchor.Warmup, WorkoutWarmupDefaults.FACTORY_DEFAULT, cleanDefaultTransition)
+                            }
+                        )
+                    }
+
+                    val preStartBulkState = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+                        startingConfig = draftConfig,
+                        queuedStages = draftQueuedStages
+                    )
+                    if (preStartBulkState.showControls) {
+                        BlockTransitionsCard(
+                            bulkState = preStartBulkState,
+                            isWarmupStarting = isWarmupSelected,
+                            showSaveAsDefault = preStartBulkState.uniformSeconds != null &&
+                                preStartBulkState.uniformSeconds != cleanDefaultTransition,
+                            showResetFactory = cleanDefaultTransition != WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                            showSavedFeedback = showTransitionDefaultSavedNotice,
+                            onSelectPreset = { secs ->
+                                updateAllEligibleTransitions(secs)
+                                showTransitionDefaultSavedNotice = false
+                            },
+                            onOpenCustomPicker = {
+                                preStartTransitionDialog = PreStartTransitionDialogTarget.Bulk
+                            },
+                            onSaveAsDefault = {
+                                preStartBulkState.uniformSeconds?.let { uniform ->
+                                    onSaveDefaultTransitionSeconds(uniform)
+                                    showTransitionDefaultSavedNotice = true
+                                }
+                            },
+                            onResetFactoryDefault = {
+                                onResetDefaultTransitionSeconds()
+                                showTransitionDefaultSavedNotice = false
+                                updateAllEligibleTransitions(
+                                    secs = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                                    baselineDefault = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+                                )
                             }
                         )
                     }
@@ -651,9 +698,12 @@ fun InSessionTimerSheet(
                         onRemoveStage = ::removePreStartStageWithUndo,
                         onAddStage = { editTarget = QueueSheetEditTarget.AddPreStart },
                         showResetDefaults = hasCustomizedQueue,
-                        onResetDefaults = { reAnchorTo(selectedAnchor, warmupDefaults) },
+                        onResetDefaults = { reAnchorTo(selectedAnchor, warmupDefaults, cleanDefaultTransition) },
                         onMoveStage = ::movePreStartStage,
-                        onOpenReorderQueue = { showReorderQueueSheet = true }
+                        onOpenReorderQueue = { showReorderQueueSheet = true },
+                        onEditStageTransition = { stage ->
+                            preStartTransitionDialog = PreStartTransitionDialogTarget.SingleStage(stage)
+                        }
                     )
 
                     val totalBlocksCount = 1 + draftQueuedStages.size
@@ -750,6 +800,42 @@ fun InSessionTimerSheet(
                         showPrepAndAlertOptions = true
                     )
 
+                    val preStartBulkState = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+                        startingConfig = draftConfig,
+                        queuedStages = draftQueuedStages
+                    )
+                    if (preStartBulkState.showControls) {
+                        BlockTransitionsCard(
+                            bulkState = preStartBulkState,
+                            isWarmupStarting = false,
+                            showSaveAsDefault = preStartBulkState.uniformSeconds != null &&
+                                preStartBulkState.uniformSeconds != cleanDefaultTransition,
+                            showResetFactory = cleanDefaultTransition != WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                            showSavedFeedback = showTransitionDefaultSavedNotice,
+                            onSelectPreset = { secs ->
+                                updateAllEligibleTransitions(secs)
+                                showTransitionDefaultSavedNotice = false
+                            },
+                            onOpenCustomPicker = {
+                                preStartTransitionDialog = PreStartTransitionDialogTarget.Bulk
+                            },
+                            onSaveAsDefault = {
+                                preStartBulkState.uniformSeconds?.let { uniform ->
+                                    onSaveDefaultTransitionSeconds(uniform)
+                                    showTransitionDefaultSavedNotice = true
+                                }
+                            },
+                            onResetFactoryDefault = {
+                                onResetDefaultTransitionSeconds()
+                                showTransitionDefaultSavedNotice = false
+                                updateAllEligibleTransitions(
+                                    secs = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                                    baselineDefault = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+                                )
+                            }
+                        )
+                    }
+
                     HorizontalDivider()
 
                     WorkoutQueueTimelinePreview(
@@ -759,7 +845,10 @@ fun InSessionTimerSheet(
                         onRemoveStage = ::removePreStartStageWithUndo,
                         onAddStage = { editTarget = QueueSheetEditTarget.AddPreStart },
                         onMoveStage = ::movePreStartStage,
-                        onOpenReorderQueue = { showReorderQueueSheet = true }
+                        onOpenReorderQueue = { showReorderQueueSheet = true },
+                        onEditStageTransition = { stage ->
+                            preStartTransitionDialog = PreStartTransitionDialogTarget.SingleStage(stage)
+                        }
                     )
 
                     Button(
@@ -822,6 +911,7 @@ fun InSessionTimerSheet(
             baseSoundEnabled = soundEnabled,
             baseVibrationEnabled = vibrationEnabled,
             isContinueFromFinished = isContinue,
+            defaultTransitionSeconds = cleanDefaultTransition,
             onDismiss = { editTarget = null },
             onSaveStage = { saved ->
                 when (activeEditTarget) {
@@ -869,6 +959,57 @@ fun InSessionTimerSheet(
                 }
             }
         )
+    }
+
+    preStartTransitionDialog?.let { target ->
+        when (target) {
+            is PreStartTransitionDialogTarget.SingleStage -> {
+                val stageTitle = target.stage.config.workoutLabel.ifBlank { target.stage.config.mode.label }
+                DurationTapToTypeDialog(
+                    title = "Transition before $stageTitle",
+                    initialSeconds = target.stage.transitionSeconds,
+                    minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+                    maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+                    helperText = "Pick a preset or enter 0–3600 seconds (0s starts immediately).",
+                    quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
+                    onDismiss = { preStartTransitionDialog = null },
+                    onConfirm = { secs ->
+                        val sanitized = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(secs)
+                        draftQueuedStages = draftQueuedStages.map {
+                            if (it.id == target.stage.id) it.copy(transitionSeconds = sanitized) else it
+                        }
+                        if (!hasSessionBlocks) {
+                            timerEngine.setQueuedStages(draftQueuedStages)
+                        }
+                        hasCustomizedQueue = true
+                        showTransitionDefaultSavedNotice = false
+                    }
+                )
+            }
+            PreStartTransitionDialogTarget.Bulk -> {
+                val bulkState = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+                    startingConfig = draftConfig,
+                    queuedStages = draftQueuedStages
+                )
+                DurationTapToTypeDialog(
+                    title = bulkState.dialogTitle,
+                    initialSeconds = bulkState.uniformSeconds ?: cleanDefaultTransition,
+                    minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+                    maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+                    helperText = if (draftConfig.isWarmupStage) {
+                        "Updates all block-to-block transitions (Warm-up → Block 1 stays 0s)."
+                    } else {
+                        "Sets all block-to-block transitions uniformly (0–3600s)."
+                    },
+                    quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
+                    onDismiss = { preStartTransitionDialog = null },
+                    onConfirm = { secs ->
+                        updateAllEligibleTransitions(secs)
+                        showTransitionDefaultSavedNotice = false
+                    }
+                )
+            }
+        }
     }
 
     if (showReorderQueueSheet) {
@@ -922,6 +1063,172 @@ fun InSessionTimerSheet(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BlockTransitionsCard(
+    bulkState: BulkTransitionAdjustmentUiState,
+    isWarmupStarting: Boolean,
+    showSaveAsDefault: Boolean,
+    showResetFactory: Boolean,
+    showSavedFeedback: Boolean,
+    onSelectPreset: (Int) -> Unit,
+    onOpenCustomPicker: () -> Unit,
+    onSaveAsDefault: () -> Unit,
+    onResetFactoryDefault: () -> Unit
+) {
+    val transitionAccent = resolveTransitionAccentColor()
+    val transitionContainer = resolveTransitionContainerColor()
+    val transitionContent = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+    val valueContainer = if (bulkState.isMixed) transitionContainer else MaterialTheme.colorScheme.surfaceVariant
+    val valueContent = if (bulkState.isMixed) transitionContent else MaterialTheme.colorScheme.onSurface
+    val valueBorder = if (bulkState.isMixed) BorderStroke(1.dp, transitionAccent.copy(alpha = 0.7f)) else null
+    val scopeNoun = if (bulkState.eligibleCount == 1) "transition" else "transitions"
+    val subtitle = buildString {
+        append("Applies to ${bulkState.eligibleCount} block $scopeNoun")
+        if (isWarmupStarting) {
+            append(" • Warm-up → Block 1 stays 0s")
+        }
+    }
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = bulkState.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    onClick = onOpenCustomPicker,
+                    shape = RoundedCornerShape(10.dp),
+                    color = valueContainer,
+                    contentColor = valueContent,
+                    border = valueBorder,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Edit block transitions, currently ${bulkState.displayValueLabel}"
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = bulkState.displayValueLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS.forEach { secs ->
+                    FilterChip(
+                        selected = bulkState.uniformSeconds == secs,
+                        onClick = { onSelectPreset(secs) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showSaveAsDefault || showResetFactory || showSavedFeedback) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (showSaveAsDefault) {
+                        FilledTonalButton(
+                            onClick = onSaveAsDefault,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .align(Alignment.CenterVertically),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "Save as Default",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (showResetFactory) {
+                        TextButton(
+                            onClick = onResetFactoryDefault,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .align(Alignment.CenterVertically)
+                        ) {
+                            Text(
+                                text = "Reset (2m)",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (showSavedFeedback) {
+                        Text(
+                            text = "Default saved",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

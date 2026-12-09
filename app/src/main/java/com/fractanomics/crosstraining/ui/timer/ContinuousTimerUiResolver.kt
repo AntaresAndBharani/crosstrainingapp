@@ -60,6 +60,24 @@ data class LiveAlertControlsUiState(
     val vibrationContentDescription: String = "Vibration, off"
 )
 
+/** Pure UI state projection for bulk block-transition editing (pre-start and live). */
+@Immutable
+data class BulkTransitionAdjustmentUiState(
+    val showControls: Boolean = false,
+    val label: String = "Upcoming Transitions",
+    val spokenLabel: String = "upcoming transitions",
+    val dialogTitle: String = "Set Upcoming Transitions",
+    val eligibleCount: Int = 0,
+    val stepSeconds: Int = ContinuousTimerUiResolver.CURRENT_INTERVAL_STEP_SECONDS,
+    val uniformSeconds: Int? = null,
+    val isMixed: Boolean = false,
+    val displayValueLabel: String = "02:00",
+    val minSeconds: Int = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+    val maxSeconds: Int = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+    val canDecrement: Boolean = false,
+    val canIncrement: Boolean = false
+)
+
 /** Curated quick-start stage preset for [NextModeConfigSheet]. */
 data class TimerPresetSpec(
     val title: String,
@@ -75,7 +93,87 @@ object ContinuousTimerUiResolver {
 
     const val CURRENT_INTERVAL_STEP_SECONDS: Int = 15
 
-    val QUICK_TRANSITION_SECONDS: List<Int> = listOf(0, 30, 60, 90, 120)
+    val QUICK_TRANSITION_SECONDS: List<Int> = listOf(0, 30, 60, 90, 120, 180, 300)
+
+    /** Resolves pre-start bulk transition state over eligible stages (skips Warm-up → Block 1). */
+    fun resolvePreStartBulkTransitionUiState(
+        startingConfig: WorkoutTimerConfig,
+        queuedStages: List<QueuedTimerStage>
+    ): BulkTransitionAdjustmentUiState {
+        val eligible = if (startingConfig.isWarmupStage) queuedStages.drop(1) else queuedStages
+        return buildBulkTransitionState(
+            eligibleStages = eligible,
+            label = "Block Transitions",
+            spokenLabel = "block transitions",
+            dialogTitle = "Set Block Transitions"
+        )
+    }
+
+    /** Resolves live bulk transition state over eligible upcoming stages (skips Warm-up → Block 1 and active TRANSITION head). */
+    fun resolveBulkTransitionUiState(snapshot: TimerSnapshot): BulkTransitionAdjustmentUiState {
+        val isTransitionPhase = snapshot.phase == TimerPhase.TRANSITION
+        val activePhase = snapshot.phase in setOf(
+            TimerPhase.PREP,
+            TimerPhase.WORK,
+            TimerPhase.REST,
+            TimerPhase.TRANSITION
+        )
+        if (!activePhase) {
+            return BulkTransitionAdjustmentUiState(showControls = false)
+        }
+        val eligible = if (isTransitionPhase || snapshot.activeConfig.isWarmupStage) {
+            snapshot.queuedStages.drop(1)
+        } else {
+            snapshot.queuedStages
+        }
+        return if (isTransitionPhase) {
+            buildBulkTransitionState(
+                eligibleStages = eligible,
+                label = "Remaining Transitions",
+                spokenLabel = "remaining transitions",
+                dialogTitle = "Set Remaining Transitions"
+            )
+        } else {
+            buildBulkTransitionState(
+                eligibleStages = eligible,
+                label = "Upcoming Transitions",
+                spokenLabel = "upcoming transitions",
+                dialogTitle = "Set Upcoming Transitions"
+            )
+        }
+    }
+
+    private fun buildBulkTransitionState(
+        eligibleStages: List<QueuedTimerStage>,
+        label: String,
+        spokenLabel: String,
+        dialogTitle: String
+    ): BulkTransitionAdjustmentUiState {
+        if (eligibleStages.isEmpty()) {
+            return BulkTransitionAdjustmentUiState(showControls = false)
+        }
+        val sanitizedValues = eligibleStages.map {
+            WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(it.transitionSeconds)
+        }
+        val first = sanitizedValues.first()
+        val allSame = sanitizedValues.all { it == first }
+        val uniform = if (allSame) first else null
+        return BulkTransitionAdjustmentUiState(
+            showControls = true,
+            label = label,
+            spokenLabel = spokenLabel,
+            dialogTitle = dialogTitle,
+            eligibleCount = eligibleStages.size,
+            stepSeconds = CURRENT_INTERVAL_STEP_SECONDS,
+            uniformSeconds = uniform,
+            isMixed = uniform == null,
+            displayValueLabel = uniform?.let(::formatDurationChip) ?: "Mixed",
+            minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+            maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+            canDecrement = sanitizedValues.any { it > WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS },
+            canIncrement = sanitizedValues.any { it < WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS }
+        )
+    }
 
     /** Resolves visibility and accessibility labels for live Audio Beeps & Vibration toggle pills. */
     fun resolveLiveAlertControlsUiState(snapshot: TimerSnapshot): LiveAlertControlsUiState {
@@ -140,12 +238,7 @@ object ContinuousTimerUiResolver {
     fun formatWarmupDefaultsSummary(defaults: WorkoutWarmupDefaults): String {
         val clean = defaults.sanitized()
         val cfg = clean.toStartingConfig().copy(workoutLabel = "")
-        val transLabel = if (clean.transitionAfterSeconds <= 0) {
-            "Direct transition"
-        } else {
-            "${formatClock(clean.transitionAfterSeconds)} transition"
-        }
-        return "Default: ${formatCompactModeSummary(cfg)} • $transLabel"
+        return "Default: ${formatCompactModeSummary(cfg)} • Direct to Block 1"
     }
 
     val NEXT_STAGE_PRESETS: List<TimerPresetSpec> = listOf(
@@ -213,10 +306,10 @@ object ContinuousTimerUiResolver {
         return "$sign$formattedDelta from ${formatDurationChip(baseSeconds)}"
     }
 
-    /** Formats quick transition pills (`No wait`, `30s`, `60s`, `90s`, `2m`). */
+    /** Formats quick transition pills (`0s (Direct)`, `30s`, `1m`, `90s`, `2m`, `3m`, `5m`). */
     fun formatTransitionQuickOption(seconds: Int): String = when {
         seconds <= 0 -> "0s (Direct)"
-        seconds % 60 == 0 && seconds >= 120 -> "${seconds / 60}m"
+        seconds % 60 == 0 && seconds >= 60 -> "${seconds / 60}m"
         else -> "${seconds}s"
     }
 

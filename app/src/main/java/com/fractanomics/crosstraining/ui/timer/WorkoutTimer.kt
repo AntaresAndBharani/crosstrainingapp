@@ -98,9 +98,9 @@ data class WorkoutTimerConfig(
 /**
  * Persistent app-level defaults for the pre-workout Warm-up stage inside `Log Session`.
  *
- * Persisted parameters include pre-selection toggle, Warm-up mode, mode durations,
- * rounds, and transition seconds into Block 1 (`3-2-1 Prep Countdown`, `Audio Beeps`,
- * and `Vibration` stay shared with general timer settings).
+ * Persisted parameters include pre-selection toggle, Warm-up mode, mode durations, and
+ * rounds (`3-2-1 Prep Countdown`, `Audio Beeps`, and `Vibration` stay shared with general
+ * timer settings; Warm-up → Block 1 always initializes to a direct `0s` transition).
  */
 @Immutable
 data class WorkoutWarmupDefaults(
@@ -110,8 +110,7 @@ data class WorkoutWarmupDefaults(
     val intervalSeconds: Int = 60,
     val workSeconds: Int = 20,
     val restSeconds: Int = 10,
-    val totalRounds: Int = 1,
-    val transitionAfterSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    val totalRounds: Int = 1
 ) {
     /** Clamps all numeric fields to valid timer bounds. */
     fun sanitized(): WorkoutWarmupDefaults = copy(
@@ -119,8 +118,7 @@ data class WorkoutWarmupDefaults(
         intervalSeconds = intervalSeconds.coerceIn(5, 3600),
         workSeconds = workSeconds.coerceIn(5, 3600),
         restSeconds = restSeconds.coerceIn(0, 3600),
-        totalRounds = totalRounds.coerceIn(1, 999),
-        transitionAfterSeconds = transitionAfterSeconds.coerceIn(0, 3600)
+        totalRounds = totalRounds.coerceIn(1, 999)
     )
 
     /** Converts saved Warm-up defaults into a starting [WorkoutTimerConfig], inheriting shared prep & alert flags. */
@@ -154,8 +152,7 @@ data class WorkoutWarmupDefaults(
             append("\"intervalSeconds\":").append(clean.intervalSeconds).append(',')
             append("\"workSeconds\":").append(clean.workSeconds).append(',')
             append("\"restSeconds\":").append(clean.restSeconds).append(',')
-            append("\"totalRounds\":").append(clean.totalRounds).append(',')
-            append("\"transitionAfterSeconds\":").append(clean.transitionAfterSeconds)
+            append("\"totalRounds\":").append(clean.totalRounds)
             append('}')
         }
     }
@@ -165,7 +162,10 @@ data class WorkoutWarmupDefaults(
         const val DEFAULT_TARGET_MINUTES = 15
         val FACTORY_DEFAULT = WorkoutWarmupDefaults()
 
-        /** Parses stored JSON into sanitized [WorkoutWarmupDefaults], falling back to [FACTORY_DEFAULT] on corrupt data. */
+        /**
+         * Parses stored JSON into sanitized [WorkoutWarmupDefaults], falling back to [FACTORY_DEFAULT] on corrupt data.
+         * Legacy `"transitionAfterSeconds"` keys are silently ignored so saved Warm-up profiles migrate cleanly.
+         */
         fun decodeJsonOrDefault(raw: String?): WorkoutWarmupDefaults {
             if (raw.isNullOrBlank()) return FACTORY_DEFAULT
             return runCatching {
@@ -181,8 +181,6 @@ data class WorkoutWarmupDefaults(
                 val workSeconds = (root["workSeconds"] as? Number)?.toInt() ?: 20
                 val restSeconds = (root["restSeconds"] as? Number)?.toInt() ?: 10
                 val totalRounds = (root["totalRounds"] as? Number)?.toInt() ?: 1
-                val transitionAfterSeconds = (root["transitionAfterSeconds"] as? Number)?.toInt()
-                    ?: WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
 
                 WorkoutWarmupDefaults(
                     enabledByDefault = enabled,
@@ -191,8 +189,7 @@ data class WorkoutWarmupDefaults(
                     intervalSeconds = intervalSeconds,
                     workSeconds = workSeconds,
                     restSeconds = restSeconds,
-                    totalRounds = totalRounds,
-                    transitionAfterSeconds = transitionAfterSeconds
+                    totalRounds = totalRounds
                 ).sanitized()
             }.getOrDefault(FACTORY_DEFAULT)
         }
@@ -210,7 +207,7 @@ sealed interface TimerQueueAnchor {
 @Immutable
 data class QueuedTimerStage(
     val config: WorkoutTimerConfig,
-    val transitionSeconds: Int = 60,
+    val transitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
     val id: String = UUID.randomUUID().toString()
 )
 

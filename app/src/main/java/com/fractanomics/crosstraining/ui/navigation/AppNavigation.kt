@@ -489,9 +489,11 @@ fun AppNavigation(
                         )
                     }
                     composable(DrawerItem.TIMER.route) {
+                        val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
                         TimerScreen(
                             outerPadding = innerPadding,
-                            onOpenDrawer = openDrawer
+                            onOpenDrawer = openDrawer,
+                            defaultTransitionSeconds = defaultTransitionSeconds
                         )
                     }
                     composable(DrawerItem.PROFILE.route) {
