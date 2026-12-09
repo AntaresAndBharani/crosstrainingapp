@@ -293,7 +293,7 @@ fun InSessionTimerSheet(
         }
     }
 
-    fun updateAllEligibleTransitions(secs: Int) {
+    fun updateAllEligibleTransitions(secs: Int, baselineDefault: Int = cleanDefaultTransition) {
         val sanitized = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(secs)
         val startIdx = if (draftConfig.isWarmupStage) 1 else 0
         draftQueuedStages = draftQueuedStages.mapIndexed { idx, stage ->
@@ -302,7 +302,7 @@ fun InSessionTimerSheet(
         if (!hasSessionBlocks) {
             timerEngine.setQueuedStages(draftQueuedStages)
         }
-        hasCustomizedQueue = hasCustomizedQueue || sanitized != cleanDefaultTransition
+        hasCustomizedQueue = hasCustomizedQueue || sanitized != baselineDefault
     }
 
     ModalBottomSheet(
@@ -681,7 +681,10 @@ fun InSessionTimerSheet(
                             onResetFactoryDefault = {
                                 onResetDefaultTransitionSeconds()
                                 showTransitionDefaultSavedNotice = false
-                                updateAllEligibleTransitions(WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS)
+                                updateAllEligibleTransitions(
+                                    secs = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                                    baselineDefault = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+                                )
                             }
                         )
                     }
@@ -825,7 +828,10 @@ fun InSessionTimerSheet(
                             onResetFactoryDefault = {
                                 onResetDefaultTransitionSeconds()
                                 showTransitionDefaultSavedNotice = false
-                                updateAllEligibleTransitions(WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS)
+                                updateAllEligibleTransitions(
+                                    secs = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+                                    baselineDefault = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+                                )
                             }
                         )
                     }
@@ -1121,9 +1127,7 @@ private fun BlockTransitionsCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 

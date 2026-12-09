@@ -926,7 +926,7 @@ fun UpNextQueueCard(
                                     style = tabularStyle(MaterialTheme.typography.labelSmall),
                                     color = transitionTextColor,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
@@ -1530,6 +1530,8 @@ fun ActiveContinuousTimerCard(
 
     val openStageTransitionDialog: (QueuedTimerStage) -> Unit = { stage ->
         val stageTitle = stage.config.workoutLabel.ifBlank { stage.config.mode.label }
+        val capturedCompleted = snapshot.completedStagesCount
+        val capturedWasTransition = snapshot.phase == TimerPhase.TRANSITION
         dialogTarget = NumericDialogTarget(
             title = "Transition before $stageTitle",
             initialSeconds = stage.transitionSeconds,
@@ -1538,7 +1540,14 @@ fun ActiveContinuousTimerCard(
             helperText = "Pick a preset or enter 0–3600 seconds (0s starts immediately).",
             quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
             onConfirm = { secs ->
-                val stillQueued = timerEngine.snapshot.value.queuedStages.any { it.id == stage.id }
+                val live = timerEngine.snapshot.value
+                val liveIdx = live.queuedStages.indexOfFirst { it.id == stage.id }
+                // Never rewrite an already-running transition countdown (or auto-promote at 0s) from a stale
+                // per-stage dialog: apply only while the stage boundary is unchanged and the stage is still pending.
+                val stillQueued = liveIdx >= 0 &&
+                    live.completedStagesCount == capturedCompleted &&
+                    (live.phase == TimerPhase.TRANSITION) == capturedWasTransition &&
+                    !(live.phase == TimerPhase.TRANSITION && liveIdx == 0)
                 if (stillQueued) {
                     timerEngine.updateQueuedStageTransition(stage.id, secs)
                     liveAnnouncement = "$stageTitle transition updated to ${ContinuousTimerUiResolver.formatDurationChip(secs)}"
@@ -2629,7 +2638,7 @@ private fun LiveStepperRow(
                         text = baselineDeltaLabel.orEmpty(),
                         style = tabularStyle(MaterialTheme.typography.labelSmall),
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
