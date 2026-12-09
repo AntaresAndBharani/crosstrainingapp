@@ -35,7 +35,7 @@ class WorkoutTimerQueueBuilderTest {
     )
 
     @Test
-    fun `buildFromAnchor at first block extrapolates all remaining blocks as E3MOM with 60s transitions`() {
+    fun `buildFromAnchor at first block extrapolates all remaining blocks as E3MOM with 120s default transitions`() {
         val base = WorkoutTimerConfig(prepCountdownSeconds = 10, soundEnabled = false, vibrationEnabled = true)
         val built = WorkoutTimerQueueBuilder.buildFromAnchor(sampleEntries(), anchorIndex = 0, baseConfig = base)
 
@@ -55,7 +55,7 @@ class WorkoutTimerQueueBuilderTest {
         val expectedRounds = listOf(3, 5, 2)
         val expectedKeys = listOf("k2", "k3", "k4")
         built.queuedStages.forEachIndexed { idx, stage ->
-            assertEquals(60, stage.transitionSeconds)
+            assertEquals(120, stage.transitionSeconds)
             assertEquals(TimerMode.EMOM, stage.config.mode)
             assertEquals(180, stage.config.intervalSeconds)
             assertEquals(expectedRounds[idx], stage.config.totalRounds)
@@ -67,7 +67,7 @@ class WorkoutTimerQueueBuilderTest {
         }
         assertEquals(3, built.queuedStages.map { it.id }.distinct().size)
 
-        val expectedTotal = (4 * 180) + (60 + 3 * 180) + (60 + 5 * 180) + (60 + 2 * 180)
+        val expectedTotal = (4 * 180) + (120 + 3 * 180) + (120 + 5 * 180) + (120 + 2 * 180)
         assertEquals(expectedTotal, WorkoutTimerQueueBuilder.calculateQueueTotalSeconds(built.startingConfig, built.queuedStages))
     }
 
@@ -202,7 +202,7 @@ class WorkoutTimerQueueBuilderTest {
     }
 
     @Test
-    fun `buildFromWarmup creates default 15m Time Cap followed by all blocks with 60s transitions`() {
+    fun `buildFromWarmup creates default 15m Time Cap followed by direct 0s Block 1 and 120s block transitions`() {
         val base = WorkoutTimerConfig(prepCountdownSeconds = 5, soundEnabled = false, vibrationEnabled = true)
         val built = WorkoutTimerQueueBuilder.buildFromWarmup(
             entries = sampleEntries(),
@@ -224,27 +224,29 @@ class WorkoutTimerQueueBuilderTest {
 
         assertEquals(4, built.queuedStages.size)
         assertEquals(listOf("Back Squat", "Clean Complex", "AMRAP 12 Metcon", "Rest 90s Core"), built.queuedStages.map { it.config.workoutLabel })
+        assertEquals(0, built.queuedStages[0].transitionSeconds)
+        built.queuedStages.drop(1).forEach { stage ->
+            assertEquals(120, stage.transitionSeconds)
+        }
         built.queuedStages.forEach { stage ->
-            assertEquals(60, stage.transitionSeconds)
             assertEquals(TimerMode.EMOM, stage.config.mode)
             assertEquals(180, stage.config.intervalSeconds)
             assertEquals(0, stage.config.prepCountdownSeconds)
         }
 
-        val expectedTotal = 900 + (60 + 4 * 180) + (60 + 3 * 180) + (60 + 5 * 180) + (60 + 2 * 180)
+        val expectedTotal = 900 + (0 + 4 * 180) + (120 + 3 * 180) + (120 + 5 * 180) + (120 + 2 * 180)
         assertEquals(expectedTotal, WorkoutTimerQueueBuilder.calculateQueueTotalSeconds(built.startingConfig, built.queuedStages))
     }
 
     @Test
-    fun `buildFromWarmup honors custom mode and Block 1 transition, handles empty entries and duplicate Warm-up title`() {
+    fun `buildFromWarmup honors custom mode and defaultTransitionSeconds while keeping Block 1 at 0s`() {
         assertNull(WorkoutTimerQueueBuilder.buildFromWarmup(emptyList()))
 
         val customDefaults = WorkoutWarmupDefaults(
             enabledByDefault = true,
             mode = TimerMode.EMOM,
             intervalSeconds = 60,
-            totalRounds = 10,
-            transitionAfterSeconds = 0
+            totalRounds = 10
         )
         val entriesWithWarmupNamedBlock = listOf(
             SessionTimerBlockEntry("user_blk_1", 0, "Warm-up", 3),
@@ -252,7 +254,8 @@ class WorkoutTimerQueueBuilderTest {
         )
         val built = WorkoutTimerQueueBuilder.buildFromWarmup(
             entries = entriesWithWarmupNamedBlock,
-            warmupDefaults = customDefaults
+            warmupDefaults = customDefaults,
+            defaultTransitionSeconds = 180
         )!!
 
         assertEquals(TimerMode.EMOM, built.startingConfig.mode)
@@ -262,8 +265,83 @@ class WorkoutTimerQueueBuilderTest {
         assertEquals(0, built.queuedStages[0].transitionSeconds)
         assertEquals("user_blk_1", built.queuedStages[0].config.sourceBlockKey)
         assertEquals(false, built.queuedStages[0].config.isWarmupStage)
-        assertEquals(60, built.queuedStages[1].transitionSeconds)
+        assertEquals(180, built.queuedStages[1].transitionSeconds)
         assertEquals("user_blk_2", built.queuedStages[1].config.sourceBlockKey)
+    }
+
+    @Test
+    fun `buildFromAnchor, buildFromWarmup, and syncQueuedStagesForWorkoutRestore honor custom defaultTransitionSeconds and clamp bounds`() {
+        val customAnchor = WorkoutTimerQueueBuilder.buildFromAnchor(
+            entries = sampleEntries(),
+            anchorIndex = 0,
+            defaultTransitionSeconds = 90
+        )!!
+        assertEquals(listOf(90, 90, 90), customAnchor.queuedStages.map { it.transitionSeconds })
+
+        val zeroAnchor = WorkoutTimerQueueBuilder.buildFromAnchor(
+            entries = sampleEntries(),
+            anchorIndex = 0,
+            defaultTransitionSeconds = -50
+        )!!
+        assertEquals(listOf(0, 0, 0), zeroAnchor.queuedStages.map { it.transitionSeconds })
+
+        val maxAnchor = WorkoutTimerQueueBuilder.buildFromAnchor(
+            entries = sampleEntries(),
+            anchorIndex = 0,
+            defaultTransitionSeconds = 9999
+        )!!
+        assertEquals(listOf(3600, 3600, 3600), maxAnchor.queuedStages.map { it.transitionSeconds })
+
+        val customWarmup = WorkoutTimerQueueBuilder.buildFromWarmup(
+            entries = sampleEntries(),
+            defaultTransitionSeconds = 300
+        )!!
+        assertEquals(listOf(0, 300, 300, 300), customWarmup.queuedStages.map { it.transitionSeconds })
+
+        // Restore without captured stage uses custom defaultTransitionSeconds for normal blocks, and 0s for Block 1 after Warm-up
+        val entries = listOf(
+            SessionTimerBlockEntry("k1", 0, "Squat", 4),
+            SessionTimerBlockEntry("k2", 1, "Clean", 3)
+        )
+        val warmupActiveMissingFirst = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            activeConfig = WorkoutTimerConfig(
+                mode = TimerMode.TIME_CAP,
+                targetMinutes = 15,
+                sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
+            ),
+            queuedStages = listOf(
+                QueuedTimerStage(
+                    config = WorkoutTimerConfig(workoutLabel = "Clean", sourceBlockKey = "k2"),
+                    transitionSeconds = 180
+                )
+            )
+        )
+        val restoredFirstAfterWarmup = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+            snapshot = warmupActiveMissingFirst,
+            restoredEntry = entries[0],
+            orderedEntries = entries,
+            capturedStage = null,
+            isActiveLogTab = true,
+            defaultTransitionSeconds = 180
+        )!!
+        assertEquals(0, restoredFirstAfterWarmup[0].transitionSeconds)
+        assertEquals(180, restoredFirstAfterWarmup[1].transitionSeconds)
+
+        val blockActiveMissingSecond = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            activeConfig = WorkoutTimerConfig(workoutLabel = "Squat", sourceBlockKey = "k1"),
+            queuedStages = emptyList()
+        )
+        val restoredSecond = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutRestore(
+            snapshot = blockActiveMissingSecond,
+            restoredEntry = entries[1],
+            orderedEntries = entries,
+            capturedStage = null,
+            isActiveLogTab = true,
+            defaultTransitionSeconds = 180
+        )!!
+        assertEquals(180, restoredSecond.single().transitionSeconds)
     }
 
     @Test
@@ -278,7 +356,7 @@ class WorkoutTimerQueueBuilderTest {
     }
 
     @Test
-    fun `WorkoutWarmupDefaults JSON round-trip, clamps, and corrupt fallback are deterministic`() {
+    fun `WorkoutWarmupDefaults JSON round-trip, clamps, legacy migration, and corrupt fallback are deterministic`() {
         val raw = WorkoutWarmupDefaults(
             enabledByDefault = false,
             mode = TimerMode.TABATA,
@@ -286,8 +364,7 @@ class WorkoutTimerQueueBuilderTest {
             intervalSeconds = 1,
             workSeconds = 40,
             restSeconds = 20,
-            totalRounds = 0,
-            transitionAfterSeconds = -10
+            totalRounds = 0
         )
         val encoded = raw.encodeJson()
         val decoded = WorkoutWarmupDefaults.decodeJsonOrDefault(encoded)
@@ -299,7 +376,11 @@ class WorkoutTimerQueueBuilderTest {
         assertEquals(40, decoded.workSeconds)
         assertEquals(20, decoded.restSeconds)
         assertEquals(1, decoded.totalRounds)
-        assertEquals(0, decoded.transitionAfterSeconds)
+
+        val legacyJson = """
+            {"schemaVersion":1,"enabledByDefault":true,"mode":"TIME_CAP","targetMinutes":15,"intervalSeconds":60,"workSeconds":20,"restSeconds":10,"totalRounds":1,"transitionAfterSeconds":45}
+        """.trimIndent()
+        assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault(legacyJson))
 
         assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault(null))
         assertEquals(WorkoutWarmupDefaults.FACTORY_DEFAULT, WorkoutWarmupDefaults.decodeJsonOrDefault("{bad json"))

@@ -3,6 +3,7 @@ package com.fractanomics.crosstraining.data
 import android.content.Context
 import com.fractanomics.crosstraining.data.model.UserRole
 import com.fractanomics.crosstraining.ui.theme.AppThemeMode
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +74,16 @@ open class DataModeManager(
     )
     val workoutWarmupDefaults: StateFlow<WorkoutWarmupDefaults> = _workoutWarmupDefaults
 
+    private val _defaultTransitionSeconds = MutableStateFlow(
+        WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(
+            prefs?.getInt(
+                KEY_DEFAULT_TRANSITION_SECONDS,
+                WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+            ) ?: WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+        )
+    )
+    val defaultTransitionSeconds: StateFlow<Int> = _defaultTransitionSeconds
+
     /** Set and persist the app theme mode. */
     fun setThemeMode(mode: AppThemeMode) {
         prefs?.edit()?.putString(KEY_THEME_MODE, mode.name)?.apply()
@@ -103,6 +114,19 @@ open class DataModeManager(
     fun resetWorkoutWarmupDefaults() {
         prefs?.edit()?.remove(KEY_WORKOUT_WARMUP_DEFAULTS)?.apply()
         _workoutWarmupDefaults.value = WorkoutWarmupDefaults.FACTORY_DEFAULT
+    }
+
+    /** Persist default block-to-block transition seconds (`0..3600`) for workout timer queues. */
+    fun setDefaultTransitionSeconds(seconds: Int) {
+        val clean = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(seconds)
+        prefs?.edit()?.putInt(KEY_DEFAULT_TRANSITION_SECONDS, clean)?.apply()
+        _defaultTransitionSeconds.value = clean
+    }
+
+    /** Reset default block-to-block transition seconds back to factory `2m` (`120s`). */
+    fun resetDefaultTransitionSeconds() {
+        prefs?.edit()?.remove(KEY_DEFAULT_TRANSITION_SECONDS)?.apply()
+        _defaultTransitionSeconds.value = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
     }
 
     /** Save authenticated user session to survive app updates and reboots. */
@@ -283,5 +307,6 @@ open class DataModeManager(
         const val KEY_LIBRARY_DRAFTS_REAL = "library_drafts_real"
         const val KEY_LIBRARY_DRAFTS_DEMO = "library_drafts_demo"
         const val KEY_WORKOUT_WARMUP_DEFAULTS = "workoutWarmupDefaults"
+        const val KEY_DEFAULT_TRANSITION_SECONDS = "defaultTransitionSeconds"
     }
 }

@@ -147,8 +147,7 @@ class DataModeManagerTest {
             enabledByDefault = false,
             mode = com.fractanomics.crosstraining.ui.timer.TimerMode.EMOM,
             intervalSeconds = 60,
-            totalRounds = 10,
-            transitionAfterSeconds = 30
+            totalRounds = 10
         )
         manager.setWorkoutWarmupDefaults(custom)
         assertEquals(custom, manager.workoutWarmupDefaults.value)
@@ -176,6 +175,55 @@ class DataModeManagerTest {
             com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults.FACTORY_DEFAULT,
             manager.workoutWarmupDefaults.value
         )
+    }
+
+    @Test
+    fun workoutWarmupDefaults_legacyTransitionAfterSecondsFieldIsIgnoredOnDecode() {
+        val legacyJson = """
+            {"schemaVersion":1,"enabledByDefault":true,"mode":"TIME_CAP","targetMinutes":15,"intervalSeconds":60,"workSeconds":20,"restSeconds":10,"totalRounds":1,"transitionAfterSeconds":60}
+        """.trimIndent()
+        val fakePrefs = FakeTrackingSharedPreferences(mapOf("workoutWarmupDefaults" to legacyJson))
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertEquals(
+            com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults.FACTORY_DEFAULT,
+            manager.workoutWarmupDefaults.value
+        )
+    }
+
+    @Test
+    fun defaultTransitionSeconds_coldStartDefaultsTo120sPersistsClampsAndResets() {
+        val fakePrefs = FakeTrackingSharedPreferences()
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertEquals(120, manager.defaultTransitionSeconds.value)
+
+        // Persists valid updates including 0s direct
+        manager.setDefaultTransitionSeconds(90)
+        assertEquals(90, manager.defaultTransitionSeconds.value)
+        assertEquals(90, fakePrefs.getInt("defaultTransitionSeconds", -1))
+
+        val reloaded = DataModeManager(context = null, sharedPreferences = fakePrefs)
+        assertEquals(90, reloaded.defaultTransitionSeconds.value)
+
+        reloaded.setDefaultTransitionSeconds(0)
+        assertEquals(0, reloaded.defaultTransitionSeconds.value)
+        assertEquals(0, DataModeManager(context = null, sharedPreferences = fakePrefs).defaultTransitionSeconds.value)
+
+        // Clamps out-of-range values
+        reloaded.setDefaultTransitionSeconds(-15)
+        assertEquals(0, reloaded.defaultTransitionSeconds.value)
+        reloaded.setDefaultTransitionSeconds(9999)
+        assertEquals(3600, reloaded.defaultTransitionSeconds.value)
+
+        // Persisted out-of-range value also clamps on cold start
+        val dirtyPrefs = FakeTrackingSharedPreferences(mapOf("defaultTransitionSeconds" to 7200))
+        assertEquals(3600, DataModeManager(context = null, sharedPreferences = dirtyPrefs).defaultTransitionSeconds.value)
+
+        // Reset restores factory 120s and removes key
+        reloaded.resetDefaultTransitionSeconds()
+        assertEquals(120, reloaded.defaultTransitionSeconds.value)
+        assertFalse(fakePrefs.contains("defaultTransitionSeconds"))
     }
 
     /**

@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -103,6 +104,7 @@ import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerSnapshot
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import java.util.Locale
 
 @Composable
@@ -430,6 +432,7 @@ fun WorkoutQueueTimelinePreview(
     onResetDefaults: (() -> Unit)? = null,
     onMoveStage: ((String, Int) -> Unit)? = null,
     onOpenReorderQueue: (() -> Unit)? = null,
+    onEditStageTransition: ((QueuedTimerStage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val totalQueueSeconds = remember(startingConfig, queuedStages) {
@@ -489,6 +492,7 @@ fun WorkoutQueueTimelinePreview(
                         stage = stage,
                         onEdit = { onEditStage(stage) },
                         onRemove = { onRemoveStage(stage.id) },
+                        onEditTransition = onEditStageTransition?.let { cb -> { cb(stage) } },
                         showMoveControls = showMoveControls,
                         canMoveUp = idx > 0,
                         canMoveDown = idx < queuedStages.lastIndex,
@@ -539,6 +543,7 @@ private fun QueueTimelineStageCard(
     stage: QueuedTimerStage,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
+    onEditTransition: (() -> Unit)? = null,
     showMoveControls: Boolean = false,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
@@ -552,30 +557,61 @@ private fun QueueTimelineStageCard(
     val transitionTextColor = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
     val stageTitle = stage.config.workoutLabel.ifBlank { stage.config.mode.label }
     val a11yLabel = ContinuousTimerUiResolver.formatQueueRowAccessibilityLabel(positionInQueue, stage)
+    val transitionLabel = if (stage.transitionSeconds <= 0) {
+        "0s Direct Transition"
+    } else {
+        "${ContinuousTimerUiResolver.formatClock(stage.transitionSeconds)} Transition"
+    }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) { contentDescription = a11yLabel },
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Surface(
-            color = transitionContainer,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.45f))
-        ) {
-            val transitionLabel = if (stage.transitionSeconds <= 0) {
-                "0s Direct Transition"
-            } else {
-                "${ContinuousTimerUiResolver.formatClock(stage.transitionSeconds)} Transition"
+        if (onEditTransition != null) {
+            Surface(
+                onClick = onEditTransition,
+                color = transitionContainer,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Edit transition before $stageTitle, currently $transitionLabel"
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = transitionLabel,
+                        style = tabularStyle(MaterialTheme.typography.labelSmall),
+                        fontWeight = FontWeight.Bold,
+                        color = transitionTextColor
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = transitionTextColor
+                    )
+                }
             }
-            Text(
-                text = transitionLabel,
-                style = tabularStyle(MaterialTheme.typography.labelSmall),
-                fontWeight = FontWeight.Bold,
-                color = transitionTextColor,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+        } else {
+            Surface(
+                color = transitionContainer,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = transitionLabel,
+                    style = tabularStyle(MaterialTheme.typography.labelSmall),
+                    fontWeight = FontWeight.Bold,
+                    color = transitionTextColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
 
         OutlinedCard(
@@ -663,7 +699,8 @@ private fun QueueTimelineStageCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 8.dp),
+                        .padding(end = 8.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = a11yLabel },
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
@@ -700,6 +737,7 @@ fun ActiveTimerQueueSection(
     onAddStage: () -> Unit,
     onMoveStage: ((String, Int) -> Unit)? = null,
     onOpenReorderQueue: (() -> Unit)? = null,
+    onEditStageTransition: ((QueuedTimerStage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
@@ -730,7 +768,8 @@ fun ActiveTimerQueueSection(
             UpNextQueueCard(
                 queuedStage = headStage,
                 onOpenPicker = { onEditStage(headStage) },
-                onClearQueue = { onRemoveStage(headStage.id) }
+                onClearQueue = { onRemoveStage(headStage.id) },
+                onEditTransition = onEditStageTransition?.let { cb -> { cb(headStage) } }
             )
 
             val tailStages = queuedStages.drop(1)
@@ -780,6 +819,7 @@ fun ActiveTimerQueueSection(
                                     stage = stage,
                                     onEdit = { onEditStage(stage) },
                                     onRemove = { onRemoveStage(stage.id) },
+                                    onEditTransition = onEditStageTransition?.let { cb -> { cb(stage) } },
                                     showMoveControls = showMoveControls,
                                     canMoveUp = true,
                                     canMoveDown = idx < tailStages.lastIndex,
@@ -815,6 +855,7 @@ fun UpNextQueueCard(
     queuedStage: QueuedTimerStage?,
     onOpenPicker: () -> Unit,
     onClearQueue: () -> Unit,
+    onEditTransition: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (queuedStage == null) {
@@ -835,10 +876,20 @@ fun UpNextQueueCard(
             )
         }
     } else {
+        val transitionAccent = resolveTransitionAccentColor()
+        val transitionContainer = resolveTransitionContainerColor()
+        val transitionTextColor = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+        val stageTitle = queuedStage.config.workoutLabel.ifBlank { queuedStage.config.mode.label }
+        val transitionDesc = if (queuedStage.transitionSeconds <= 0) {
+            "Up Next (Direct 0s transition)"
+        } else {
+            "Up Next (after ${ContinuousTimerUiResolver.formatDurationChip(queuedStage.transitionSeconds)} transition)"
+        }
+
         OutlinedCard(
             modifier = modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, resolveTransitionAccentColor().copy(alpha = 0.6f))
+            border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.6f))
         ) {
             Row(
                 modifier = Modifier
@@ -847,18 +898,54 @@ fun UpNextQueueCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                    val transitionDesc = if (queuedStage.transitionSeconds <= 0) {
-                        "Up Next (Direct 0s transition)"
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (onEditTransition != null) {
+                        Surface(
+                            onClick = onEditTransition,
+                            color = transitionContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Edit transition before $stageTitle, currently $transitionDesc"
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = transitionDesc,
+                                    style = tabularStyle(MaterialTheme.typography.labelSmall),
+                                    color = transitionTextColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = transitionTextColor
+                                )
+                            }
+                        }
                     } else {
-                        "Up Next (after ${ContinuousTimerUiResolver.formatDurationChip(queuedStage.transitionSeconds)} transition)"
+                        Text(
+                            text = transitionDesc,
+                            style = tabularStyle(MaterialTheme.typography.labelSmall),
+                            color = transitionAccent,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    Text(
-                        text = transitionDesc,
-                        style = tabularStyle(MaterialTheme.typography.labelSmall),
-                        color = resolveTransitionAccentColor(),
-                        fontWeight = FontWeight.Bold
-                    )
                     Text(
                         text = ContinuousTimerUiResolver.formatCompactModeSummary(queuedStage.config),
                         style = tabularStyle(MaterialTheme.typography.bodyMedium),
@@ -908,10 +995,12 @@ fun NextModeConfigSheet(
     onDismiss: () -> Unit,
     onSaveStage: (QueuedTimerStage) -> Unit,
     onClearStage: () -> Unit,
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     val preservedLabel = existingStage?.config?.workoutLabel.orEmpty()
     val preservedBlockKey = existingStage?.config?.sourceBlockKey
+    val focusManager = LocalFocusManager.current
     val initialConfig = existingStage?.config ?: WorkoutTimerConfig(
         mode = TimerMode.AMRAP,
         targetMinutes = 10,
@@ -921,8 +1010,12 @@ fun NextModeConfigSheet(
         vibrationEnabled = baseVibrationEnabled
     )
     var draftConfig by remember(existingStage) { mutableStateOf(initialConfig) }
-    var transitionSeconds by remember(existingStage) {
-        mutableIntStateOf(existingStage?.transitionSeconds ?: if (isContinueFromFinished) 0 else 60)
+    var transitionSeconds by remember(existingStage, defaultTransitionSeconds, isContinueFromFinished) {
+        mutableIntStateOf(
+            existingStage?.transitionSeconds
+                ?: if (isContinueFromFinished) 0
+                else WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(defaultTransitionSeconds)
+        )
     }
 
     ModalBottomSheet(
@@ -972,7 +1065,10 @@ fun NextModeConfigSheet(
                 ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS.forEach { secs ->
                     FilterChip(
                         selected = transitionSeconds == secs,
-                        onClick = { transitionSeconds = secs },
+                        onClick = {
+                            focusManager.clearFocus()
+                            transitionSeconds = secs
+                        },
                         label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
                     )
                 }
@@ -1065,6 +1161,7 @@ fun NextModeConfigSheet(
 
                 Button(
                     onClick = {
+                        focusManager.clearFocus()
                         val sanitizedConfig = draftConfig.copy(
                             prepCountdownSeconds = 0,
                             soundEnabled = baseSoundEnabled,
@@ -1072,16 +1169,17 @@ fun NextModeConfigSheet(
                             workoutLabel = preservedLabel.ifBlank { draftConfig.workoutLabel },
                             sourceBlockKey = preservedBlockKey ?: draftConfig.sourceBlockKey
                         )
+                        val clampedTransition = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(transitionSeconds)
                         val savedStage = if (existingStage != null) {
                             QueuedTimerStage(
                                 config = sanitizedConfig,
-                                transitionSeconds = transitionSeconds.coerceAtLeast(0),
+                                transitionSeconds = clampedTransition,
                                 id = existingStage.id
                             )
                         } else {
                             QueuedTimerStage(
                                 config = sanitizedConfig,
-                                transitionSeconds = transitionSeconds.coerceAtLeast(0)
+                                transitionSeconds = clampedTransition
                             )
                         }
                         onSaveStage(savedStage)
@@ -1157,6 +1255,7 @@ fun defaultConfigForMode(
 /**
  * Tap-to-type numeric dialog enforcing domain minimum & maximum seconds cleanly.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DurationTapToTypeDialog(
     title: String,
@@ -1164,14 +1263,17 @@ fun DurationTapToTypeDialog(
     minSeconds: Int,
     maxSeconds: Int = 3600,
     helperText: String? = null,
+    quickPresetSeconds: List<Int> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     var rawText by remember(initialSeconds, minSeconds, maxSeconds) {
         mutableStateOf(initialSeconds.coerceIn(minSeconds, maxSeconds).toString())
     }
     val parsed = rawText.trim().toIntOrNull()
-    val isValid = parsed != null && parsed in minSeconds..maxSeconds
+    val validSeconds = parsed?.takeIf { it in minSeconds..maxSeconds }
+    val isValid = validSeconds != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1183,6 +1285,24 @@ fun DurationTapToTypeDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (quickPresetSeconds.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickPresetSeconds.forEach { secs ->
+                            FilterChip(
+                                selected = parsed == secs,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    rawText = secs.toString()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
+                            )
+                        }
+                    }
+                }
                 AppNumericTextField(
                     value = rawText,
                     onValueChange = { rawText = it },
@@ -1193,22 +1313,29 @@ fun DurationTapToTypeDialog(
                     allowNegative = false,
                     isError = !isValid,
                     onImeAction = {
-                        if (isValid && parsed != null) {
-                            onConfirm(parsed)
+                        if (validSeconds != null) {
+                            onConfirm(validSeconds)
                             onDismiss()
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!isValid) {
+                if (validSeconds == null) {
                     Text(
                         text = "Enter a value between ${minSeconds}s and ${maxSeconds}s.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                } else if (parsed != null && parsed >= 60) {
+                } else if (validSeconds == 0 && minSeconds == 0) {
                     Text(
-                        text = "Preview: ${parsed}s (${ContinuousTimerUiResolver.formatClock(parsed)})",
+                        text = "Preview: 0s (Direct transition)",
+                        style = tabularStyle(MaterialTheme.typography.labelMedium),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (validSeconds >= 60) {
+                    Text(
+                        text = "Preview: ${validSeconds}s (${ContinuousTimerUiResolver.formatClock(validSeconds)})",
                         style = tabularStyle(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
@@ -1219,8 +1346,8 @@ fun DurationTapToTypeDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (isValid && parsed != null) {
-                        onConfirm(parsed)
+                    if (validSeconds != null) {
+                        onConfirm(validSeconds)
                         onDismiss()
                     }
                 },
@@ -1321,6 +1448,7 @@ private data class NumericDialogTarget(
     val minSeconds: Int,
     val maxSeconds: Int = 3600,
     val helperText: String? = null,
+    val quickPresetSeconds: List<Int> = emptyList(),
     val boundContext: IntervalDialogContext? = null,
     val onConfirm: (Int) -> Unit
 )
@@ -1340,7 +1468,8 @@ fun ActiveContinuousTimerCard(
     onRemoveQueuedStage: ((String) -> Unit)? = null,
     onAddQueuedStage: ((continueFromFinished: Boolean) -> Unit)? = null,
     onMoveQueuedStage: ((String, Int) -> Unit)? = null,
-    onOpenReorderQueue: (() -> Unit)? = null
+    onOpenReorderQueue: (() -> Unit)? = null,
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var dialogTarget by remember { mutableStateOf<NumericDialogTarget?>(null) }
@@ -1398,6 +1527,72 @@ fun ActiveContinuousTimerCard(
                 contentDescription = liveAnnouncement
             }
     )
+
+    val openStageTransitionDialog: (QueuedTimerStage) -> Unit = { stage ->
+        val stageTitle = stage.config.workoutLabel.ifBlank { stage.config.mode.label }
+        dialogTarget = NumericDialogTarget(
+            title = "Transition before $stageTitle",
+            initialSeconds = stage.transitionSeconds,
+            minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS,
+            maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS,
+            helperText = "Pick a preset or enter 0–3600 seconds (0s starts immediately).",
+            quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
+            onConfirm = { secs ->
+                val stillQueued = timerEngine.snapshot.value.queuedStages.any { it.id == stage.id }
+                if (stillQueued) {
+                    timerEngine.updateQueuedStageTransition(stage.id, secs)
+                    liveAnnouncement = "$stageTitle transition updated to ${ContinuousTimerUiResolver.formatDurationChip(secs)}"
+                }
+            }
+        )
+    }
+
+    val announceBulkTransitionChange: () -> Unit = {
+        val afterSnap = timerEngine.snapshot.value
+        val afterState = ContinuousTimerUiResolver.resolveBulkTransitionUiState(afterSnap)
+        if (afterState.showControls) {
+            val spokenTarget = afterState.spokenLabel.replaceFirstChar { it.uppercaseChar() }
+            liveAnnouncement = if (afterState.isMixed) {
+                "$spokenTarget shifted, ${ContinuousTimerUiResolver.formatDurationChip(afterSnap.totalSecondsRemaining)} total remaining"
+            } else {
+                "$spokenTarget updated to ${afterState.displayValueLabel}"
+            }
+        }
+    }
+
+    val bulkTransitionState = ContinuousTimerUiResolver.resolveBulkTransitionUiState(snapshot)
+    val openBulkTransitionsDialog: () -> Unit = {
+        val capturedPhase = snapshot.phase
+        val capturedWarmup = snapshot.activeConfig.isWarmupStage
+        val capturedCompleted = snapshot.completedStagesCount
+        val capturedWasTransition = snapshot.phase == TimerPhase.TRANSITION
+        dialogTarget = NumericDialogTarget(
+            title = bulkTransitionState.dialogTitle,
+            initialSeconds = bulkTransitionState.uniformSeconds
+                ?: WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(defaultTransitionSeconds),
+            minSeconds = bulkTransitionState.minSeconds,
+            maxSeconds = bulkTransitionState.maxSeconds,
+            helperText = if (capturedPhase == TimerPhase.TRANSITION) {
+                "Updates all following block transitions without changing the active countdown."
+            } else if (capturedWarmup) {
+                "Updates all upcoming block-to-block transitions (Warm-up → Block 1 stays 0s)."
+            } else {
+                "Sets all upcoming block transitions uniformly (0–3600s)."
+            },
+            quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
+            onConfirm = { secs ->
+                val live = timerEngine.snapshot.value
+                val sameStageBoundary = live.completedStagesCount == capturedCompleted &&
+                    (live.phase == TimerPhase.TRANSITION) == capturedWasTransition &&
+                    live.phase != TimerPhase.IDLE &&
+                    live.phase != TimerPhase.FINISHED
+                if (sameStageBoundary) {
+                    timerEngine.setUpcomingTransitions(secs)
+                    announceBulkTransitionChange()
+                }
+            }
+        )
+    }
 
     val isWarmupStage = snapshot.activeConfig.isWarmupStage
     val phaseColor = resolveTimerPhaseColor(snapshot.phase, isWarmupStage)
@@ -1643,6 +1838,7 @@ fun ActiveContinuousTimerCard(
                                                 stage = tailStage,
                                                 onEdit = { handleEditStage(tailStage) },
                                                 onRemove = { handleRemoveStage(tailStage.id) },
+                                                onEditTransition = { openStageTransitionDialog(tailStage) },
                                                 showMoveControls = showMoveControls,
                                                 canMoveUp = true,
                                                 canMoveDown = idx < remainingTail.lastIndex,
@@ -1692,6 +1888,7 @@ fun ActiveContinuousTimerCard(
                                 initialSeconds = snapshot.roundSecondsRemaining,
                                 minSeconds = 0,
                                 maxSeconds = 3600,
+                                quickPresetSeconds = ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS,
                                 boundContext = capturedContext,
                                 onConfirm = { secs ->
                                     val live = timerEngine.snapshot.value
@@ -1711,6 +1908,40 @@ fun ActiveContinuousTimerCard(
                             )
                         }
                     )
+
+                    if (bulkTransitionState.showControls) {
+                        val bulkDesc = if (bulkTransitionState.isMixed) {
+                            "Edit ${bulkTransitionState.spokenLabel}, currently mixed"
+                        } else {
+                            "Edit ${bulkTransitionState.spokenLabel}, currently ${bulkTransitionState.displayValueLabel}"
+                        }
+                        LiveStepperRow(
+                            label = "${bulkTransitionState.label} (${bulkTransitionState.eligibleCount})",
+                            stepSeconds = bulkTransitionState.stepSeconds,
+                            currentSeconds = bulkTransitionState.uniformSeconds ?: 0,
+                            valueLabelOverride = if (bulkTransitionState.isMixed) "Mixed" else null,
+                            isCustomized = bulkTransitionState.isMixed,
+                            baselineDeltaLabel = if (bulkTransitionState.isMixed) {
+                                "Mixed — ±15s shifts each, tap to unify"
+                            } else {
+                                null
+                            },
+                            canDecrement = bulkTransitionState.canDecrement,
+                            canIncrement = bulkTransitionState.canIncrement,
+                            decrementContentDescription = "Decrease ${bulkTransitionState.spokenLabel} by ${bulkTransitionState.stepSeconds} seconds",
+                            incrementContentDescription = "Increase ${bulkTransitionState.spokenLabel} by ${bulkTransitionState.stepSeconds} seconds",
+                            valueContentDescription = bulkDesc,
+                            onDecrement = {
+                                timerEngine.adjustUpcomingTransitions(-bulkTransitionState.stepSeconds)
+                                announceBulkTransitionChange()
+                            },
+                            onIncrement = {
+                                timerEngine.adjustUpcomingTransitions(bulkTransitionState.stepSeconds)
+                                announceBulkTransitionChange()
+                            },
+                            onValueClick = openBulkTransitionsDialog
+                        )
+                    }
 
                     OutlinedButton(
                         onClick = { handleAddStage(false) },
@@ -1974,6 +2205,40 @@ fun ActiveContinuousTimerCard(
                         }
                     }
 
+                    if (bulkTransitionState.showControls) {
+                        val bulkDesc = if (bulkTransitionState.isMixed) {
+                            "Edit ${bulkTransitionState.spokenLabel}, currently mixed"
+                        } else {
+                            "Edit ${bulkTransitionState.spokenLabel}, currently ${bulkTransitionState.displayValueLabel}"
+                        }
+                        LiveStepperRow(
+                            label = "${bulkTransitionState.label} (${bulkTransitionState.eligibleCount})",
+                            stepSeconds = bulkTransitionState.stepSeconds,
+                            currentSeconds = bulkTransitionState.uniformSeconds ?: 0,
+                            valueLabelOverride = if (bulkTransitionState.isMixed) "Mixed" else null,
+                            isCustomized = bulkTransitionState.isMixed,
+                            baselineDeltaLabel = if (bulkTransitionState.isMixed) {
+                                "Mixed — ±15s shifts each, tap to unify"
+                            } else {
+                                null
+                            },
+                            canDecrement = bulkTransitionState.canDecrement,
+                            canIncrement = bulkTransitionState.canIncrement,
+                            decrementContentDescription = "Decrease ${bulkTransitionState.spokenLabel} by ${bulkTransitionState.stepSeconds} seconds",
+                            incrementContentDescription = "Increase ${bulkTransitionState.spokenLabel} by ${bulkTransitionState.stepSeconds} seconds",
+                            valueContentDescription = bulkDesc,
+                            onDecrement = {
+                                timerEngine.adjustUpcomingTransitions(-bulkTransitionState.stepSeconds)
+                                announceBulkTransitionChange()
+                            },
+                            onIncrement = {
+                                timerEngine.adjustUpcomingTransitions(bulkTransitionState.stepSeconds)
+                                announceBulkTransitionChange()
+                            },
+                            onValueClick = openBulkTransitionsDialog
+                        )
+                    }
+
                     // Live Multi-Stage Up Next & Expandable Queue Section
                     ActiveTimerQueueSection(
                         queuedStages = snapshot.queuedStages,
@@ -1987,7 +2252,8 @@ fun ActiveContinuousTimerCard(
                                 timerEngine.moveQueuedStage(id, delta)
                             }
                         },
-                        onOpenReorderQueue = onOpenReorderQueue
+                        onOpenReorderQueue = onOpenReorderQueue,
+                        onEditStageTransition = openStageTransitionDialog
                     )
                 }
 
@@ -2117,6 +2383,7 @@ fun ActiveContinuousTimerCard(
             minSeconds = target.minSeconds,
             maxSeconds = target.maxSeconds,
             helperText = target.helperText,
+            quickPresetSeconds = target.quickPresetSeconds,
             onDismiss = { dialogTarget = null },
             onConfirm = target.onConfirm
         )
@@ -2304,6 +2571,7 @@ private fun LiveStepperRow(
     onDecrement: () -> Unit,
     onIncrement: () -> Unit,
     onValueClick: () -> Unit,
+    valueLabelOverride: String? = null,
     baselineDeltaLabel: String? = null,
     onResetToBaseline: (() -> Unit)? = null,
     canDecrement: Boolean = true,
@@ -2426,7 +2694,7 @@ private fun LiveStepperRow(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = ContinuousTimerUiResolver.formatDurationChip(currentSeconds),
+                        text = valueLabelOverride ?: ContinuousTimerUiResolver.formatDurationChip(currentSeconds),
                         style = tabularStyle(MaterialTheme.typography.titleMedium),
                         fontWeight = FontWeight.Bold,
                         color = chipContent,

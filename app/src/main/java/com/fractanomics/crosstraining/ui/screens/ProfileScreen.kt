@@ -1,5 +1,6 @@
 package com.fractanomics.crosstraining.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,12 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +55,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +74,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +92,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -99,12 +107,15 @@ import com.fractanomics.crosstraining.data.firebase.SyncStatus
 import com.fractanomics.crosstraining.data.analytics.WeightAnalytics
 import com.fractanomics.crosstraining.data.model.WeightEntry
 import com.fractanomics.crosstraining.ui.AppViewModel
+import com.fractanomics.crosstraining.ui.components.AppNumericTextField
 import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialog
 import com.fractanomics.crosstraining.ui.theme.AppThemeMode
 import com.fractanomics.crosstraining.ui.theme.DarkColors
 import com.fractanomics.crosstraining.ui.theme.DarkHighContrastColors
 import com.fractanomics.crosstraining.ui.theme.LightColors
 import com.fractanomics.crosstraining.ui.theme.LightHighContrastColors
+import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import androidx.compose.material.icons.filled.Close
 import java.util.Locale
 import kotlinx.coroutines.Job
@@ -130,6 +141,7 @@ fun ProfileScreen(
     val demoMode by viewModel.demoMode.collectAsStateWithLifecycle()
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
+    val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val credentialManager = remember { CredentialManager.create(context) }
@@ -451,6 +463,13 @@ fun ProfileScreen(
                     }
                 }
             }
+
+            // Timer Defaults Card
+            TimerDefaultsCard(
+                defaultTransitionSeconds = defaultTransitionSeconds,
+                onSaveDefaultTransitionSeconds = { viewModel.setDefaultTransitionSeconds(it) },
+                onResetDefaultTransitionSeconds = { viewModel.resetDefaultTransitionSeconds() }
+            )
 
             // Cloud Backup & Sync Card
             CloudBackupSyncCard(
@@ -1410,6 +1429,225 @@ fun ProfileWeightCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Open Weight Tracker")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimerDefaultsCard(
+    defaultTransitionSeconds: Int,
+    onSaveDefaultTransitionSeconds: (Int) -> Unit,
+    onResetDefaultTransitionSeconds: () -> Unit
+) {
+    val cleanDefault = WorkoutTimerQueueBuilder.sanitizeTransitionSeconds(defaultTransitionSeconds)
+    val focusManager = LocalFocusManager.current
+    var rawText by remember(cleanDefault) { mutableStateOf(cleanDefault.toString()) }
+    var showSavedFeedback by remember { mutableStateOf(false) }
+    LaunchedEffect(showSavedFeedback) {
+        if (showSavedFeedback) {
+            delay(2_200L)
+            showSavedFeedback = false
+        }
+    }
+
+    val minSeconds = WorkoutTimerQueueBuilder.MIN_TRANSITION_SECONDS
+    val maxSeconds = WorkoutTimerQueueBuilder.MAX_TRANSITION_SECONDS
+    val parsed = rawText.trim().toIntOrNull()
+    val validSeconds = parsed?.takeIf { it in minSeconds..maxSeconds }
+    val isValid = validSeconds != null
+    val isCustomized = cleanDefault != WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    val badgeText = if (cleanDefault <= 0) "0s DIRECT" else ContinuousTimerUiResolver.formatClock(cleanDefault)
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Timer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Timer Defaults",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Default transition time between workout blocks and for newly added timer stages. Warm-up → Block 1 always starts directly (0s).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = "Default Transition Duration",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS.forEach { secs ->
+                    FilterChip(
+                        selected = cleanDefault == secs,
+                        onClick = {
+                            focusManager.clearFocus()
+                            rawText = secs.toString()
+                            onSaveDefaultTransitionSeconds(secs)
+                            showSavedFeedback = true
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = { Text(ContinuousTimerUiResolver.formatTransitionQuickOption(secs)) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                AppNumericTextField(
+                    value = rawText,
+                    onValueChange = {
+                        rawText = it
+                        showSavedFeedback = false
+                    },
+                    label = { Text("Custom default (seconds, 0–3600)") },
+                    minValue = null,
+                    maxValue = null,
+                    allowDecimals = false,
+                    allowNegative = false,
+                    isError = !isValid,
+                    onImeAction = {
+                        if (validSeconds != null && validSeconds != cleanDefault) {
+                            onSaveDefaultTransitionSeconds(validSeconds)
+                            showSavedFeedback = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+
+                FilledTonalButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        val targetSeconds = rawText.trim().toIntOrNull()?.takeIf { it in minSeconds..maxSeconds }
+                        if (targetSeconds != null) {
+                            onSaveDefaultTransitionSeconds(targetSeconds)
+                            showSavedFeedback = true
+                        }
+                    },
+                    enabled = validSeconds != null && validSeconds != cleanDefault,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Save",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            if (validSeconds == null) {
+                Text(
+                    text = "Enter a value between ${minSeconds}s and ${maxSeconds}s.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (validSeconds == 0) {
+                Text(
+                    text = "Preview: 0s (Direct transition)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else if (validSeconds >= 60) {
+                Text(
+                    text = "Preview: ${validSeconds}s (${ContinuousTimerUiResolver.formatClock(validSeconds)})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Factory default: 2m (02:00)",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnimatedVisibility(visible = showSavedFeedback) {
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+
+                    if (isCustomized) {
+                        TextButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                rawText = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS.toString()
+                                onResetDefaultTransitionSeconds()
+                                showSavedFeedback = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = "Reset (2m)",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }

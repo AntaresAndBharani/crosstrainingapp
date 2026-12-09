@@ -753,7 +753,7 @@ class ContinuousTimerTest {
     }
 
     @Test
-    fun `group 12 - Warm-up Time Cap advances early via skipRound into transition and formats Warm-up labels`() = runTest {
+    fun `group 12 - Warm-up Time Cap advances directly into Block 1 at 0s and supports manual override`() = runTest {
         val engine = createEngine()
         val entries = listOf(
             SessionTimerBlockEntry("b1", 0, "Front Squat", 4),
@@ -780,7 +780,7 @@ class ContinuousTimerTest {
         assertTrue(warmupAnnouncement?.contains("Warm-up, stage 1 of 3") == true)
 
         assertEquals(
-            "Default: Cap 15:00 • 01:00 transition",
+            "Default: Cap 15:00 • Direct to Block 1",
             ContinuousTimerUiResolver.formatWarmupDefaultsSummary(WorkoutWarmupDefaults.FACTORY_DEFAULT)
         )
         assertEquals(
@@ -788,24 +788,35 @@ class ContinuousTimerTest {
             TimerNotificationFormatter.createNotificationContent(warmupSnap).title
         )
 
-        // Advance early from Warm-up via Next Stage -> enters 60s TRANSITION into Front Squat
+        // Advance early from Warm-up via Next Stage -> promotes directly (0s transition) into Front Squat
+        engine.skipRound()
+        val block1Snap = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, block1Snap.phase)
+        assertFalse(block1Snap.activeConfig.isWarmupStage)
+        assertEquals("Front Squat", block1Snap.workoutLabel)
+        assertEquals("Work", ContinuousTimerUiResolver.resolvePhaseBadgeLabel(block1Snap.phase, block1Snap.activeConfig.isWarmupStage))
+        assertEquals("Block 2 of 3 • Front Squat", ContinuousTimerUiResolver.formatStagePositionHeader(block1Snap))
+
+        // Verify manual per-stage transition edit on Block 1 still enters TRANSITION when customized
+        engine.reset()
+        engine.configureQueue(built.startingConfig, built.queuedStages)
+        engine.start()
+        val block1Id = engine.snapshot.value.queuedStages.first().id
+        engine.updateQueuedStageTransition(block1Id, 45)
         engine.skipRound()
         val transSnap = engine.snapshot.value
         assertEquals(TimerPhase.TRANSITION, transSnap.phase)
-        assertEquals(60, transSnap.roundSecondsRemaining)
+        assertEquals(45, transSnap.roundSecondsRemaining)
         assertEquals("Front Squat", transSnap.queuedNextStage?.config?.workoutLabel)
         assertEquals(
             "Transition - Up Next: Front Squat",
             TimerNotificationFormatter.createNotificationContent(transSnap).title
         )
 
-        // Complete transition -> Block 1 (Stage 2 of 3) starts
-        tickSeconds(60)
-        val block1Snap = engine.snapshot.value
-        assertEquals(TimerPhase.WORK, block1Snap.phase)
-        assertFalse(block1Snap.activeConfig.isWarmupStage)
-        assertEquals("Work", ContinuousTimerUiResolver.resolvePhaseBadgeLabel(block1Snap.phase, block1Snap.activeConfig.isWarmupStage))
-        assertEquals("Block 2 of 3 • Front Squat", ContinuousTimerUiResolver.formatStagePositionHeader(block1Snap))
+        tickSeconds(45)
+        val afterManualTrans = engine.snapshot.value
+        assertEquals(TimerPhase.WORK, afterManualTrans.phase)
+        assertEquals("Front Squat", afterManualTrans.workoutLabel)
 
         engine.release()
     }
@@ -1155,5 +1166,177 @@ class ContinuousTimerTest {
         assertTrue(resolve(snap(remaining = 2)).canDecrement)
         assertTrue(resolve(snap(remaining = 86_399)).canIncrement)
         assertFalse(resolve(snap(remaining = 86_400)).canIncrement)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Group 15 - configurable default (120s) & live/pre-start bulk/per-stage transition controls
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun `group 15 - quick transition presets include 0s to 5m with 1m formatting`() {
+        assertEquals(
+            listOf(0, 30, 60, 90, 120, 180, 300),
+            ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS
+        )
+        assertEquals(
+            listOf("0s (Direct)", "30s", "1m", "90s", "2m", "3m", "5m"),
+            ContinuousTimerUiResolver.QUICK_TRANSITION_SECONDS.map(ContinuousTimerUiResolver::formatTransitionQuickOption)
+        )
+    }
+
+    @Test
+    fun `group 15 - resolvePreStartBulkTransitionUiState and resolveBulkTransitionUiState handle Warm-up, TRANSITION, uniform, Mixed, and bounds`() {
+        val blockCfg = cfg(TimerMode.EMOM, interval = 180, rounds = 3)
+        val warmupCfg = cfg(TimerMode.TIME_CAP, minutes = 15, rounds = 1, warmup = true)
+        fun stage(id: String, tSecs: Int) = QueuedTimerStage(
+            config = cfg(TimerMode.EMOM, interval = 180, rounds = 2),
+            transitionSeconds = tSecs,
+            id = id
+        )
+
+        // Pre-start Warm-up with only Block 1 -> 0 eligible block transitions (hidden)
+        val warmupSingleBlock = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+            warmupCfg,
+            listOf(stage("b1", 0))
+        )
+        assertFalse(warmupSingleBlock.showControls)
+
+        // Pre-start Warm-up with 3 blocks -> skips Block 1 (0s) and reflects Block 2 & 3 uniformly
+        val warmupUniform = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+            warmupCfg,
+            listOf(stage("b1", 0), stage("b2", 120), stage("b3", 120))
+        )
+        assertTrue(warmupUniform.showControls)
+        assertEquals("Block Transitions", warmupUniform.label)
+        assertEquals(2, warmupUniform.eligibleCount)
+        assertEquals(120, warmupUniform.uniformSeconds)
+        assertFalse(warmupUniform.isMixed)
+        assertEquals("02:00", warmupUniform.displayValueLabel)
+        assertTrue(warmupUniform.canDecrement)
+        assertTrue(warmupUniform.canIncrement)
+
+        // Pre-start Block 1 with mixed stages (0s and 3600s) -> Mixed + both bounds enabled
+        val preStartMixed = ContinuousTimerUiResolver.resolvePreStartBulkTransitionUiState(
+            blockCfg,
+            listOf(stage("b2", 0), stage("b3", 3600))
+        )
+        assertTrue(preStartMixed.showControls)
+        assertTrue(preStartMixed.isMixed)
+        assertNull(preStartMixed.uniformSeconds)
+        assertEquals("Mixed", preStartMixed.displayValueLabel)
+        assertTrue(preStartMixed.canDecrement)
+        assertTrue(preStartMixed.canIncrement)
+
+        // Live IDLE and FINISHED hide bulk controls
+        assertFalse(
+            ContinuousTimerUiResolver.resolveBulkTransitionUiState(
+                TimerSnapshot(phase = TimerPhase.IDLE, queuedStages = listOf(stage("s1", 120)))
+            ).showControls
+        )
+        assertFalse(
+            ContinuousTimerUiResolver.resolveBulkTransitionUiState(
+                TimerSnapshot(phase = TimerPhase.FINISHED, queuedStages = listOf(stage("s1", 120)))
+            ).showControls
+        )
+
+        // Live TRANSITION excludes active head and labels Remaining Transitions; hides if only head remains
+        assertFalse(
+            ContinuousTimerUiResolver.resolveBulkTransitionUiState(
+                TimerSnapshot(phase = TimerPhase.TRANSITION, activeConfig = blockCfg, queuedStages = listOf(stage("s1", 60)))
+            ).showControls
+        )
+        val liveTransitionRemaining = ContinuousTimerUiResolver.resolveBulkTransitionUiState(
+            TimerSnapshot(
+                phase = TimerPhase.TRANSITION,
+                activeConfig = blockCfg,
+                queuedStages = listOf(stage("s1", 60), stage("s2", 180), stage("s3", 180))
+            )
+        )
+        assertTrue(liveTransitionRemaining.showControls)
+        assertEquals("Remaining Transitions", liveTransitionRemaining.label)
+        assertEquals(2, liveTransitionRemaining.eligibleCount)
+        assertEquals(180, liveTransitionRemaining.uniformSeconds)
+        assertEquals("03:00", liveTransitionRemaining.displayValueLabel)
+
+        // Live WORK all 0s -> canDecrement = false, canIncrement = true
+        val allZero = ContinuousTimerUiResolver.resolveBulkTransitionUiState(
+            TimerSnapshot(phase = TimerPhase.WORK, activeConfig = blockCfg, queuedStages = listOf(stage("s1", 0)))
+        )
+        assertTrue(allZero.showControls)
+        assertFalse(allZero.canDecrement)
+        assertTrue(allZero.canIncrement)
+    }
+
+    @Test
+    fun `group 15 - TimerEngine setUpcomingTransitions and adjustUpcomingTransitions respect Warm-up, TRANSITION, Mixed, and totalSecondsRemaining`() = runTest {
+        // 1. Warm-up active: skips Block 1 (0s) and shifts Block 2 & Block 3 relatively when Mixed
+        val warmupEngine = createEngine()
+        val warmupCfg = cfg(TimerMode.TIME_CAP, minutes = 1, rounds = 1, warmup = true)
+        val b1 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 0, id = "b1")
+        val b2 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 60, id = "b2")
+        val b3 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 180, id = "b3")
+
+        warmupEngine.configureQueue(warmupCfg, listOf(b1, b2, b3))
+        warmupEngine.start()
+        assertEquals(60 + 30 + 0 + 60 + 180, warmupEngine.snapshot.value.totalSecondsRemaining)
+
+        // Relative +15s shift preserves differences and keeps Block 1 at 0s
+        warmupEngine.adjustUpcomingTransitions(15)
+        assertEquals(listOf(0, 75, 195), warmupEngine.snapshot.value.queuedStages.map { it.transitionSeconds })
+        assertEquals(60 + 30 + 0 + 75 + 195, warmupEngine.snapshot.value.totalSecondsRemaining)
+
+        // Relative -90s clamps b2 at 0s while shifting b3 down to 105s, keeping Block 1 at 0s
+        warmupEngine.adjustUpcomingTransitions(-90)
+        assertEquals(listOf(0, 0, 105), warmupEngine.snapshot.value.queuedStages.map { it.transitionSeconds })
+
+        // Unifying via setUpcomingTransitions sets b2 & b3 to 120s while keeping Block 1 at 0s
+        warmupEngine.setUpcomingTransitions(120)
+        assertEquals(listOf(0, 120, 120), warmupEngine.snapshot.value.queuedStages.map { it.transitionSeconds })
+        assertEquals(60 + 30 + 0 + 120 + 120, warmupEngine.snapshot.value.totalSecondsRemaining)
+        warmupEngine.release()
+
+        // 2. Normal block + TRANSITION: skips active head countdown during TRANSITION and preserves active clock
+        val engine = createEngine()
+        val s1 = cfg(TimerMode.EMOM, interval = 5, rounds = 1)
+        val s2 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 90, id = "s2")
+        val s3 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 120, id = "s3")
+        val s4 = QueuedTimerStage(config = cfg(TimerMode.EMOM, interval = 10, rounds = 1), transitionSeconds = 150, id = "s4")
+
+        engine.configureQueue(s1, listOf(s2, s3, s4))
+        engine.start()
+        tickSeconds(5) // Enters TRANSITION for s2 (90s)
+        assertEquals(TimerPhase.TRANSITION, engine.snapshot.value.phase)
+        assertEquals(90, engine.snapshot.value.roundSecondsRemaining)
+
+        engine.adjustUpcomingTransitions(15)
+        assertEquals(90, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(listOf(90, 135, 165), engine.snapshot.value.queuedStages.map { it.transitionSeconds })
+
+        engine.setUpcomingTransitions(300)
+        assertEquals(90, engine.snapshot.value.roundSecondsRemaining)
+        assertEquals(listOf(90, 300, 300), engine.snapshot.value.queuedStages.map { it.transitionSeconds })
+
+        // 3. Per-stage transition edit during TRANSITION on head promotes immediately at 0s
+        engine.updateQueuedStageTransition("s2", 0)
+        assertEquals(TimerPhase.WORK, engine.snapshot.value.phase)
+        assertEquals("s3", engine.snapshot.value.queuedStages.first().id)
+        engine.release()
+    }
+
+    @Test
+    fun `group 15 - updateQueuedNextConfig defaults transition to 120s and bulk ops are no-op in IDLE`() = runTest {
+        val engine = createEngine()
+        val first = cfg(TimerMode.EMOM, interval = 10, rounds = 1)
+        val second = cfg(TimerMode.AMRAP, minutes = 5, rounds = 1)
+
+        engine.configure(first)
+        engine.updateQueuedNextConfig(second)
+        assertEquals(120, engine.snapshot.value.queuedStages.single().transitionSeconds)
+
+        // Bulk setters are strict no-op while IDLE
+        engine.setUpcomingTransitions(30)
+        engine.adjustUpcomingTransitions(-15)
+        assertEquals(120, engine.snapshot.value.queuedStages.single().transitionSeconds)
+        engine.release()
     }
 }

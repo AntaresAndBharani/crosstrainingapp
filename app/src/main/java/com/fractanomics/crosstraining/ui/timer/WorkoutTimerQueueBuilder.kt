@@ -31,16 +31,25 @@ data class BuiltWorkoutTimerQueue(
  * Contract:
  * - Starting block `#k` defaults to `E3MOM (180s) × defaultSetCount` (and may be freely
  *   customized by the athlete to any supported [TimerMode] prior to starting).
- * - Every remaining block `#k+1 .. #N` is ALWAYS assigned `E3MOM (180s) × defaultSetCount`
- *   preceded by a `60s` (`1:00`) transition, ignoring block notes or instructions.
+ * - When starting from Warm-up, Block 1 (`entries[0]`) initializes with a direct `0s`
+ *   transition (Warm-up itself acts as the transition), while every subsequent block `#2 .. #N`
+ *   receives [defaultTransitionSeconds] (factory default `120s` / `2:00`).
+ * - When starting from block `#k`, every remaining block `#k+1 .. #N` is ALWAYS assigned
+ *   `E3MOM (180s) × defaultSetCount` preceded by [defaultTransitionSeconds], ignoring block notes or instructions.
  * - Prep countdown runs strictly on Stage 1; remaining stages use `prepCountdownSeconds = 0`.
  */
 object WorkoutTimerQueueBuilder {
 
     const val DEFAULT_EXMOM_INTERVAL_SECONDS = 180
-    const val DEFAULT_TRANSITION_SECONDS = 60
+    const val DEFAULT_TRANSITION_SECONDS = 120
+    const val MIN_TRANSITION_SECONDS = 0
+    const val MAX_TRANSITION_SECONDS = 3600
     const val WARMUP_BLOCK_KEY = "__workout_warmup__"
     const val WARMUP_TITLE = "Warm-up"
+
+    /** Clamps any transition duration in seconds into valid bounds (`0..3600`). */
+    fun sanitizeTransitionSeconds(seconds: Int): Int =
+        seconds.coerceIn(MIN_TRANSITION_SECONDS, MAX_TRANSITION_SECONDS)
 
     /**
      * Resolves the initial anchor when opening the workout timer from the `Log Session` Top-Bar:
@@ -60,22 +69,23 @@ object WorkoutTimerQueueBuilder {
     /**
      * Builds a multi-stage timer queue starting with the configurable pre-workout [WARMUP_TITLE] stage
      * followed by every workout block in [entries] as `E3MOM (180s) × defaultSetCount`.
+     *
+     * Warm-up → Block 1 always initializes to `0s` (direct), while subsequent block transitions
+     * use [defaultTransitionSeconds].
      */
     fun buildFromWarmup(
         entries: List<SessionTimerBlockEntry>,
         warmupDefaults: WorkoutWarmupDefaults = WorkoutWarmupDefaults.FACTORY_DEFAULT,
-        baseConfig: WorkoutTimerConfig = WorkoutTimerConfig()
+        baseConfig: WorkoutTimerConfig = WorkoutTimerConfig(),
+        defaultTransitionSeconds: Int = DEFAULT_TRANSITION_SECONDS
     ): BuiltWorkoutTimerQueue? {
         if (entries.isEmpty()) return null
 
         val cleanDefaults = warmupDefaults.sanitized()
+        val clampedDefaultTransition = sanitizeTransitionSeconds(defaultTransitionSeconds)
         val startingConfig = cleanDefaults.toStartingConfig(baseConfig)
         val queuedStages = entries.mapIndexed { idx, entry ->
-            val transitionSecs = if (idx == 0) {
-                cleanDefaults.transitionAfterSeconds
-            } else {
-                DEFAULT_TRANSITION_SECONDS
-            }
+            val transitionSecs = if (idx == 0) 0 else clampedDefaultTransition
             buildExtrapolatedStage(entry = entry, transitionSeconds = transitionSecs, baseConfig = baseConfig)
         }
 
@@ -89,12 +99,14 @@ object WorkoutTimerQueueBuilder {
     fun buildFromAnchor(
         entries: List<SessionTimerBlockEntry>,
         anchorIndex: Int,
-        baseConfig: WorkoutTimerConfig = WorkoutTimerConfig()
+        baseConfig: WorkoutTimerConfig = WorkoutTimerConfig(),
+        defaultTransitionSeconds: Int = DEFAULT_TRANSITION_SECONDS
     ): BuiltWorkoutTimerQueue? {
         if (entries.isEmpty()) return null
 
         val safeAnchor = anchorIndex.coerceIn(0, entries.lastIndex)
         val anchorEntry = entries[safeAnchor]
+        val clampedDefaultTransition = sanitizeTransitionSeconds(defaultTransitionSeconds)
         val startingConfig = WorkoutTimerConfig(
             mode = TimerMode.EMOM,
             intervalSeconds = DEFAULT_EXMOM_INTERVAL_SECONDS,
@@ -110,7 +122,7 @@ object WorkoutTimerQueueBuilder {
         val queuedStages = entries.drop(safeAnchor + 1).map { entry ->
             buildExtrapolatedStage(
                 entry = entry,
-                transitionSeconds = DEFAULT_TRANSITION_SECONDS,
+                transitionSeconds = clampedDefaultTransition,
                 baseConfig = baseConfig
             )
         }
@@ -138,7 +150,7 @@ object WorkoutTimerQueueBuilder {
             sourceBlockKey = entry.blockKey,
             origin = baseConfig.origin
         ),
-        transitionSeconds = transitionSeconds.coerceAtLeast(0)
+        transitionSeconds = sanitizeTransitionSeconds(transitionSeconds)
     )
 
     /** Computes total planned duration (seconds) across starting stage + all transitions + queued stages. */
@@ -231,7 +243,8 @@ object WorkoutTimerQueueBuilder {
         restoredEntry: SessionTimerBlockEntry,
         orderedEntries: List<SessionTimerBlockEntry>,
         capturedStage: QueuedTimerStage? = null,
-        isActiveLogTab: Boolean = false
+        isActiveLogTab: Boolean = false,
+        defaultTransitionSeconds: Int = DEFAULT_TRANSITION_SECONDS
     ): List<QueuedTimerStage>? {
         if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
         if (restoredEntry.blockKey.isBlank()) return null
@@ -252,6 +265,11 @@ object WorkoutTimerQueueBuilder {
             return null
         }
 
+        val fallbackTransition = if (snapshot.activeConfig.isWarmupStage && restoredIndex == 0) {
+            0
+        } else {
+            sanitizeTransitionSeconds(defaultTransitionSeconds)
+        }
         val stageToInsert = capturedStage?.let { captured ->
             captured.copy(
                 config = captured.config.copy(
@@ -261,7 +279,7 @@ object WorkoutTimerQueueBuilder {
             )
         } ?: buildExtrapolatedStage(
             entry = restoredEntry,
-            transitionSeconds = DEFAULT_TRANSITION_SECONDS,
+            transitionSeconds = fallbackTransition,
             baseConfig = snapshot.activeConfig
         )
 

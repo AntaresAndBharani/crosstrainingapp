@@ -1024,6 +1024,7 @@ fun SessionEditorBody(
     val repMaxes by viewModel.repMaxes.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val warmupDefaults by viewModel.workoutWarmupDefaults.collectAsStateWithLifecycle()
+    val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
     val pendingBlockIdsToLog by viewModel.pendingBlockIdsToLog.collectAsStateWithLifecycle()
     val pendingRoutineIdToLog by viewModel.pendingRoutineIdToLog.collectAsStateWithLifecycle()
     val dailyLogs by viewModel.dailyLogs.collectAsStateWithLifecycle()
@@ -2028,7 +2029,8 @@ fun SessionEditorBody(
                         restoredEntry = restoredTimerEntry,
                         orderedEntries = restoredEntries,
                         capturedStage = outcome.removedTimerStage,
-                        isActiveLogTab = isActiveLogTab
+                        isActiveLogTab = isActiveLogTab,
+                        defaultTransitionSeconds = defaultTransitionSeconds
                     )
                     if (updatedQueue != null) {
                         timerEngine.setQueuedStages(updatedQueue)
@@ -2083,7 +2085,8 @@ fun SessionEditorBody(
                         restoredEntry = restoredTimerEntry,
                         orderedEntries = restoredEntries,
                         capturedStage = outcome.removedTimerStage,
-                        isActiveLogTab = isActiveLogTab
+                        isActiveLogTab = isActiveLogTab,
+                        defaultTransitionSeconds = defaultTransitionSeconds
                     )
                     if (updatedQueue != null) {
                         timerEngine.setQueuedStages(updatedQueue)
@@ -2296,7 +2299,8 @@ fun SessionEditorBody(
                                 baseConfig = timerEngine.currentConfig.copy(
                                     soundEnabled = false,
                                     vibrationEnabled = false
-                                )
+                                ),
+                                defaultTransitionSeconds = defaultTransitionSeconds
                             )
                             if (built != null) {
                                 timerEngine.replaceTimerQueue(
@@ -2337,6 +2341,9 @@ fun SessionEditorBody(
             warmupDefaults = warmupDefaults,
             onSaveWarmupDefaults = { viewModel.setWorkoutWarmupDefaults(it) },
             onResetWarmupDefaults = { viewModel.resetWorkoutWarmupDefaults() },
+            defaultTransitionSeconds = defaultTransitionSeconds,
+            onSaveDefaultTransitionSeconds = { viewModel.setDefaultTransitionSeconds(it) },
+            onResetDefaultTransitionSeconds = { viewModel.resetDefaultTransitionSeconds() },
             onStartService = requestNotificationPermissionAndStartService
         )
     }

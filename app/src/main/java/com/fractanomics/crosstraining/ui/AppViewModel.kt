@@ -860,6 +860,17 @@ class AppViewModel(
         data.resetWorkoutWarmupDefaults()
     }
 
+    // --- Block Transition Timer Defaults ----------------------------------------
+    val defaultTransitionSeconds: StateFlow<Int> = data.defaultTransitionSeconds
+
+    fun setDefaultTransitionSeconds(seconds: Int) {
+        data.setDefaultTransitionSeconds(seconds)
+    }
+
+    fun resetDefaultTransitionSeconds() {
+        data.resetDefaultTransitionSeconds()
+    }
+
     fun updateCycleSubcycleType(
         cycle: Cycle,
         subcycleType: com.fractanomics.crosstraining.data.model.WeightSubcycleType
