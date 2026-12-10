@@ -69,7 +69,9 @@ data class LastBlockSessionSummary(
     val exerciseLoggedMetricById: Map<Long, ExerciseTargetMetric> = emptyMap(),
     val exerciseLoggedMetricByName: Map<String, ExerciseTargetMetric> = emptyMap(),
     val exerciseGroupIndicesById: Map<Long, List<Int?>> = emptyMap(),
-    val exerciseGroupIndicesByName: Map<String, List<Int?>> = emptyMap()
+    val exerciseGroupIndicesByName: Map<String, List<Int?>> = emptyMap(),
+    val exerciseHasMeaningfulById: Map<Long, Boolean> = emptyMap(),
+    val exerciseHasMeaningfulByName: Map<String, Boolean> = emptyMap()
 )
 
 /** Live-evaluated Basic Movement PR chip state inside Log Session. */
@@ -518,6 +520,8 @@ object AvailableBlockCodec {
             val loggedMetricByName = linkedMapOf<String, ExerciseTargetMetric>()
             val groupIndicesById = linkedMapOf<Long, List<Int?>>()
             val groupIndicesByName = linkedMapOf<String, List<Int?>>()
+            val hasMeaningfulById = linkedMapOf<Long, Boolean>()
+            val hasMeaningfulByName = linkedMapOf<String, Boolean>()
             val summaryTokens = mutableListOf<String>()
             val allLoggedValues = mutableListOf<Double>()
             var hasMeaningfulData = false
@@ -562,6 +566,7 @@ object AvailableBlockCodec {
                     metricValuesById[targetExId] = metricList
                     loggedMetricById[targetExId] = resolvedMetric
                     groupIndicesById[targetExId] = groupIndices
+                    hasMeaningfulById[targetExId] = blockMeaningful
                 }
                 if (resolvedName.isNotBlank()) {
                     val lower = resolvedName.lowercase()
@@ -570,6 +575,7 @@ object AvailableBlockCodec {
                     metricValuesByName[lower] = metricList
                     loggedMetricByName[lower] = resolvedMetric
                     groupIndicesByName[lower] = groupIndices
+                    hasMeaningfulByName[lower] = blockMeaningful
                 }
 
                 if (matching.size == 1 && block.exercises.size <= 1) {
@@ -623,7 +629,9 @@ object AvailableBlockCodec {
                 exerciseLoggedMetricById = loggedMetricById,
                 exerciseLoggedMetricByName = loggedMetricByName,
                 exerciseGroupIndicesById = groupIndicesById,
-                exerciseGroupIndicesByName = groupIndicesByName
+                exerciseGroupIndicesByName = groupIndicesByName,
+                exerciseHasMeaningfulById = hasMeaningfulById,
+                exerciseHasMeaningfulByName = hasMeaningfulByName
             )
             if (hasMeaningfulData) return summary
             if (fallbackSummary == null) fallbackSummary = summary
@@ -772,6 +780,7 @@ object AvailableBlockCodec {
         val exercisesById = exercises.associateBy { it.id }
         val exercisesByLowerName = exercises.associateBy { it.name.trim().lowercase() }
         val orderedBlocks = session.blocks.sortedBy { it.block.position }
+        val sessionHasAnyExplicitBlockRoutine = session.blocks.any { it.block.dailyRoutineId != null }
 
         val residualLegacy = mutableListOf<BlockWithSets>()
         val simplifiedGroups = mutableListOf<Triple<HydrationGroupKey, AvailableBlock?, MutableList<BlockWithSets>>>()
@@ -951,7 +960,7 @@ object AvailableBlockCodec {
                 persistedRepMaxes = persistedRms,
                 isStandaloneExercise = firstBlock.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true),
                 sourceDailyRoutineId = groupBlocks.firstNotNullOfOrNull { it.block.dailyRoutineId }
-                    ?: session.session.dailyRoutineId
+                    ?: if (sessionHasAnyExplicitBlockRoutine) null else session.session.dailyRoutineId
             )
         }
 

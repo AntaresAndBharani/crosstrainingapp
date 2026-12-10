@@ -505,11 +505,11 @@ object DailyRoutineCodec {
         if (block.dailyRoutineId != null) {
             return routine.id > 0L && block.dailyRoutineId == routine.id
         }
-        if (session.dailyRoutineId != null) {
-            return routine.id > 0L && session.dailyRoutineId == routine.id
-        }
         if (sessionHasAnyExplicitBlockRoutine) {
             return false
+        }
+        if (session.dailyRoutineId != null) {
+            return routine.id > 0L && session.dailyRoutineId == routine.id
         }
         val routineTitleLower = routine.title.trim().lowercase()
         val titleMatch = routineTitleLower.isNotEmpty() &&

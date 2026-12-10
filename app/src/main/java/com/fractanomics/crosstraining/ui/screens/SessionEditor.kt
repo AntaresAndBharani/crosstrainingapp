@@ -130,6 +130,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
 import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
@@ -385,6 +386,58 @@ internal fun hasStructuralDiffFromRoutine(
     return DailyRoutineCodec.routineItemsSignature(currentItems) != initialSignature
 }
 
+internal data class ResolvedSessionSaveAttribution(
+    val sessionDailyRoutineId: Long?,
+    val sessionTitle: String,
+    val blocks: List<BlockDraft>
+)
+
+internal fun resolveSessionSaveAttribution(
+    loadedRoutineId: Long?,
+    loadedRoutineTitle: String,
+    rawTitle: String,
+    blockDrafts: List<BlockDraft>,
+    syncTemplateId: Long?,
+    isEditMode: Boolean = false,
+    preserveLegacySessionOnlyRoutineLink: Boolean = false
+): ResolvedSessionSaveAttribution {
+    val trimmedTitle = rawTitle.trim()
+    if (syncTemplateId != null && syncTemplateId > 0L) {
+        val promotedBlocks = blockDrafts.map { bd ->
+            if (bd.dailyRoutineId == null) bd.copy(dailyRoutineId = syncTemplateId) else bd
+        }
+        return ResolvedSessionSaveAttribution(
+            sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
+            sessionTitle = trimmedTitle,
+            blocks = promotedBlocks
+        )
+    }
+    if (loadedRoutineId != null) {
+        val anyBlockMatchesLoadedRoutine = blockDrafts.any { it.dailyRoutineId == loadedRoutineId }
+        if (!anyBlockMatchesLoadedRoutine && !preserveLegacySessionOnlyRoutineLink) {
+            val fallbackTitle = if (
+                !isEditMode &&
+                loadedRoutineTitle.isNotBlank() &&
+                trimmedTitle.equals(loadedRoutineTitle.trim(), ignoreCase = true)
+            ) {
+                blockDrafts.firstOrNull()?.let { it.subBlock.trim().ifBlank { it.name.trim() } }.orEmpty()
+            } else {
+                trimmedTitle
+            }
+            return ResolvedSessionSaveAttribution(
+                sessionDailyRoutineId = null,
+                sessionTitle = fallbackTitle,
+                blocks = blockDrafts
+            )
+        }
+    }
+    return ResolvedSessionSaveAttribution(
+        sessionDailyRoutineId = loadedRoutineId,
+        sessionTitle = trimmedTitle,
+        blocks = blockDrafts
+    )
+}
+
 // --- Plain seeds used to (re)initialise the editor form ----------------------
 
 data class SetSeed(
@@ -466,6 +519,32 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
             )
         }.ifEmpty { listOf(BlockSeed()) }
     )
+
+/**
+ * Seeds the residual legacy (non-simplified) blocks of a hydrated session.
+ *
+ * Mirrors [AvailableBlockCodec.hydrateSessionBlocksForEditor]'s `sourceDailyRoutineId` fallback:
+ * when **no** block in the full [source] session carries an explicit `dailyRoutineId` (legacy
+ * session-level attribution), residual blocks inherit `session.dailyRoutineId` so that saving an
+ * Edit / Copy does not silently demote them to ad-hoc once sibling simplified cards persist an
+ * explicit routine id. In genuinely mixed sessions (any explicit block id), residual `null`s stay
+ * `null` (ad-hoc). The explicit-id check must run over the full session, not the residual subset.
+ */
+internal fun residualLegacyBlockSeeds(
+    source: SessionWithBlocks,
+    residualBlocks: List<BlockWithSets>
+): List<BlockSeed> {
+    if (residualBlocks.isEmpty()) return emptyList()
+    val sessionHasAnyExplicitBlockRoutine = source.blocks.any { it.block.dailyRoutineId != null }
+    val inheritedRoutineId = if (sessionHasAnyExplicitBlockRoutine) null else source.session.dailyRoutineId
+    return sessionSeed(source.copy(blocks = residualBlocks)).blocks.map { seed ->
+        if (seed.dailyRoutineId == null && inheritedRoutineId != null) {
+            seed.copy(dailyRoutineId = inheritedRoutineId)
+        } else {
+            seed
+        }
+    }
+}
 
 // --- Mutable form state holders ----------------------------------------------
 
@@ -1160,11 +1239,7 @@ fun SessionEditorBody(
             }.toMutableStateList()
         } else {
             val initialSeeds = if (initialHydration != null && hydrationSource != null) {
-                if (initialHydration.residualLegacyBlocks.isNotEmpty()) {
-                    sessionSeed(hydrationSource.copy(blocks = initialHydration.residualLegacyBlocks)).blocks
-                } else {
-                    emptyList()
-                }
+                residualLegacyBlockSeeds(hydrationSource, initialHydration.residualLegacyBlocks)
             } else {
                 seed.blocks
             }
@@ -1388,7 +1463,9 @@ fun SessionEditorBody(
     val appendLoadedDailyRoutine: (DailyRoutine) -> Unit = { routine ->
         val currentSessionDrId = loadedRoutineId
         val currentSessionDrTitle = loadedRoutineTitle
-        if (currentSessionDrId != null) {
+        val existingHasExplicitRoutine = loadedAvailableBlocks.any { it.sourceDailyRoutineId != null } ||
+            blocks.any { !it.isBlankLegacyPlaceholder() && it.dailyRoutineId != null }
+        if (currentSessionDrId != null && !existingHasExplicitRoutine) {
             loadedAvailableBlocks.forEach { existing ->
                 if (existing.sourceDailyRoutineId == null) {
                     existing.sourceDailyRoutineId = currentSessionDrId
@@ -1479,11 +1556,7 @@ fun SessionEditorBody(
             )
         }
         initialSimplifiedUiKeys = loadedAvailableBlocks.map { it.uiKey }
-        val legacySeeds = if (hydrated.residualLegacyBlocks.isNotEmpty()) {
-            sessionSeed(source.copy(blocks = hydrated.residualLegacyBlocks)).blocks
-        } else {
-            emptyList()
-        }
+        val legacySeeds = residualLegacyBlockSeeds(source, hydrated.residualLegacyBlocks)
         blocks.clear()
         legacySeeds.forEach { blocks.add(buildBlockState(it, exercises, routines, defaultCompleted = !isFatLoss)) }
         initialLegacySignature = blocksSignature(blocks)
@@ -3338,6 +3411,21 @@ fun SessionEditorBody(
                     .mapValues { (_, lists) -> AvailableBlockCodec.normalizeTrackedPrSlots(lists.flatten()) }
                 val syncTemplateId = if (syncRoutineTemplateChecked) syncTargetRoutine?.id else null
                 val syncTemplateItems = if (syncTemplateId != null) syncTargetItems.orEmpty() else emptyList()
+                val preserveLegacyLink = isEditMode &&
+                    initialHydration?.simplifiedBlocks.isNullOrEmpty() &&
+                    loadedAvailableBlocks.isEmpty() &&
+                    loadedRoutineId != null &&
+                    loadedRoutineId == seed.dailyRoutineId &&
+                    blocks.all { it.dailyRoutineId == null }
+                val resolvedAttribution = resolveSessionSaveAttribution(
+                    loadedRoutineId = loadedRoutineId,
+                    loadedRoutineTitle = loadedRoutineTitle,
+                    rawTitle = title,
+                    blockDrafts = blockDrafts,
+                    syncTemplateId = syncTemplateId,
+                    isEditMode = isEditMode,
+                    preserveLegacySessionOnlyRoutineLink = preserveLegacyLink
+                )
                 val rawBreakdown = if (!isActiveLogTab && timing == null) {
                     editedTimingRawJson?.takeIf { SessionTimingCodec.isCorrupt(it) }
                 } else {
@@ -3349,9 +3437,9 @@ fun SessionEditorBody(
                     SessionDraft(
                         cycleId = cycleId,
                         date = date,
-                        title = title.trim(),
+                        title = resolvedAttribution.sessionTitle,
                         notes = notes.trim(),
-                        blocks = blockDrafts,
+                        blocks = resolvedAttribution.blocks,
                         reconcileRepMaxes = isEditMode,
                         managedRepMaxIds = if (isEditMode) managedRepMaxIds else null,
                         inheritedBlockTrackedPrs = inheritedMap,
@@ -3361,7 +3449,7 @@ fun SessionEditorBody(
                         endedAtEpochMillis = timing?.endedAtEpochMillis,
                         durationSeconds = timing?.durationSeconds,
                         timingBreakdownJson = rawBreakdown,
-                        dailyRoutineId = loadedRoutineId
+                        dailyRoutineId = resolvedAttribution.sessionDailyRoutineId
                     )
                 )
                 if (clearAfterSave) {

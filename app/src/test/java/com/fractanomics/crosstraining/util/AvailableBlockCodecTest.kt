@@ -705,4 +705,44 @@ class AvailableBlockCodecTest {
         assertEquals(801L, hydrated.simplifiedBlocks[1].sourceDailyRoutineId)
         assertEquals(802L, hydrated.simplifiedBlocks[2].sourceDailyRoutineId)
     }
+
+    @Test
+    fun `hydrateSessionBlocksForEditor keeps sourceDailyRoutineId null on ad-hoc block in mixed routine session`() {
+        val mixedSession = SessionWithBlocks(
+            session = Session(
+                id = 601L,
+                cycleId = 1L,
+                date = LocalDate.of(2026, 12, 4),
+                title = "Routine Day",
+                dailyRoutineId = 801L
+            ),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 6011L, sessionId = 601L, position = 0, name = "Back Squat",
+                        kind = BlockKind.STRENGTH, format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                        mainExerciseId = 1L, dailyRoutineId = 801L
+                    ),
+                    sets = listOf(BlockSet(blockId = 6011L, position = 0, reps = 5, weight = 120.0))
+                ),
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 6012L, sessionId = 601L, position = 1, name = "Burpees",
+                        kind = BlockKind.GYMNASTICS, format = STANDALONE_EXERCISE_SESSION_FORMAT,
+                        mainExerciseId = 3L, dailyRoutineId = null
+                    ),
+                    sets = listOf(BlockSet(blockId = 6012L, position = 0, reps = 15))
+                )
+            )
+        )
+        val hydrated = AvailableBlockCodec.hydrateSessionBlocksForEditor(
+            session = mixedSession,
+            availableBlocks = emptyList(),
+            exercises = listOf(backSquat, burpees),
+            sessionRepMaxes = emptyList()
+        )
+        assertEquals(2, hydrated.simplifiedBlocks.size)
+        assertEquals(801L, hydrated.simplifiedBlocks[0].sourceDailyRoutineId)
+        assertNull(hydrated.simplifiedBlocks[1].sourceDailyRoutineId)
+    }
 }

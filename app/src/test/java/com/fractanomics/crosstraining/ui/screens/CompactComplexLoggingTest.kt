@@ -220,6 +220,10 @@ class CompactComplexLoggingTest {
             routineExerciseTargets = targets313
         )
         assertEquals(listOf("40", "", "45", "", "50", ""), ordinalState.exerciseSections[1].weights.toList())
+        assertEquals(listOf("40", "", "45", "", "50", ""), ordinalState.exerciseSections[2].weights.toList())
+        assertEquals(SharedSetWeightStateKind.LINKED, ordinalState.resolveSharedSetWeight(0).kind)
+        assertEquals(SharedSetWeightStateKind.LINKED, ordinalState.resolveSharedSetWeight(2).kind)
+        assertEquals(SharedSetWeightStateKind.LINKED, ordinalState.resolveSharedSetWeight(4).kind)
     }
 
     @Test
@@ -661,5 +665,302 @@ class CompactComplexLoggingTest {
         assertEquals("" to "1", compactTargetInputValueAndPlaceholder(snatchState, 0))
         state.updateSetReps(snatchState, 0, "3")
         assertEquals("3" to "3", compactTargetInputValueAndPlaceholder(snatchState, 0))
+    }
+
+    @Test
+    fun `partial S9 complex round propagates uniform weight instead of showing false Mixed`() {
+        val priorDate = LocalDate.of(2026, 12, 2)
+        // 9-set complex matching screenshot: S4=1/-/-, S5=1/1/-, S6=1/1/1, S7=1/-/-, S8=1/1/-, S9=1/1/1
+        val targets9 = mapOf(
+            1L to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 1, List(9) { 1 }),
+            2L to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.PER_SET, 1, listOf(0, 1, 1, 0, 1, 1, 0, 1, 1)),
+            3L to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.PER_SET, 1, listOf(0, 0, 1, 0, 0, 1, 0, 0, 1))
+        )
+        // Case A: on S9, only movement 1 logged 55 kg while movements 2 and 3 omitted S9 completely
+        val priorSkippedS9 = SessionWithBlocks(
+            session = Session(id = 40L, cycleId = 1L, date = priorDate, title = "Thursday - Oly"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 401L, sessionId = 40L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(50.0, 50.0, 50.0, 52.5, 52.5, 52.5, 55.0, 55.0, 55.0).mapIndexed { idx, w ->
+                        BlockSet(blockId = 401L, position = idx, groupIndex = idx + 1, reps = 1, weight = w)
+                    }
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 402L, sessionId = 40L, position = 1, name = "Hang Snatch", mainExerciseId = 2L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        BlockSet(blockId = 402L, position = 0, groupIndex = 2, reps = 1, weight = 50.0),
+                        BlockSet(blockId = 402L, position = 1, groupIndex = 3, reps = 1, weight = 50.0),
+                        BlockSet(blockId = 402L, position = 2, groupIndex = 5, reps = 1, weight = 52.5),
+                        BlockSet(blockId = 402L, position = 3, groupIndex = 6, reps = 1, weight = 52.5),
+                        BlockSet(blockId = 402L, position = 4, groupIndex = 8, reps = 1, weight = 55.0)
+                    )
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 403L, sessionId = 40L, position = 2, name = "Snatch Balance", mainExerciseId = 3L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        BlockSet(blockId = 403L, position = 0, groupIndex = 3, reps = 1, weight = 50.0),
+                        BlockSet(blockId = 403L, position = 1, groupIndex = 6, reps = 1, weight = 52.5)
+                    )
+                )
+            )
+        )
+
+        val state = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(priorSkippedS9),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 9,
+            routineExerciseTargets = targets9
+        )
+
+        val s9Summary = state.resolveSharedSetWeight(8)
+        assertEquals(SharedSetWeightStateKind.LINKED, s9Summary.kind)
+        assertEquals("55", s9Summary.uniformWeightText)
+        assertTrue(s9Summary.divergentExerciseIndices.isEmpty())
+        assertEquals(listOf(false, false, false), state.exerciseSections.map { it.skippedFlags[8] })
+        assertEquals(listOf("1", "1", "1"), state.exerciseSections.map { it.repsInputs[8] })
+        assertEquals(listOf("55", "55", "55"), state.exerciseSections.map { it.weights[8] })
+
+        // Case B: on S9, movements 2 and 3 saved 1 rep with null weight alongside movement 1 @ 55 kg
+        val priorNullWeightsS9 = SessionWithBlocks(
+            session = Session(id = 41L, cycleId = 1L, date = priorDate, title = "Thursday - Oly"),
+            blocks = listOf(
+                priorSkippedS9.blocks[0],
+                BlockWithSets(
+                    priorSkippedS9.blocks[1].block,
+                    priorSkippedS9.blocks[1].sets + BlockSet(blockId = 402L, position = 5, groupIndex = 9, reps = 1, weight = null)
+                ),
+                BlockWithSets(
+                    priorSkippedS9.blocks[2].block,
+                    priorSkippedS9.blocks[2].sets + BlockSet(blockId = 403L, position = 2, groupIndex = 9, reps = 1, weight = null)
+                )
+            )
+        )
+        val stateNullWeights = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(priorNullWeightsS9),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 9,
+            routineExerciseTargets = targets9
+        )
+        val s9NullSummary = stateNullWeights.resolveSharedSetWeight(8)
+        assertEquals(SharedSetWeightStateKind.LINKED, s9NullSummary.kind)
+        assertEquals("55", s9NullSummary.uniformWeightText)
+        assertTrue(s9NullSummary.divergentExerciseIndices.isEmpty())
+    }
+
+    @Test
+    fun `complex pre-fill keeps actual modified reps on established sets and respects routine skip mask`() {
+        val priorDate = LocalDate.of(2026, 12, 2)
+        val priorModified = SessionWithBlocks(
+            session = Session(id = 42L, cycleId = 1L, date = priorDate, title = "Oly Complex"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 421L, sessionId = 42L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        BlockSet(blockId = 421L, position = 0, groupIndex = 1, reps = 1, weight = 40.0),
+                        BlockSet(blockId = 421L, position = 1, groupIndex = 2, reps = 2, weight = 42.5),
+                        BlockSet(blockId = 421L, position = 2, groupIndex = 3, reps = 1, weight = 45.0),
+                        BlockSet(blockId = 421L, position = 3, groupIndex = 4, reps = 1, weight = 47.5),
+                        BlockSet(blockId = 421L, position = 4, groupIndex = 5, reps = 1, weight = 47.5),
+                        BlockSet(blockId = 421L, position = 5, groupIndex = 6, reps = 2, weight = 50.0)
+                    )
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 422L, sessionId = 42L, position = 1, name = "Hang Snatch", mainExerciseId = 2L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        // User had manually un-skipped Set 1 last time even though routine target is 0 (Skip)
+                        BlockSet(blockId = 422L, position = 0, groupIndex = 1, reps = 1, weight = 40.0),
+                        BlockSet(blockId = 422L, position = 1, groupIndex = 2, reps = 1, weight = 42.5),
+                        BlockSet(blockId = 422L, position = 2, groupIndex = 3, reps = 3, weight = 45.0),
+                        BlockSet(blockId = 422L, position = 3, groupIndex = 5, reps = 2, weight = 47.5),
+                        BlockSet(blockId = 422L, position = 4, groupIndex = 6, reps = 1, weight = 50.0)
+                    )
+                )
+            )
+        )
+        val state = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(priorModified),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 6,
+            routineExerciseTargets = targets123()
+        )
+
+        assertEquals(listOf("1", "2", "1", "1", "1", "2"), state.exerciseSections[0].repsInputs.toList())
+        assertEquals(listOf("", "1", "3", "", "2", "1"), state.exerciseSections[1].repsInputs.toList())
+        // Routine skip mask on Hang Snatch Set 1 & Set 4 stays respected even though Set 1 was un-skipped last session
+        assertTrue(state.exerciseSections[1].skippedFlags[0])
+        assertEquals("", state.exerciseSections[1].weights[0])
+        assertTrue(state.exerciseSections[1].skippedFlags[3])
+    }
+
+    @Test
+    fun `targeted complex snaps to routine set count when prior session had fewer or more sets`() {
+        val priorDate = LocalDate.of(2026, 12, 2)
+        val fewerSession = SessionWithBlocks(
+            session = Session(id = 43L, cycleId = 1L, date = priorDate, title = "Short Complex"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 431L, sessionId = 43L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        BlockSet(blockId = 431L, position = 0, groupIndex = 1, reps = 2, weight = 40.0),
+                        BlockSet(blockId = 431L, position = 1, groupIndex = 2, reps = 2, weight = 42.5),
+                        BlockSet(blockId = 431L, position = 2, groupIndex = 3, reps = 1, weight = 45.0)
+                    )
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 432L, sessionId = 43L, position = 1, name = "Hang Snatch", mainExerciseId = 2L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(
+                        BlockSet(blockId = 432L, position = 0, groupIndex = 2, reps = 2, weight = 42.5),
+                        BlockSet(blockId = 432L, position = 1, groupIndex = 3, reps = 1, weight = 45.0)
+                    )
+                )
+            )
+        )
+        val fewerState = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(fewerSession),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 6,
+            routineExerciseTargets = targets123()
+        )
+        assertEquals(6, fewerState.complexSetCount)
+        assertEquals(listOf("40", "42.5", "45", "", "", ""), fewerState.exerciseSections[0].weights.toList())
+        assertEquals(listOf("2", "2", "1", "1", "1", "1"), fewerState.exerciseSections[0].repsInputs.toList())
+        assertEquals(listOf("", "42.5", "45", "", "", ""), fewerState.exerciseSections[1].weights.toList())
+        assertEquals(listOf("", "", "45", "", "", ""), fewerState.exerciseSections[2].weights.toList())
+
+        val moreSession = SessionWithBlocks(
+            session = Session(id = 44L, cycleId = 1L, date = priorDate, title = "Extra Complex"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 441L, sessionId = 44L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = (0 until 8).map { idx ->
+                        BlockSet(blockId = 441L, position = idx, groupIndex = idx + 1, reps = 1, weight = 40.0 + idx * 2.5)
+                    }
+                )
+            )
+        )
+        val moreState = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(moreSession),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 6,
+            routineExerciseTargets = targets123()
+        )
+        assertEquals(6, moreState.complexSetCount)
+        assertEquals(listOf("40", "42.5", "45", "47.5", "50", "52.5"), moreState.exerciseSections[0].weights.toList())
+    }
+
+    @Test
+    fun `genuine different positive weights stay Mixed and untargeted blank sibling weight propagates cleanly`() {
+        val priorDate = LocalDate.of(2026, 12, 2)
+        val splitSession = SessionWithBlocks(
+            session = Session(id = 45L, cycleId = 1L, date = priorDate, title = "Split Complex"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 451L, sessionId = 45L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(BlockSet(blockId = 451L, position = 0, groupIndex = 3, reps = 1, weight = 55.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 452L, sessionId = 45L, position = 1, name = "Hang Snatch", mainExerciseId = 2L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(BlockSet(blockId = 452L, position = 0, groupIndex = 3, reps = 1, weight = 50.0))
+                )
+            )
+        )
+        val splitState = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(splitSession),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 6,
+            routineExerciseTargets = targets123()
+        )
+        val splitSummary = splitState.resolveSharedSetWeight(2)
+        assertEquals(SharedSetWeightStateKind.MIXED, splitSummary.kind)
+        assertEquals("55", splitState.exerciseSections[0].weights[2])
+        assertEquals("50", splitState.exerciseSections[1].weights[2])
+        assertEquals("", splitState.exerciseSections[2].weights[2])
+
+        // Untargeted complex: movement 1 logged 60 kg @ 1 rep, movement 2 had blank weight @ 1 rep -> LINKED 60 + explicit "1"
+        val untargetedSession = SessionWithBlocks(
+            session = Session(id = 46L, cycleId = 1L, date = priorDate, title = "Untargeted Complex"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 461L, sessionId = 46L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(BlockSet(blockId = 461L, position = 0, reps = 1, weight = 60.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 462L, sessionId = 46L, position = 1, name = "Hang Snatch", mainExerciseId = 2L, routineId = 100L, subBlock = snatchComplexBlock().title),
+                    sets = listOf(BlockSet(blockId = 462L, position = 0, reps = 1, weight = null))
+                )
+            )
+        )
+        val untargetedState = buildLoadedAvailableBlockState(
+            block = snatchComplexBlock(),
+            sessions = listOf(untargetedSession),
+            exercises = allExercises,
+            weightUnit = "kg"
+        )
+        assertEquals(1, untargetedState.complexSetCount)
+        assertEquals("1", untargetedState.exerciseSections[0].repsInputs[0])
+        assertEquals(SharedSetWeightStateKind.LINKED, untargetedState.resolveSharedSetWeight(0).kind)
+        assertEquals("60", untargetedState.resolveSharedSetWeight(0).uniformWeightText)
+    }
+
+    @Test
+    fun `complex pre-fills non-rep calories and ignores mismatched prior metrics`() {
+        val mixedBlock = AvailableBlock(
+            id = 200L,
+            title = "Snatch + Air Bike",
+            instructions = "",
+            exercises = listOf(
+                AvailableBlockExercise(1L, "Snatch", true),
+                AvailableBlockExercise(4L, "Air Bike", false)
+            ),
+            trackedPrs = emptyList()
+        )
+        val targets = mapOf(
+            1L to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 2, listOf(2, 2, 2)),
+            4L to RoutineExerciseTargetSpec(ExerciseTargetMetric.CALORIES, TargetMode.FIXED, 15, listOf(15, 15, 15))
+        )
+        val priorDate = LocalDate.of(2026, 12, 3)
+        val priorMixed = SessionWithBlocks(
+            session = Session(id = 47L, cycleId = 1L, date = priorDate, title = "Engine"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 471L, sessionId = 47L, position = 0, name = "Snatch", mainExerciseId = 1L, routineId = 200L, subBlock = mixedBlock.title, notes = "[log_metric=TIME_SECONDS]"),
+                    sets = listOf(BlockSet(blockId = 471L, position = 0, reps = 1, weight = null, metricValue = 45.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 472L, sessionId = 47L, position = 1, name = "Air Bike", mainExerciseId = 4L, routineId = 200L, subBlock = mixedBlock.title, notes = "[log_metric=CALORIES]"),
+                    sets = listOf(
+                        BlockSet(blockId = 472L, position = 0, reps = 1, metricValue = 16.0),
+                        BlockSet(blockId = 472L, position = 1, reps = 1, metricValue = 18.0)
+                    )
+                )
+            )
+        )
+        val state = buildLoadedAvailableBlockState(
+            block = mixedBlock,
+            sessions = listOf(priorMixed),
+            exercises = allExercises,
+            weightUnit = "kg",
+            routineTargetSetsCount = 3,
+            routineExerciseTargets = targets
+        )
+        // Snatch had mismatched TIME_SECONDS history -> stays at routine target [2, 2, 2] with blank weights
+        assertEquals(listOf("2", "2", "2"), state.exerciseSections[0].repsInputs.toList())
+        assertEquals(listOf("", "", ""), state.exerciseSections[0].weights.toList())
+        // Air Bike pre-fills [16, 18] and keeps set 3 at routine target [15]
+        assertEquals(listOf("16", "18", "15"), state.exerciseSections[1].metricInputs.toList())
+        assertTrue(state.hasPreFilledHistory)
     }
 }

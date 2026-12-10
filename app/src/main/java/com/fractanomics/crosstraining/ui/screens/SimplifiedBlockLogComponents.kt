@@ -1107,7 +1107,9 @@ private fun buildTargetOrPrefillExerciseState(
     lastReps: List<Int>?,
     lastMetricValues: List<Double?>?,
     lastLoggedMetric: ExerciseTargetMetric?,
+    lastGroupIndices: List<Int?>? = null,
     lastDateFormatted: String?,
+    hasMeaningfulPriorHistory: Boolean = false,
     defaultEmptyTileCount: Int,
     rawFormat: String = "",
     routineTitle: String? = null
@@ -1119,49 +1121,75 @@ private fun buildTargetOrPrefillExerciseState(
         val activeRoundIndices = effectiveValues.indices.filter { effectiveValues[it] > 0 }
             .ifEmpty { listOf(0) }
         val activeMetric = targetSpec.metric
-        val hasPriorWeights = activeMetric == ExerciseTargetMetric.REPS &&
-            lastWeights?.any { (it ?: 0.0) > 0.0 } == true &&
-            lastDateFormatted != null
 
-        val initialWeights = activeRoundIndices.mapIndexed { activeIdx, _ ->
+        val priorHasWeights = lastWeights?.any { (it ?: 0.0) > 0.0 } == true
+        val priorHasMetrics = lastMetricValues?.any { (it ?: 0.0) > 0.0 } == true
+        val priorHasReps = (lastReps != null && (lastReps.size > 1 || lastReps.any { it > 1 })) ||
+            (hasMeaningfulPriorHistory && libraryMetricType != MetricType.WEIGHT && lastReps?.any { it > 0 } == true)
+        val priorMatchesMetric = lastLoggedMetric == null || lastLoggedMetric == activeMetric
+        val canUseHistory = lastDateFormatted != null && priorMatchesMetric &&
+            when {
+                activeMetric != ExerciseTargetMetric.REPS -> priorHasMetrics
+                libraryMetricType == MetricType.WEIGHT -> priorHasWeights
+                else -> priorHasWeights || priorHasReps
+            }
+        val hasExplicitGroups = lastGroupIndices?.any { it != null } == true
+
+        var anyActualPreFilled = false
+        val initialWeights = MutableList(activeRoundIndices.size) { "" }
+        val initialRepsInputs = MutableList(activeRoundIndices.size) { "" }
+        val initialPerSetReps = MutableList(activeRoundIndices.size) { 1 }
+        val initialMetricInputs = MutableList(activeRoundIndices.size) { "" }
+
+        activeRoundIndices.forEachIndexed { activeIdx, roundIdx ->
+            val targetVal = effectiveValues[roundIdx].coerceAtLeast(1)
+            val histIdx = if (!canUseHistory) {
+                null
+            } else if (hasExplicitGroups) {
+                lastGroupIndices?.indexOfFirst { it == roundIdx + 1 }?.takeIf { it >= 0 }
+            } else {
+                activeIdx
+            }
+
             if (activeMetric == ExerciseTargetMetric.REPS) {
-                lastWeights?.getOrNull(activeIdx)?.takeIf { it > 0.0 }?.trimmed().orEmpty()
+                val w = histIdx?.let { lastWeights?.getOrNull(it) }?.takeIf { it > 0.0 }
+                val prevRep = histIdx?.let { lastReps?.getOrNull(it) }?.takeIf { it > 0 }
+                val completed = if (libraryMetricType == MetricType.WEIGHT) {
+                    w != null
+                } else {
+                    w != null || prevRep != null
+                }
+                val resolvedRep = if (completed) (prevRep ?: targetVal) else targetVal
+                if (w != null) {
+                    initialWeights[activeIdx] = w.trimmed()
+                }
+                initialPerSetReps[activeIdx] = resolvedRep
+                initialRepsInputs[activeIdx] = resolvedRep.toString()
+                if (completed) {
+                    anyActualPreFilled = true
+                }
             } else {
-                ""
+                val mv = histIdx?.let { lastMetricValues?.getOrNull(it) }?.takeIf { it > 0.0 }
+                if (mv != null) {
+                    initialMetricInputs[activeIdx] = mv.trimmed()
+                    anyActualPreFilled = true
+                } else {
+                    initialMetricInputs[activeIdx] = targetVal.toString()
+                }
             }
         }
-        val initialRepsInputs = activeRoundIndices.map { roundIdx ->
-            if (activeMetric == ExerciseTargetMetric.REPS) {
-                effectiveValues[roundIdx].takeIf { it > 0 }?.toString().orEmpty()
-            } else {
-                ""
-            }
-        }
-        val initialPerSetReps = activeRoundIndices.map { roundIdx ->
-            if (activeMetric == ExerciseTargetMetric.REPS) {
-                effectiveValues[roundIdx].coerceAtLeast(1)
-            } else {
-                1
-            }
-        }
-        val initialMetricInputs = activeRoundIndices.map { roundIdx ->
-            if (activeMetric != ExerciseTargetMetric.REPS) {
-                effectiveValues[roundIdx].takeIf { it > 0 }?.toString().orEmpty()
-            } else {
-                ""
-            }
-        }
+
         val initialGroups = activeRoundIndices.map { roundIdx ->
             if (hasSkipped) roundIdx + 1 else null
         }
         val banner = "Target: ${formatDailyRoutineTargetSummary(cleanSets, targetSpec)}"
         val dateLabel = when {
-            hasPriorWeights && !routineTitle.isNullOrBlank() ->
-                "Pre-filled weights from last in $routineTitle ($lastDateFormatted)"
-            hasPriorWeights ->
-                "Pre-filled weights from last session ($lastDateFormatted)"
-            !routineTitle.isNullOrBlank() && activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT ->
-                "First time in this routine — enter set weights"
+            anyActualPreFilled && !routineTitle.isNullOrBlank() ->
+                "Pre-filled from last in $routineTitle ($lastDateFormatted)"
+            anyActualPreFilled ->
+                "Pre-filled from last session ($lastDateFormatted)"
+            !routineTitle.isNullOrBlank() ->
+                firstTimeSubtitleForMetric(activeMetric, libraryMetricType, routineTitle = routineTitle)
             else -> null
         }
         return LoadedAvailableBlockExerciseState(
@@ -1175,13 +1203,15 @@ private fun buildTargetOrPrefillExerciseState(
             initialRepsInputs = initialRepsInputs,
             initialMetricInputs = initialMetricInputs,
             initialGroupIndices = initialGroups,
-            targetBanner = banner
+            targetBanner = banner,
+            libraryMetricType = libraryMetricType
         )
     }
 
     val hasPriorWeights = lastWeights?.any { (it ?: 0.0) > 0.0 } == true
     val hasPriorMetrics = lastMetricValues?.any { (it ?: 0.0) > 0.0 } == true
-    val hasPriorReps = lastReps != null && (lastReps.size > 1 || lastReps.any { it > 1 })
+    val hasPriorReps = (lastReps != null && (lastReps.size > 1 || lastReps.any { it > 1 })) ||
+        (hasMeaningfulPriorHistory && libraryMetricType != MetricType.WEIGHT && lastReps?.any { it > 0 } == true)
     val hasPriorData = (hasPriorWeights || hasPriorMetrics || hasPriorReps) && lastDateFormatted != null
 
     if (hasPriorData) {
@@ -1202,7 +1232,11 @@ private fun buildTargetOrPrefillExerciseState(
             if (activeMetric == ExerciseTargetMetric.REPS) {
                 val r = lastReps?.getOrNull(idx) ?: 0
                 val w = lastWeights?.getOrNull(idx) ?: 0.0
-                if (r > 1 || (w <= 0.0 && r > 0)) r.toString() else ""
+                if (r > 0 && (w > 0.0 || libraryMetricType != MetricType.WEIGHT || hasPriorReps)) {
+                    r.toString()
+                } else {
+                    ""
+                }
             } else {
                 ""
             }
@@ -1231,7 +1265,8 @@ private fun buildTargetOrPrefillExerciseState(
             rawFormat = rawFormat,
             initialMetric = activeMetric,
             initialRepsInputs = initialRepsInputs,
-            initialMetricInputs = initialMetricInputs
+            initialMetricInputs = initialMetricInputs,
+            libraryMetricType = libraryMetricType
         )
     }
 
@@ -1245,7 +1280,8 @@ private fun buildTargetOrPrefillExerciseState(
         rawFormat = rawFormat,
         initialMetric = defaultMetric,
         initialRepsInputs = emptyTiles,
-        initialMetricInputs = emptyTiles
+        initialMetricInputs = emptyTiles,
+        libraryMetricType = libraryMetricType
     )
 }
 
@@ -1302,6 +1338,11 @@ internal fun buildLoadedAvailableBlockState(
                 ?: lastSession?.exerciseMetricValuesByName?.get(lowerName)
             val prevLoggedMetric = lastSession?.exerciseLoggedMetricById?.get(ex.id)
                 ?: lastSession?.exerciseLoggedMetricByName?.get(lowerName)
+            val prevGroupIndices = lastSession?.exerciseGroupIndicesById?.get(ex.id)
+                ?: lastSession?.exerciseGroupIndicesByName?.get(lowerName)
+            val prevHasMeaningful = lastSession?.exerciseHasMeaningfulById?.get(ex.id)
+                ?: lastSession?.exerciseHasMeaningfulByName?.get(lowerName)
+                ?: (lastSession?.topWeight != null)
 
             val built = buildTargetOrPrefillExerciseState(
                 exerciseId = ex.id,
@@ -1313,7 +1354,9 @@ internal fun buildLoadedAvailableBlockState(
                 lastReps = prevReps,
                 lastMetricValues = prevMetrics,
                 lastLoggedMetric = prevLoggedMetric,
+                lastGroupIndices = prevGroupIndices,
                 lastDateFormatted = lastSession?.dateFormatted,
+                hasMeaningfulPriorHistory = prevHasMeaningful,
                 defaultEmptyTileCount = 3,
                 routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
             )
@@ -1371,7 +1414,8 @@ internal fun buildLoadedAvailableBlockState(
         val prevLoggedMetric: ExerciseTargetMetric?,
         val prevGroupIndices: List<Int?>?,
         val hasMeaningfulData: Boolean,
-        val hasHistoricalWeights: Boolean
+        val hasHistoricalWeights: Boolean,
+        val hasExplicitMeaningfulLog: Boolean
     )
 
     val lastSlices = block.exercises.map { ex ->
@@ -1387,10 +1431,15 @@ internal fun buildLoadedAvailableBlockState(
             ?: lastSession?.exerciseLoggedMetricByName?.get(lowerName)
         val prevGroups = lastSession?.exerciseGroupIndicesById?.get(ex.id)
             ?: lastSession?.exerciseGroupIndicesByName?.get(lowerName)
+        val hasSliceMeaningful = lastSession?.exerciseHasMeaningfulById?.get(ex.id)
+            ?: lastSession?.exerciseHasMeaningfulByName?.get(lowerName)
+            ?: false
 
+        val libMetricForSlice = exObj?.metricType ?: MetricType.WEIGHT
         val hasPriorW = prevWeights?.any { (it ?: 0.0) > 0.0 } == true
         val hasPriorM = prevMetrics?.any { (it ?: 0.0) > 0.0 } == true
-        val hasPriorR = prevReps != null && (prevReps.size > 1 || prevReps.any { it > 1 })
+        val hasPriorR = (prevReps != null && (prevReps.size > 1 || prevReps.any { it > 1 })) ||
+            (hasSliceMeaningful && libMetricForSlice != MetricType.WEIGHT && prevReps?.any { it > 0 } == true)
         val hasPriorG = prevGroups?.any { it != null } == true
         LastExerciseSlice(
             exObj = exObj,
@@ -1400,7 +1449,8 @@ internal fun buildLoadedAvailableBlockState(
             prevLoggedMetric = prevLoggedMetric,
             prevGroupIndices = prevGroups,
             hasMeaningfulData = hasPriorW || hasPriorM || hasPriorR || hasPriorG,
-            hasHistoricalWeights = hasPriorW
+            hasHistoricalWeights = hasPriorW,
+            hasExplicitMeaningfulLog = hasSliceMeaningful
         )
     }
 
@@ -1448,14 +1498,18 @@ internal fun buildLoadedAvailableBlockState(
                 }
                 if (activeMetric == ExerciseTargetMetric.REPS) {
                     val w = histIdx?.let { slice.prevWeights?.getOrNull(it) }?.takeIf { it > 0.0 }
+                    val rVal = histIdx?.let { slice.prevReps?.getOrNull(it) }?.takeIf { it > 0 }
                     if (w != null) {
                         weightsArr[r] = w.trimmed()
                         anyPreFilledWeightsOrHistory = true
-                    }
-                    val rVal = histIdx?.let { slice.prevReps?.getOrNull(it) }?.takeIf { it > 0 }
-                    if (rVal != null) {
+                        if (rVal != null) {
+                            perSetRepsArr[r] = rVal
+                            repsInputsArr[r] = rVal.toString()
+                        }
+                    } else if (rVal != null && (rVal > 1 || (libMetric != MetricType.WEIGHT && slice.hasExplicitMeaningfulLog))) {
                         perSetRepsArr[r] = rVal
-                        if (rVal > 1 || w == null) repsInputsArr[r] = rVal.toString()
+                        repsInputsArr[r] = rVal.toString()
+                        anyPreFilledWeightsOrHistory = true
                     }
                 } else {
                     val mv = histIdx?.let { slice.prevMetrics?.getOrNull(it) }?.takeIf { it > 0.0 }
@@ -1468,6 +1522,15 @@ internal fun buildLoadedAvailableBlockState(
         } else if (hasRoutineTargets) {
             val effectiveTargets = checkNotNull(targetSpec).effectiveValues(totalRounds)
             val hasExplicitGroups = slice.prevGroupIndices?.any { it != null } == true
+            val priorMatchesMetric = slice.prevLoggedMetric == null || slice.prevLoggedMetric == activeMetric
+            val canUseSliceHistory = lastSession?.dateFormatted != null && priorMatchesMetric &&
+                when {
+                    activeMetric != ExerciseTargetMetric.REPS ->
+                        slice.prevMetrics?.any { (it ?: 0.0) > 0.0 } == true
+                    libMetric == MetricType.WEIGHT -> slice.hasHistoricalWeights
+                    else -> slice.hasHistoricalWeights || slice.hasExplicitMeaningfulLog ||
+                        (slice.prevReps != null && (slice.prevReps.size > 1 || slice.prevReps.any { it > 1 }))
+                }
             var activeOrdinal = 0
             for (r in 0 until totalRounds) {
                 val targetVal = effectiveTargets.getOrNull(r) ?: 1
@@ -1475,22 +1538,38 @@ internal fun buildLoadedAvailableBlockState(
                     skippedArr[r] = true
                 } else {
                     skippedArr[r] = false
-                    val histIdx = if (hasExplicitGroups) {
+                    val rawHistIdx = if (hasExplicitGroups) {
                         slice.prevGroupIndices?.indexOfFirst { it == r + 1 }?.takeIf { it >= 0 }
                     } else {
                         activeOrdinal
                     }
                     activeOrdinal += 1
+                    val histIdx = if (canUseSliceHistory) rawHistIdx else null
                     if (activeMetric == ExerciseTargetMetric.REPS) {
                         val w = histIdx?.let { slice.prevWeights?.getOrNull(it) }?.takeIf { it > 0.0 }
+                        val prevRep = histIdx?.let { slice.prevReps?.getOrNull(it) }?.takeIf { it > 0 }
+                        val completed = if (libMetric == MetricType.WEIGHT) {
+                            w != null
+                        } else {
+                            w != null || prevRep != null
+                        }
+                        val resolvedRep = if (completed) (prevRep ?: targetVal) else targetVal
                         if (w != null) {
                             weightsArr[r] = w.trimmed()
+                        }
+                        perSetRepsArr[r] = resolvedRep
+                        repsInputsArr[r] = resolvedRep.toString()
+                        if (completed) {
                             anyPreFilledWeightsOrHistory = true
                         }
-                        perSetRepsArr[r] = targetVal
-                        repsInputsArr[r] = targetVal.toString()
                     } else {
-                        metricInputsArr[r] = targetVal.toString()
+                        val mv = histIdx?.let { slice.prevMetrics?.getOrNull(it) }?.takeIf { it > 0.0 }
+                        if (mv != null) {
+                            metricInputsArr[r] = mv.trimmed()
+                            anyPreFilledWeightsOrHistory = true
+                        } else {
+                            metricInputsArr[r] = targetVal.toString()
+                        }
                     }
                 }
             }
@@ -1529,10 +1608,10 @@ internal fun buildLoadedAvailableBlockState(
                                 }
                                 val rVal = slice.prevReps?.getOrNull(sIdx)?.coerceAtLeast(1) ?: 1
                                 perSetRepsArr[rIdx] = rVal
-                                if (rVal > 1 || (w == null && rVal > 0) || hasExplicitGroups) {
+                                if (w != null || rVal > 1 || (libMetric != MetricType.WEIGHT && slice.hasExplicitMeaningfulLog)) {
                                     repsInputsArr[rIdx] = rVal.toString()
+                                    anyPreFilledWeightsOrHistory = true
                                 }
-                                if (rVal > 1) anyPreFilledWeightsOrHistory = true
                             } else {
                                 val mv = slice.prevMetrics?.getOrNull(sIdx)?.takeIf { it > 0.0 }
                                 if (mv != null) {
@@ -1563,6 +1642,8 @@ internal fun buildLoadedAvailableBlockState(
         )
     }
 
+    propagateUniformComplexRoundWeights(exStates, totalRounds)
+
     val showPreFill = !isEditMode && anyPreFilledWeightsOrHistory && lastSession?.dateFormatted != null
     return LoadedAvailableBlockState(
         block = block,
@@ -1576,6 +1657,41 @@ internal fun buildLoadedAvailableBlockState(
         initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
         initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
     )
+}
+
+internal fun propagateUniformComplexRoundWeights(
+    exStates: List<LoadedAvailableBlockExerciseState>,
+    totalRounds: Int
+) {
+    if (exStates.size < 2) return
+    for (r in 0 until totalRounds) {
+        val activeWeighted = exStates.filter { sec ->
+            !sec.skippedFlags.getOrElse(r) { false } && sec.supportsSharedWeight
+        }
+        if (activeWeighted.size < 2) continue
+        val weightBearingActive = (
+            activeWeighted + exStates.filter { sec ->
+                !sec.skippedFlags.getOrElse(r) { false } &&
+                    sec.activeMetric == ExerciseTargetMetric.REPS &&
+                    AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(r).orEmpty()) != null
+            }
+            ).distinct()
+        val positiveWeights = weightBearingActive.mapNotNull { sec ->
+            AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(r).orEmpty())
+        }
+        if (positiveWeights.isEmpty()) continue
+        val distinctScaled = positiveWeights.map(::normalizeWeight2dp).distinct()
+        if (distinctScaled.size == 1) {
+            val uniformText = positiveWeights.first().trimmed()
+            activeWeighted.forEach { sec ->
+                if (AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(r).orEmpty()) == null &&
+                    r in sec.weights.indices
+                ) {
+                    sec.weights[r] = uniformText
+                }
+            }
+        }
+    }
 }
 
 internal fun buildCustomAvailableBlockState(
@@ -1855,7 +1971,9 @@ internal fun buildLoadedStandaloneExerciseState(
         lastReps = meaningfulLast?.reps,
         lastMetricValues = meaningfulLast?.metricValues,
         lastLoggedMetric = meaningfulLast?.loggedMetric,
+        lastGroupIndices = meaningfulLast?.groupIndices,
         lastDateFormatted = meaningfulLast?.dateFormatted,
+        hasMeaningfulPriorHistory = meaningfulLast != null,
         defaultEmptyTileCount = 4,
         rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
         routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
@@ -1883,7 +2001,9 @@ internal fun buildLoadedStandaloneExerciseState(
         ),
         trackedPrs = resolvedPrSlots
     )
-    val showPreFill = !isEditMode && meaningfulLast?.dateFormatted != null
+    val showPreFill = !isEditMode &&
+        meaningfulLast?.dateFormatted != null &&
+        exState.lastSessionDateLabel?.startsWith("Pre-filled") == true
     return LoadedAvailableBlockState(
         block = backingBlock,
         exerciseStates = listOf(exState),

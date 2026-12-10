@@ -3651,4 +3651,199 @@ describe("SPEC-029: Body-Weight Percentage Index (% BW) Parity Across MCP Read T
     assert.equal(prog.items[1].exercises?.[0].allTimeTop, 95);
     assert.equal(prog.items[1].exercises?.[1].allTimeTop, 140);
   });
+
+  it("excludes ad-hoc blocks inside mixed routine sessions from get_daily_routine_progress and /export/sheets while keeping legacy fallback", async () => {
+    const store = new InMemoryBackingStore();
+    const domain = new WorkoutDomainService(store);
+    const ctx = { uid: "u-mixed-adhoc", env: "production" as const };
+
+    await store.writeCollection(ctx, "cycles", [
+      { id: 1, name: "Strength", startDate: "2026-12-01", isActive: true },
+    ]);
+    await store.writeCollection(ctx, "exercises", [
+      { id: 1, name: "Back Squat", category: "BARBELL", metricType: "WEIGHT", unit: "kg", tracksRepMax: true },
+      { id: 2, name: "Pull-ups", category: "GYMNASTICS", metricType: "REPS", unit: "reps", tracksRepMax: false },
+    ]);
+    const dr = await domain.upsertDailyRoutine(ctx, {
+      title: "Thursday Routine",
+      items: [
+        { item_type: "EXERCISE", exercise_name: "Back Squat" },
+        { item_type: "EXERCISE", exercise_name: "Pull-ups" },
+      ],
+    });
+
+    // Session 1: legacy session-level attribution (no block has dailyRoutineId) -> both blocks belong
+    // Session 2: mixed session where Back Squat belongs to Thursday Routine, Pull-ups was added ad-hoc (dailyRoutineId: null)
+    const sessions: SessionWithBlocksRecord[] = [
+      {
+        session: {
+          id: 10,
+          cycleId: 1,
+          date: "2026-12-01",
+          title: "Thursday Routine",
+          notes: "",
+          dailyRoutineId: dr.id,
+          dailyRoutineName: "Thursday Routine",
+        },
+        blocks: [
+          {
+            block: {
+              id: 101,
+              sessionId: 10,
+              position: 0,
+              name: "Back Squat",
+              kind: "STRENGTH",
+              format: "STANDALONE_EXERCISE",
+              scheme: "",
+              mainExerciseId: 1,
+              mainExerciseName: "Back Squat",
+              description: "",
+              resultText: "",
+              resultValue: null,
+              notes: "",
+              subBlock: "",
+              isCompleted: true,
+              dailyRoutineId: null,
+            },
+            sets: [{ id: 1, blockId: 101, position: 0, reps: 5, weight: 100 }],
+          },
+          {
+            block: {
+              id: 102,
+              sessionId: 10,
+              position: 1,
+              name: "Pull-ups",
+              kind: "GYMNASTICS",
+              format: "STANDALONE_EXERCISE",
+              scheme: "",
+              mainExerciseId: 2,
+              mainExerciseName: "Pull-ups",
+              description: "",
+              resultText: "",
+              resultValue: null,
+              notes: "[log_metric=REPS]",
+              subBlock: "",
+              isCompleted: true,
+              dailyRoutineId: null,
+            },
+            sets: [{ id: 2, blockId: 102, position: 0, reps: 8, weight: null }],
+          },
+        ],
+      },
+      {
+        session: {
+          id: 11,
+          cycleId: 1,
+          date: "2026-12-08",
+          title: "Thursday Routine",
+          notes: "",
+          dailyRoutineId: dr.id,
+          dailyRoutineName: "Thursday Routine",
+        },
+        blocks: [
+          {
+            block: {
+              id: 111,
+              sessionId: 11,
+              position: 0,
+              name: "Back Squat",
+              kind: "STRENGTH",
+              format: "STANDALONE_EXERCISE",
+              scheme: "",
+              mainExerciseId: 1,
+              mainExerciseName: "Back Squat",
+              description: "",
+              resultText: "",
+              resultValue: null,
+              notes: "",
+              subBlock: "",
+              isCompleted: true,
+              dailyRoutineId: dr.id,
+              dailyRoutineName: "Thursday Routine",
+            },
+            sets: [{ id: 3, blockId: 111, position: 0, reps: 5, weight: 110 }],
+          },
+          {
+            block: {
+              id: 112,
+              sessionId: 11,
+              position: 1,
+              name: "Pull-ups",
+              kind: "GYMNASTICS",
+              format: "STANDALONE_EXERCISE",
+              scheme: "",
+              mainExerciseId: 2,
+              mainExerciseName: "Pull-ups",
+              description: "",
+              resultText: "",
+              resultValue: null,
+              notes: "[log_metric=REPS]",
+              subBlock: "",
+              isCompleted: true,
+              dailyRoutineId: null,
+              dailyRoutineName: null,
+            },
+            sets: [{ id: 4, blockId: 112, position: 0, reps: 25, weight: null }],
+          },
+        ],
+      },
+    ];
+    await store.writeCollection(ctx, "sessions", sessions);
+
+    const prog = await domain.getDailyRoutineProgress(ctx, { routine_id: dr.id });
+    assert.equal(prog.items[0].allTimeTop, 110);
+    assert.equal(prog.items[0].chartPoints.length, 2);
+    // Pull-ups must include legacy session 10 (8 reps) and EXCLUDE mixed ad-hoc session 11 (25 reps)
+    assert.equal(prog.items[1].allTimeTop, 8);
+    assert.equal(prog.items[1].chartPoints.length, 1);
+
+    const sheetToken = "sheets-export-secret-token-mixed-adhoc-0123456789abcdef";
+    const app = createMcpExpressApp({
+      backingStore: store,
+      rateLimitMaxPerMinute: 500,
+      oauthConfig: {
+        jwtSecret: "test-secret-key-for-mcp-unit-tests-at-least-32-chars",
+        devBearerToken: "mcp-dev-token-unrelated-987654",
+        devDefaultUid: ctx.uid,
+        verifyFirebaseIdToken: async () => ({ uid: ctx.uid, email: "athlete@crosstraining.app" }),
+      },
+      sheetsExportConfig: {
+        token: sheetToken,
+        defaultUid: ctx.uid,
+        defaultEnv: "production",
+      },
+    });
+    let srv!: Server;
+    let url = "";
+    await new Promise<void>((resolve) => {
+      srv = app.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        if (addr && typeof addr === "object") url = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+    try {
+      const res = await fetch(`${url}/export/sheets`, {
+        headers: { Authorization: `Bearer ${sheetToken}` },
+      });
+      assert.equal(res.status, 200);
+      const payload = (await res.json()) as {
+        sessions_sets: Array<{ session_id: number; item_title: string; routine_title: string }>;
+      };
+      const mixedRoutineSquat = payload.sessions_sets.find(
+        (r) => r.session_id === 11 && r.item_title === "Back Squat"
+      )!;
+      const mixedAdHocPullUps = payload.sessions_sets.find(
+        (r) => r.session_id === 11 && r.item_title === "Pull-ups"
+      )!;
+      const legacyPullUps = payload.sessions_sets.find(
+        (r) => r.session_id === 10 && r.item_title === "Pull-ups"
+      )!;
+      assert.equal(mixedRoutineSquat.routine_title, "Thursday Routine");
+      assert.equal(mixedAdHocPullUps.routine_title, "");
+      assert.equal(legacyPullUps.routine_title, "Thursday Routine");
+    } finally {
+      await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
 });
