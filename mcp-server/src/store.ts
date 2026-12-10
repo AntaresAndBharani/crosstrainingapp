@@ -747,15 +747,15 @@ function blockBelongsToDailyRoutineRecord(
   if (blockDrNameLower) {
     return routineTitleLower.length > 0 && blockDrNameLower === routineTitleLower;
   }
+  if (sessionHasAnyExplicitBlockRoutine) {
+    return false;
+  }
   if (session.dailyRoutineId !== undefined && session.dailyRoutineId !== null) {
     return routine.id > 0 && session.dailyRoutineId === routine.id;
   }
   const sessionDrNameLower = (session.dailyRoutineName ?? "").trim().toLowerCase();
   if (sessionDrNameLower) {
     return routineTitleLower.length > 0 && sessionDrNameLower === routineTitleLower;
-  }
-  if (sessionHasAnyExplicitBlockRoutine) {
-    return false;
   }
   const titleMatch =
     routineTitleLower.length > 0 &&

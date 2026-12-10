@@ -10,11 +10,11 @@ import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
+import com.fractanomics.crosstraining.ui.BlockDraft
+import com.fractanomics.crosstraining.ui.SetDraft
 import com.fractanomics.crosstraining.ui.trimmed
 import com.fractanomics.crosstraining.util.AvailableBlock
-import com.fractanomics.crosstraining.ui.trimmed
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
-import com.fractanomics.crosstraining.ui.trimmed
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
@@ -700,5 +700,290 @@ class SessionEditorDailyRoutineAndExerciseTest {
         assertNull(blocksB[0].sourceDailyRoutineId)
         assertEquals("125", blocksA[0].exerciseSections[0].weights[0])
         assertEquals("85", blocksB[0].exerciseSections[0].weights[0])
+    }
+
+    @Test
+    fun `targeted standalone exercise pre-fills actual reps fewer sets more sets and unlogged baseline`() {
+        val target4x5 = RoutineExerciseTargetSpec(
+            metric = ExerciseTargetMetric.REPS,
+            mode = TargetMode.FIXED,
+            fixedValue = 5,
+            perSetValues = listOf(5, 5, 5, 5)
+        )
+        val routine = DailyRoutine(
+            id = 710L,
+            title = "Strength Monday",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    targetSetsCount = 4,
+                    targetSpec = target4x5
+                )
+            )
+        )
+
+        // 1. Established 4 sets with modified reps (5, 5, 4, 3 @ 100 kg)
+        val diffRepsSession = SessionWithBlocks(
+            session = Session(id = 71L, cycleId = 1L, date = LocalDate.of(2026, 12, 1), title = "Strength Monday", dailyRoutineId = 710L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 711L, sessionId = 71L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 710L),
+                    sets = listOf(5, 5, 4, 3).mapIndexed { idx, reps ->
+                        BlockSet(blockId = 711L, position = idx, reps = reps, weight = 100.0)
+                    }
+                )
+            )
+        )
+        val diffExpanded = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = emptyList(),
+            sessions = listOf(diffRepsSession),
+            exercises = exercises,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        ).single()
+        val diffSec = diffExpanded.exerciseSections.single()
+        assertEquals("Target: 4 sets · 5 reps / set", diffSec.targetBanner)
+        assertTrue(diffSec.lastSessionDateLabel!!.startsWith("Pre-filled from last in Strength Monday ("))
+        assertTrue(diffExpanded.hasPreFilledHistory)
+        assertEquals(listOf("5", "5", "4", "3"), diffSec.repsInputs.toList())
+        assertEquals(listOf("100", "100", "100", "100"), diffSec.weights.toList())
+
+        // 2. Fewer sets (2 of 4 logged with weight; sets 3-4 were saved blank/uncompleted or deleted) -> 4 sets total
+        val fewerSession = SessionWithBlocks(
+            session = Session(id = 72L, cycleId = 1L, date = LocalDate.of(2026, 12, 2), title = "Strength Monday", dailyRoutineId = 710L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 721L, sessionId = 72L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 710L),
+                    sets = listOf(
+                        BlockSet(blockId = 721L, position = 0, reps = 6, weight = 95.0),
+                        BlockSet(blockId = 721L, position = 1, reps = 4, weight = 100.0),
+                        BlockSet(blockId = 721L, position = 2, reps = 5, weight = null),
+                        BlockSet(blockId = 721L, position = 3, reps = 5, weight = null)
+                    )
+                )
+            )
+        )
+        val fewerSec = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = emptyList(),
+            sessions = listOf(fewerSession),
+            exercises = exercises,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        ).single().exerciseSections.single()
+        assertEquals(listOf("6", "4", "5", "5"), fewerSec.repsInputs.toList())
+        assertEquals(listOf("95", "100", "", ""), fewerSec.weights.toList())
+
+        // 3. More sets (6 of 4) -> renders 4 routine sets, drops extra 2
+        val moreSession = SessionWithBlocks(
+            session = Session(id = 73L, cycleId = 1L, date = LocalDate.of(2026, 12, 3), title = "Strength Monday", dailyRoutineId = 710L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 731L, sessionId = 73L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 710L),
+                    sets = (0 until 6).map { idx ->
+                        BlockSet(blockId = 731L, position = idx, reps = 3 + idx, weight = 80.0 + idx * 5.0)
+                    }
+                )
+            )
+        )
+        val moreSec = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = emptyList(),
+            sessions = listOf(moreSession),
+            exercises = exercises,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        ).single().exerciseSections.single()
+        assertEquals(listOf("3", "4", "5", "6"), moreSec.repsInputs.toList())
+        assertEquals(listOf("80", "85", "90", "95"), moreSec.weights.toList())
+
+        // 4. Completely unlogged weights (4x[5@null]) -> keeps First time subtitle, hasPreFilledHistory = false
+        val emptyWeightedSession = SessionWithBlocks(
+            session = Session(id = 74L, cycleId = 1L, date = LocalDate.of(2026, 12, 4), title = "Strength Monday", dailyRoutineId = 710L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 741L, sessionId = 74L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 710L),
+                    sets = (0 until 4).map { idx ->
+                        BlockSet(blockId = 741L, position = idx, reps = 5, weight = null)
+                    }
+                )
+            )
+        )
+        val unloggedExpanded = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = emptyList(),
+            sessions = listOf(emptyWeightedSession),
+            exercises = exercises,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        ).single()
+        assertFalse(unloggedExpanded.hasPreFilledHistory)
+        assertEquals("First time in this routine — enter set weights", unloggedExpanded.exerciseSections.single().lastSessionDateLabel)
+    }
+
+    @Test
+    fun `targeted calories groupIndex pre-fill metric mismatch guard and explicit 1-rep display`() {
+        val airBike = Exercise(4L, "Air Bike", ExerciseCategory.MACHINE, MetricType.CALORIES, "cal", false)
+        val muscleUp = Exercise(5L, "Muscle-Up", ExerciseCategory.GYMNASTICS, MetricType.REPS, "reps", false)
+        val allEx = exercises + airBike + muscleUp
+
+        val routine = DailyRoutine(
+            id = 720L,
+            title = "Engine",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.StandaloneExercise(
+                    exerciseId = airBike.id,
+                    exerciseName = airBike.name,
+                    resolvedExercise = airBike,
+                    targetSetsCount = 3,
+                    targetSpec = RoutineExerciseTargetSpec(ExerciseTargetMetric.CALORIES, TargetMode.PER_SET, 15, listOf(15, 0, 12))
+                ),
+                DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    targetSetsCount = 2,
+                    targetSpec = RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 5, listOf(5, 5))
+                )
+            )
+        )
+        val prior = SessionWithBlocks(
+            session = Session(id = 75L, cycleId = 1L, date = LocalDate.of(2026, 12, 4), title = "Engine", dailyRoutineId = 720L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 751L, sessionId = 75L, position = 0, name = "Air Bike", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = airBike.id, notes = "[log_metric=CALORIES]", dailyRoutineId = 720L),
+                    sets = listOf(
+                        BlockSet(blockId = 751L, position = 0, groupIndex = 1, reps = 1, metricValue = 16.0),
+                        BlockSet(blockId = 751L, position = 1, groupIndex = 3, reps = 1, metricValue = 14.0)
+                    )
+                ),
+                // Mismatched metric (CALORIES logged when routine targets REPS)
+                BlockWithSets(
+                    SessionBlock(id = 752L, sessionId = 75L, position = 1, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, notes = "[log_metric=CALORIES]", dailyRoutineId = 720L),
+                    sets = listOf(
+                        BlockSet(blockId = 752L, position = 0, reps = 1, metricValue = 20.0)
+                    )
+                )
+            )
+        )
+        val expanded = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = emptyList(),
+            sessions = listOf(prior),
+            exercises = allEx,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        )
+        val bikeSec = expanded[0].exerciseSections.single()
+        assertTrue(expanded[0].hasPreFilledHistory)
+        assertTrue(bikeSec.lastSessionDateLabel!!.startsWith("Pre-filled from last in Engine ("))
+        assertEquals(listOf("16", "14"), bikeSec.metricInputs.toList())
+        assertEquals(listOf(1, 3), bikeSec.groupIndices.toList())
+
+        val squatSec = expanded[1].exerciseSections.single()
+        assertFalse(expanded[1].hasPreFilledHistory)
+        assertEquals(listOf("5", "5"), squatSec.repsInputs.toList())
+        assertEquals(listOf("", ""), squatSec.weights.toList())
+
+        // Untargeted 1-rep weighted sets + single-set 1-rep bodyweight session both surface explicit "1"
+        val untargeted1RmSession = SessionWithBlocks(
+            session = Session(id = 76L, cycleId = 1L, date = LocalDate.of(2026, 12, 5), title = "Singles"),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 761L, sessionId = 76L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id),
+                    sets = listOf(
+                        BlockSet(blockId = 761L, position = 0, reps = 1, weight = 140.0),
+                        BlockSet(blockId = 761L, position = 1, reps = 1, weight = 150.0)
+                    )
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 762L, sessionId = 76L, position = 1, name = "Muscle-Up", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = muscleUp.id, notes = "[log_metric=REPS]"),
+                    sets = listOf(BlockSet(blockId = 762L, position = 0, reps = 1, weight = null))
+                )
+            )
+        )
+        val squatSingles = buildLoadedStandaloneExerciseState(backSquat, sessions = listOf(untargeted1RmSession), repMaxes = emptyList())
+        assertEquals(listOf("1", "1"), squatSingles.exerciseSections.single().repsInputs.toList())
+        assertEquals(listOf("140", "150"), squatSingles.exerciseSections.single().weights.toList())
+
+        val muscleUpSingle = buildLoadedStandaloneExerciseState(muscleUp, sessions = listOf(untargeted1RmSession), repMaxes = emptyList())
+        assertTrue(muscleUpSingle.hasPreFilledHistory)
+        assertEquals(listOf("1"), muscleUpSingle.exerciseSections.single().repsInputs.toList())
+    }
+
+    @Test
+    fun `resolveSessionSaveAttribution isolates ad-hoc blocks strips deleted routine link and promotes opt-in template sync`() {
+        val routineBlock = BlockDraft(
+            name = "Back Squat",
+            kind = BlockKind.STRENGTH,
+            format = STANDALONE_EXERCISE_SESSION_FORMAT,
+            scheme = "Straight sets",
+            existingExerciseId = 1L,
+            newExerciseName = null,
+            routineId = null,
+            description = "",
+            resultText = "",
+            resultValue = null,
+            sets = listOf(SetDraft(reps = 5, weight = 100.0)),
+            newRepMaxReps = null,
+            newRepMaxWeight = null,
+            dailyRoutineId = 50L
+        )
+        val adHocBlock = BlockDraft(
+            name = "Pull-ups",
+            kind = BlockKind.STRENGTH,
+            format = STANDALONE_EXERCISE_SESSION_FORMAT,
+            scheme = "Straight sets",
+            existingExerciseId = 3L,
+            newExerciseName = null,
+            routineId = null,
+            description = "",
+            resultText = "",
+            resultValue = null,
+            sets = listOf(SetDraft(reps = 8, weight = null)),
+            newRepMaxReps = null,
+            newRepMaxWeight = null,
+            dailyRoutineId = null
+        )
+
+        // Case 1: Routine + ad-hoc without template sync -> keeps session routine 50L and leaves adHocBlock null
+        val keptMixed = resolveSessionSaveAttribution(
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Day",
+            rawTitle = "Lower Day",
+            blockDrafts = listOf(routineBlock, adHocBlock),
+            syncTemplateId = null
+        )
+        assertEquals(50L, keptMixed.sessionDailyRoutineId)
+        assertEquals(50L, keptMixed.blocks[0].dailyRoutineId)
+        assertNull(keptMixed.blocks[1].dailyRoutineId)
+
+        // Case 2: All routine items deleted, only ad-hoc remains -> unlinks session & resets auto-filled routine title
+        val adHocOnly = resolveSessionSaveAttribution(
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Day",
+            rawTitle = "Lower Day",
+            blockDrafts = listOf(adHocBlock),
+            syncTemplateId = null
+        )
+        assertNull(adHocOnly.sessionDailyRoutineId)
+        assertEquals("Pull-ups", adHocOnly.sessionTitle)
+        assertNull(adHocOnly.blocks.single().dailyRoutineId)
+
+        // Case 3: Opt-in template sync checked -> promotes adHocBlock to syncTemplateId
+        val promoted = resolveSessionSaveAttribution(
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Day",
+            rawTitle = "Lower Day",
+            blockDrafts = listOf(routineBlock, adHocBlock),
+            syncTemplateId = 50L
+        )
+        assertEquals(50L, promoted.sessionDailyRoutineId)
+        assertEquals(listOf(50L, 50L), promoted.blocks.map { it.dailyRoutineId })
     }
 }

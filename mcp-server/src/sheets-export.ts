@@ -369,23 +369,32 @@ export async function buildSheetsExport(
 
       const itemType: "COMPLEX" | "EXERCISE" = isComplex ? "COMPLEX" : "EXERCISE";
 
+      const hasAnyExplicitBlockRoutine = sortedBlocks.some(
+        (b) =>
+          (b.block?.dailyRoutineId !== undefined && b.block?.dailyRoutineId !== null) ||
+          Boolean((b.block?.dailyRoutineName ?? "").trim())
+      );
       const explicitRoutineId =
         blk.dailyRoutineId !== undefined && blk.dailyRoutineId !== null
           ? Number(blk.dailyRoutineId)
-          : sess.dailyRoutineId !== undefined && sess.dailyRoutineId !== null
+          : !hasAnyExplicitBlockRoutine &&
+              sess.dailyRoutineId !== undefined &&
+              sess.dailyRoutineId !== null
             ? Number(sess.dailyRoutineId)
             : null;
+      const blockRoutineNameTrim = (blk.dailyRoutineName ?? "").trim();
       const explicitRoutineName =
-        (blk.dailyRoutineName ?? "").trim() || (sess.dailyRoutineName ?? "").trim();
-      const hasAnyExplicitBlockRoutine = sortedBlocks.some(
-        (b) => b.block?.dailyRoutineId !== undefined && b.block?.dailyRoutineId !== null
-      );
+        blockRoutineNameTrim ||
+        (!hasAnyExplicitBlockRoutine ? (sess.dailyRoutineName ?? "").trim() : "");
 
       const dailyTitleFromExplicit =
         explicitRoutineId !== null
           ? dailyRoutineTitlesById.get(explicitRoutineId) ||
             (explicitRoutineName || undefined)
-          : undefined;
+          : explicitRoutineName
+            ? dailyRoutineTitlesByLower.get(explicitRoutineName.toLowerCase()) ||
+              explicitRoutineName
+            : undefined;
       const dailyTitleFromSession =
         !hasAnyExplicitBlockRoutine && explicitRoutineId === null && sessionTitle
           ? dailyRoutineTitlesByLower.get(sessionTitle.toLowerCase())
@@ -407,7 +416,9 @@ export async function buildSheetsExport(
         !blockRoutineIsComplex
           ? dailyRoutineTitlesByLower.get(rawBlockRoutine.toLowerCase()) ??
             rawBlockRoutine
-          : sessionTitle);
+          : hasAnyExplicitBlockRoutine
+            ? ""
+            : sessionTitle);
 
       const mainEx =
         blk.mainExerciseId !== null && blk.mainExerciseId !== undefined

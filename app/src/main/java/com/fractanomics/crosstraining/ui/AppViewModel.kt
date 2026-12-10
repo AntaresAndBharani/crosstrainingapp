@@ -1272,8 +1272,9 @@ class AppViewModel(
         )
 
     /** Resolve each block's exercise (creating new ones) and map drafts to entities. */
-    private suspend fun buildBlockInserts(draft: SessionDraft): List<BlockInsert> =
-        draft.blocks.map { bd ->
+    private suspend fun buildBlockInserts(draft: SessionDraft): List<BlockInsert> {
+        val hasAnyExplicitBlockRoutine = draft.blocks.any { it.dailyRoutineId != null }
+        return draft.blocks.map { bd ->
             val exerciseId: Long? = when {
                 !bd.newExerciseName.isNullOrBlank() -> repo.getOrCreateExercise(bd.newExerciseName).id
                 bd.existingExerciseId != null -> bd.existingExerciseId
@@ -1318,7 +1319,8 @@ class AppViewModel(
                     exerciseIdsCsv = bd.exerciseIdsCsv,
                     subBlock = bd.subBlock,
                     isCompleted = bd.isCompleted,
-                    dailyRoutineId = bd.dailyRoutineId ?: draft.dailyRoutineId
+                    dailyRoutineId = bd.dailyRoutineId
+                        ?: if (hasAnyExplicitBlockRoutine) null else draft.dailyRoutineId
                 ),
                 sets = bd.sets.map { sd ->
                     BlockSet(
@@ -1336,6 +1338,7 @@ class AppViewModel(
                 newRepMaxes = multiRepMaxes
             )
         }
+    }
 
     // --- Backup / restore -----------------------------------------------------
     /** Export the whole database as a CSV backup to [uri]. */

@@ -740,4 +740,85 @@ class DailyRoutineCodecTest {
         assertEquals(100.0, summaries[3].lastTop!!, 0.001)
         assertEquals("4 Dec", DailyRoutineCodec.resolveLastDailyRoutineSessionDate(routine, listOf(renamedSession, unlinkedOtherSession)))
     }
+
+    @Test
+    fun `blockBelongsToDailyRoutine excludes ad-hoc blocks in mixed sessions while preserving legacy fallback`() {
+        val rdl = Exercise(4L, "Romanian Deadlift", ExerciseCategory.BARBELL, MetricType.WEIGHT, "kg", true)
+        val routine = DailyRoutine(
+            id = 401L,
+            title = "Lower Day",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, "5x5", emptyList(), backSquat),
+                DailyRoutineItem.StandaloneExercise(rdl.id, rdl.name, "3x8", emptyList(), rdl)
+            )
+        )
+        val d1 = LocalDate.of(2026, 12, 1)
+        val d2 = LocalDate.of(2026, 12, 6)
+
+        val baselineRoutineSession = SessionWithBlocks(
+            session = Session(id = 40L, cycleId = 1L, date = d1, title = "Lower Day", dailyRoutineId = 401L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 4011L, sessionId = 40L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 401L),
+                    listOf(BlockSet(blockId = 4011L, position = 0, reps = 5, weight = 120.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 4012L, sessionId = 40L, position = 1, name = "Romanian Deadlift", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = rdl.id, dailyRoutineId = 401L),
+                    listOf(BlockSet(blockId = 4012L, position = 0, reps = 8, weight = 90.0))
+                )
+            )
+        )
+        // Newer session where Back Squat was part of routine 401L, and RDL (200kg) was added ad-hoc (dailyRoutineId = null)
+        val mixedSessionWithAdHoc = SessionWithBlocks(
+            session = Session(id = 41L, cycleId = 1L, date = d2, title = "Lower Day", dailyRoutineId = 401L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 4111L, sessionId = 41L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = 401L),
+                    listOf(BlockSet(blockId = 4111L, position = 0, reps = 5, weight = 125.0))
+                ),
+                BlockWithSets(
+                    SessionBlock(id = 4112L, sessionId = 41L, position = 1, name = "Romanian Deadlift", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = rdl.id, dailyRoutineId = null),
+                    listOf(BlockSet(blockId = 4112L, position = 0, reps = 5, weight = 200.0))
+                )
+            )
+        )
+
+        assertFalse(
+            DailyRoutineCodec.blockBelongsToDailyRoutine(
+                session = mixedSessionWithAdHoc.session,
+                block = mixedSessionWithAdHoc.blocks[1].block,
+                routine = routine,
+                sessionHasAnyExplicitBlockRoutine = true
+            )
+        )
+        // Legacy session where no block has explicit dailyRoutineId still falls back to session.dailyRoutineId
+        assertTrue(
+            DailyRoutineCodec.blockBelongsToDailyRoutine(
+                session = mixedSessionWithAdHoc.session,
+                block = mixedSessionWithAdHoc.blocks[1].block,
+                routine = routine,
+                sessionHasAnyExplicitBlockRoutine = false
+            )
+        )
+
+        val progress = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routine,
+            sessions = listOf(baselineRoutineSession, mixedSessionWithAdHoc),
+            repMaxes = emptyList(),
+            exercises = listOf(backSquat, rdl),
+            weightUnit = "kg"
+        )
+        // Back Squat updates to 125 kg from d2, while RDL stays at d1's 90 kg (never polluted by d2's ad-hoc 200 kg)
+        assertEquals(125.0, progress[0].lastTop!!, 0.001)
+        assertEquals(90.0, progress[1].lastTop!!, 0.001)
+        assertEquals(1, progress[1].dayPerformances.size)
+
+        val lastRdl = DailyRoutineCodec.resolveLastExerciseSession(
+            exercise = rdl,
+            sessions = listOf(baselineRoutineSession, mixedSessionWithAdHoc),
+            routineFilter = routine
+        )
+        assertEquals(listOf(90.0), lastRdl!!.weights)
+    }
 }

@@ -385,6 +385,58 @@ internal fun hasStructuralDiffFromRoutine(
     return DailyRoutineCodec.routineItemsSignature(currentItems) != initialSignature
 }
 
+internal data class ResolvedSessionSaveAttribution(
+    val sessionDailyRoutineId: Long?,
+    val sessionTitle: String,
+    val blocks: List<BlockDraft>
+)
+
+internal fun resolveSessionSaveAttribution(
+    loadedRoutineId: Long?,
+    loadedRoutineTitle: String,
+    rawTitle: String,
+    blockDrafts: List<BlockDraft>,
+    syncTemplateId: Long?,
+    isEditMode: Boolean = false,
+    preserveLegacySessionOnlyRoutineLink: Boolean = false
+): ResolvedSessionSaveAttribution {
+    val trimmedTitle = rawTitle.trim()
+    if (syncTemplateId != null && syncTemplateId > 0L) {
+        val promotedBlocks = blockDrafts.map { bd ->
+            if (bd.dailyRoutineId == null) bd.copy(dailyRoutineId = syncTemplateId) else bd
+        }
+        return ResolvedSessionSaveAttribution(
+            sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
+            sessionTitle = trimmedTitle,
+            blocks = promotedBlocks
+        )
+    }
+    if (loadedRoutineId != null) {
+        val anyBlockMatchesLoadedRoutine = blockDrafts.any { it.dailyRoutineId == loadedRoutineId }
+        if (!anyBlockMatchesLoadedRoutine && !preserveLegacySessionOnlyRoutineLink) {
+            val fallbackTitle = if (
+                !isEditMode &&
+                loadedRoutineTitle.isNotBlank() &&
+                trimmedTitle.equals(loadedRoutineTitle.trim(), ignoreCase = true)
+            ) {
+                blockDrafts.firstOrNull()?.let { it.subBlock.trim().ifBlank { it.name.trim() } }.orEmpty()
+            } else {
+                trimmedTitle
+            }
+            return ResolvedSessionSaveAttribution(
+                sessionDailyRoutineId = null,
+                sessionTitle = fallbackTitle,
+                blocks = blockDrafts
+            )
+        }
+    }
+    return ResolvedSessionSaveAttribution(
+        sessionDailyRoutineId = loadedRoutineId,
+        sessionTitle = trimmedTitle,
+        blocks = blockDrafts
+    )
+}
+
 // --- Plain seeds used to (re)initialise the editor form ----------------------
 
 data class SetSeed(
@@ -1388,7 +1440,9 @@ fun SessionEditorBody(
     val appendLoadedDailyRoutine: (DailyRoutine) -> Unit = { routine ->
         val currentSessionDrId = loadedRoutineId
         val currentSessionDrTitle = loadedRoutineTitle
-        if (currentSessionDrId != null) {
+        val existingHasExplicitRoutine = loadedAvailableBlocks.any { it.sourceDailyRoutineId != null } ||
+            blocks.any { !it.isBlankLegacyPlaceholder() && it.dailyRoutineId != null }
+        if (currentSessionDrId != null && !existingHasExplicitRoutine) {
             loadedAvailableBlocks.forEach { existing ->
                 if (existing.sourceDailyRoutineId == null) {
                     existing.sourceDailyRoutineId = currentSessionDrId
@@ -3338,6 +3392,21 @@ fun SessionEditorBody(
                     .mapValues { (_, lists) -> AvailableBlockCodec.normalizeTrackedPrSlots(lists.flatten()) }
                 val syncTemplateId = if (syncRoutineTemplateChecked) syncTargetRoutine?.id else null
                 val syncTemplateItems = if (syncTemplateId != null) syncTargetItems.orEmpty() else emptyList()
+                val preserveLegacyLink = isEditMode &&
+                    initialHydration?.simplifiedBlocks.isNullOrEmpty() &&
+                    loadedAvailableBlocks.isEmpty() &&
+                    loadedRoutineId != null &&
+                    loadedRoutineId == seed.dailyRoutineId &&
+                    blocks.all { it.dailyRoutineId == null }
+                val resolvedAttribution = resolveSessionSaveAttribution(
+                    loadedRoutineId = loadedRoutineId,
+                    loadedRoutineTitle = loadedRoutineTitle,
+                    rawTitle = title,
+                    blockDrafts = blockDrafts,
+                    syncTemplateId = syncTemplateId,
+                    isEditMode = isEditMode,
+                    preserveLegacySessionOnlyRoutineLink = preserveLegacyLink
+                )
                 val rawBreakdown = if (!isActiveLogTab && timing == null) {
                     editedTimingRawJson?.takeIf { SessionTimingCodec.isCorrupt(it) }
                 } else {
@@ -3349,9 +3418,9 @@ fun SessionEditorBody(
                     SessionDraft(
                         cycleId = cycleId,
                         date = date,
-                        title = title.trim(),
+                        title = resolvedAttribution.sessionTitle,
                         notes = notes.trim(),
-                        blocks = blockDrafts,
+                        blocks = resolvedAttribution.blocks,
                         reconcileRepMaxes = isEditMode,
                         managedRepMaxIds = if (isEditMode) managedRepMaxIds else null,
                         inheritedBlockTrackedPrs = inheritedMap,
@@ -3361,7 +3430,7 @@ fun SessionEditorBody(
                         endedAtEpochMillis = timing?.endedAtEpochMillis,
                         durationSeconds = timing?.durationSeconds,
                         timingBreakdownJson = rawBreakdown,
-                        dailyRoutineId = loadedRoutineId
+                        dailyRoutineId = resolvedAttribution.sessionDailyRoutineId
                     )
                 )
                 if (clearAfterSave) {
