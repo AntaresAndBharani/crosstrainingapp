@@ -986,4 +986,41 @@ class SessionEditorDailyRoutineAndExerciseTest {
         assertEquals(50L, promoted.sessionDailyRoutineId)
         assertEquals(listOf(50L, 50L), promoted.blocks.map { it.dailyRoutineId })
     }
+
+    @Test
+    fun `residualLegacyBlockSeeds inherits session routine only for legacy sessions without explicit block routines`() {
+        val date = LocalDate.of(2026, 12, 5)
+        val residualBlock = BlockWithSets(
+            SessionBlock(id = 902L, sessionId = 90L, position = 1, name = "Free-form Notes", kind = BlockKind.METCON, format = "AMRAP", dailyRoutineId = null),
+            listOf(BlockSet(blockId = 902L, position = 0, reps = 10))
+        )
+        // Legacy session: session-level routine link and no explicit block ids -> residual inherits 60L
+        val legacySession = SessionWithBlocks(
+            session = Session(id = 90L, cycleId = 1L, date = date, title = "Lower Day", dailyRoutineId = 60L),
+            blocks = listOf(
+                BlockWithSets(
+                    SessionBlock(id = 901L, sessionId = 90L, position = 0, name = "Back Squat", format = STANDALONE_EXERCISE_SESSION_FORMAT, mainExerciseId = backSquat.id, dailyRoutineId = null),
+                    listOf(BlockSet(blockId = 901L, position = 0, reps = 5, weight = 100.0))
+                ),
+                residualBlock
+            )
+        )
+        val legacySeeds = residualLegacyBlockSeeds(legacySession, listOf(residualBlock))
+        assertEquals(listOf<Long?>(60L), legacySeeds.map { it.dailyRoutineId })
+
+        // Mixed session: sibling block explicitly attributed -> residual ad-hoc block stays null
+        val mixedSession = legacySession.copy(
+            blocks = listOf(
+                BlockWithSets(
+                    legacySession.blocks[0].block.copy(dailyRoutineId = 60L),
+                    legacySession.blocks[0].sets
+                ),
+                residualBlock
+            )
+        )
+        val mixedSeeds = residualLegacyBlockSeeds(mixedSession, listOf(residualBlock))
+        assertEquals(listOf<Long?>(null), mixedSeeds.map { it.dailyRoutineId })
+
+        assertTrue(residualLegacyBlockSeeds(legacySession, emptyList()).isEmpty())
+    }
 }

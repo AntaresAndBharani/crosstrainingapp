@@ -130,6 +130,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
 import com.fractanomics.crosstraining.data.model.BlockKind
+import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
@@ -518,6 +519,32 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
             )
         }.ifEmpty { listOf(BlockSeed()) }
     )
+
+/**
+ * Seeds the residual legacy (non-simplified) blocks of a hydrated session.
+ *
+ * Mirrors [AvailableBlockCodec.hydrateSessionBlocksForEditor]'s `sourceDailyRoutineId` fallback:
+ * when **no** block in the full [source] session carries an explicit `dailyRoutineId` (legacy
+ * session-level attribution), residual blocks inherit `session.dailyRoutineId` so that saving an
+ * Edit / Copy does not silently demote them to ad-hoc once sibling simplified cards persist an
+ * explicit routine id. In genuinely mixed sessions (any explicit block id), residual `null`s stay
+ * `null` (ad-hoc). The explicit-id check must run over the full session, not the residual subset.
+ */
+internal fun residualLegacyBlockSeeds(
+    source: SessionWithBlocks,
+    residualBlocks: List<BlockWithSets>
+): List<BlockSeed> {
+    if (residualBlocks.isEmpty()) return emptyList()
+    val sessionHasAnyExplicitBlockRoutine = source.blocks.any { it.block.dailyRoutineId != null }
+    val inheritedRoutineId = if (sessionHasAnyExplicitBlockRoutine) null else source.session.dailyRoutineId
+    return sessionSeed(source.copy(blocks = residualBlocks)).blocks.map { seed ->
+        if (seed.dailyRoutineId == null && inheritedRoutineId != null) {
+            seed.copy(dailyRoutineId = inheritedRoutineId)
+        } else {
+            seed
+        }
+    }
+}
 
 // --- Mutable form state holders ----------------------------------------------
 
@@ -1212,11 +1239,7 @@ fun SessionEditorBody(
             }.toMutableStateList()
         } else {
             val initialSeeds = if (initialHydration != null && hydrationSource != null) {
-                if (initialHydration.residualLegacyBlocks.isNotEmpty()) {
-                    sessionSeed(hydrationSource.copy(blocks = initialHydration.residualLegacyBlocks)).blocks
-                } else {
-                    emptyList()
-                }
+                residualLegacyBlockSeeds(hydrationSource, initialHydration.residualLegacyBlocks)
             } else {
                 seed.blocks
             }
@@ -1533,11 +1556,7 @@ fun SessionEditorBody(
             )
         }
         initialSimplifiedUiKeys = loadedAvailableBlocks.map { it.uiKey }
-        val legacySeeds = if (hydrated.residualLegacyBlocks.isNotEmpty()) {
-            sessionSeed(source.copy(blocks = hydrated.residualLegacyBlocks)).blocks
-        } else {
-            emptyList()
-        }
+        val legacySeeds = residualLegacyBlockSeeds(source, hydrated.residualLegacyBlocks)
         blocks.clear()
         legacySeeds.forEach { blocks.add(buildBlockState(it, exercises, routines, defaultCompleted = !isFatLoss)) }
         initialLegacySignature = blocksSignature(blocks)
