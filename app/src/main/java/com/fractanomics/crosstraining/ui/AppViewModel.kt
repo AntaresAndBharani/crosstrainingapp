@@ -11,6 +11,7 @@ import com.fractanomics.crosstraining.data.DataModeManager
 import com.fractanomics.crosstraining.data.DeletedRoutineBackup
 import com.fractanomics.crosstraining.data.DeletedSessionBackup
 import com.fractanomics.crosstraining.data.Repository
+import com.fractanomics.crosstraining.data.StagedRoutineAlternativeAddition
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockSet
 import com.fractanomics.crosstraining.data.model.Cycle
@@ -1227,9 +1228,14 @@ class AppViewModel(
         val inserts = buildBlockInserts(draft)
         repo.saveSession(draft.toSession(), inserts)
         applyInheritedTrackedPrs(draft.inheritedBlockTrackedPrs)
-        if (draft.syncRoutineTemplateId != null && !draft.syncRoutineTemplateItems.isNullOrEmpty()) {
-            repo.updateDailyRoutineItems(draft.syncRoutineTemplateId, draft.syncRoutineTemplateItems)
+        val syncedTemplate = draft.syncRoutineTemplateId != null && !draft.syncRoutineTemplateItems.isNullOrEmpty()
+        if (syncedTemplate) {
+            repo.updateDailyRoutineItems(draft.syncRoutineTemplateId!!, draft.syncRoutineTemplateItems!!)
         }
+        applyStagedRoutineAlternatives(
+            staged = draft.stagedRoutineAlternatives,
+            alreadyUpdatedRoutineId = if (syncedTemplate) draft.syncRoutineTemplateId else null
+        )
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
@@ -1243,10 +1249,26 @@ class AppViewModel(
             managedRepMaxIds = draft.managedRepMaxIds
         )
         applyInheritedTrackedPrs(draft.inheritedBlockTrackedPrs)
-        if (draft.syncRoutineTemplateId != null && !draft.syncRoutineTemplateItems.isNullOrEmpty()) {
-            repo.updateDailyRoutineItems(draft.syncRoutineTemplateId, draft.syncRoutineTemplateItems)
+        val syncedTemplate = draft.syncRoutineTemplateId != null && !draft.syncRoutineTemplateItems.isNullOrEmpty()
+        if (syncedTemplate) {
+            repo.updateDailyRoutineItems(draft.syncRoutineTemplateId!!, draft.syncRoutineTemplateItems!!)
         }
+        applyStagedRoutineAlternatives(
+            staged = draft.stagedRoutineAlternatives,
+            alreadyUpdatedRoutineId = if (syncedTemplate) draft.syncRoutineTemplateId else null
+        )
         UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
+    private suspend fun applyStagedRoutineAlternatives(
+        staged: Map<Long, List<StagedRoutineAlternativeAddition>>,
+        alreadyUpdatedRoutineId: Long?
+    ) {
+        staged.forEach { (routineId, additions) ->
+            if (routineId > 0L && routineId != alreadyUpdatedRoutineId && additions.isNotEmpty()) {
+                repo.appendAlternativesToDailyRoutine(routineId, additions)
+            }
+        }
     }
 
     private suspend fun applyInheritedTrackedPrs(inherited: Map<Long, List<TrackedPrSlot>>) {
@@ -1320,7 +1342,7 @@ class AppViewModel(
                     subBlock = bd.subBlock,
                     isCompleted = bd.isCompleted,
                     dailyRoutineId = bd.dailyRoutineId
-                        ?: if (hasAnyExplicitBlockRoutine) null else draft.dailyRoutineId
+                        ?: if (hasAnyExplicitBlockRoutine || bd.isolateFromRoutineTemplateSync) null else draft.dailyRoutineId
                 ),
                 sets = bd.sets.map { sd ->
                     BlockSet(
@@ -1390,10 +1412,12 @@ class AppViewModel(
             )
 
             val blocks = payload.blocks.mapIndexed { idx, sb ->
+                val cleanSets = sb.setsCount.coerceAtLeast(1)
                 val headerSlots = com.fractanomics.crosstraining.util.RoutineTargetCodec.decodeHeaderSlots(
                     sb.notes,
-                    sb.setsCount.coerceAtLeast(1)
+                    cleanSets
                 )
+                repo.provisionExercisesFromRoutineNotes(sb.notes, cleanSets)
                 val exIds = sb.exerciseNamesCsv.split(",")
                     .mapNotNull { nameStr -> nameStr.trim().takeIf { it.isNotBlank() } }
                     .mapIndexed { slotIdx, exName ->

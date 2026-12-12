@@ -7,11 +7,13 @@ import {
   AVAILABLE_BLOCK_FORMAT,
   computeWeightMomentumAnalytics,
   decodeAvailableBlockTrackedPrs,
+  decodeDailyRoutineAlternativesHeader,
   decodeLegacyRoutineSlots,
   decodeLogMetricHeader,
   decodeRoutineHeaderSlots,
   defaultSetsForRoutineFormat,
   encodeAvailableBlockTrackedPrs,
+  encodeDailyRoutineAlternativesHeader,
   encodeNotesWithLogMetric,
   extractCleanRoutineNotes,
   formatRoutineBlockTargetSummary,
@@ -2595,6 +2597,268 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
       sparseDrBlocks[2].sets.map((s: any) => s.weight),
       [40, 45]
     );
+  });
+
+  it("supports Daily Routine Alternative Exercises across upsert/list/log/progress MCP tools with shared wire parity", async () => {
+    let msgId = 950;
+    const callToolRaw = async (name: string, argumentsObj: Record<string, unknown>) => {
+      const id = msgId++;
+      const res = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer dev-static-token-123",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: { name, arguments: argumentsObj },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType.includes("text/event-stream")) {
+        const text = await res.text();
+        const dataLine = text.split("\n").find((l) => l.startsWith("data: "));
+        assert.ok(dataLine);
+        return JSON.parse(dataLine.slice(6));
+      }
+      return res.json();
+    };
+    const callTool = async (name: string, argumentsObj: Record<string, unknown>) => {
+      const resp = await callToolRaw(name, argumentsObj);
+      assert.ok(!resp.error, `Unexpected RPC error for ${name}: ${JSON.stringify(resp.error)}`);
+      assert.ok(!resp.result?.isError, `Unexpected tool error for ${name}: ${JSON.stringify(resp.result)}`);
+      return JSON.parse(resp.result.content[0].text);
+    };
+
+    // 1) Shared Base64URL wire parity vector matching Android DailyRoutineCodecTest
+    const kotlinCanonicalHeader =
+      "[dr_alts=W3sidCI6IkUiLCJpZCI6MTIsIm4iOiJGcm9udCBTcXVhdCwgUGF1c2UiLCJudCI6IlRlbXBvIFszMDEwXVxuUGF1c2UgMnMiLCJwcnMiOlt7ImlkIjoxMiwibiI6IkZyb250IFNxdWF0LCBQYXVzZSIsInIiOjN9XSwic2MiOjQsInRzIjoiUkVQUzpQRVJfU0VUOjU6NS41LjAuMyJ9LHsidCI6IkIiLCJpZCI6NywibiI6IlNuYXRjaCBbUHVsbCArIEhhbmddIiwic2MiOjMsImV0IjpbeyJpZCI6MjAsIm4iOiJTbmF0Y2ggUHVsbCIsInMiOiJSRVBTOkZJWEVEOjI6Mi4yLjIifV19XQ]";
+    const encodedAltHeader = encodeDailyRoutineAlternativesHeader([
+      {
+        itemType: "EXERCISE",
+        exerciseId: 12,
+        exerciseName: "Front Squat, Pause",
+        note: "Tempo [3010]\nPause 2s",
+        defaultTrackedPrs: [{ movementId: 12, movementName: "Front Squat, Pause", rmReps: 3 }],
+        setsCount: 4,
+        targetSpec: {
+          metric: "REPS",
+          mode: "PER_SET",
+          fixedValue: 5,
+          perSetValues: [5, 5, 0, 3],
+        },
+      },
+      {
+        itemType: "BLOCK",
+        blockId: 7,
+        blockTitle: "Snatch [Pull + Hang]",
+        setsCount: 3,
+        exerciseTargets: [
+          {
+            exerciseId: 20,
+            exerciseName: "Snatch Pull",
+            slot: {
+              metric: "REPS",
+              mode: "FIXED",
+              fixedValue: 2,
+              perSetValues: [2, 2, 2],
+            },
+          },
+        ],
+      },
+    ]);
+    assert.equal(encodedAltHeader, kotlinCanonicalHeader);
+    const decodedAlts = decodeDailyRoutineAlternativesHeader(`${encodedAltHeader}\nUser notes kept`);
+    assert.equal(decodedAlts.length, 2);
+    assert.equal(decodedAlts[0].itemType, "EXERCISE");
+    assert.equal(decodedAlts[0].refName, "Front Squat, Pause");
+    assert.equal(decodedAlts[0].note, "Tempo [3010]\nPause 2s");
+    assert.equal(decodedAlts[1].itemType, "BLOCK");
+    assert.equal(decodedAlts[1].refName, "Snatch [Pull + Hang]");
+    assert.equal(extractCleanRoutineNotes(`${encodedAltHeader}\nUser notes kept`), "User notes kept");
+
+    // 2) Create complexes + reject all-zero alternative target in upsert_daily_routine
+    const cleanComplex = (
+      await callTool("upsert_available_block", {
+        title: "Clean Alt Wave",
+        exercises: ["Clean Pull", "Power Clean"],
+      })
+    ).availableBlock;
+
+    const zeroAltError = await callToolRaw("upsert_daily_routine", {
+      title: "Bad Alt Target Routine",
+      items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Back Squat",
+          alternatives: [
+            {
+              item_type: "EXERCISE",
+              exercise_name: "Front Squat",
+              sets_count: 3,
+              target_metric: "REPS",
+              target_mode: "PER_SET",
+              per_set_values: [0, 0, 0],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(zeroAltError.result?.isError, true);
+
+    // 3) Upsert routine with deduped alternatives (exercise + cross-type complex) and verify list_daily_routines
+    const upserted = await callTool("upsert_daily_routine", {
+      title: "Lower Strength Alts",
+      items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Back Squat",
+          sets_count: 3,
+          target_metric: "REPS",
+          target_mode: "FIXED",
+          fixed_value: 5,
+          alternatives: [
+            { item_type: "EXERCISE", exercise_name: "Back Squat" }, // duplicate of primary -> dropped
+            { item_type: "EXERCISE", exercise_name: "Front Squat" }, // compatible -> inherits 3x5 cleanly
+            { item_type: "EXERCISE", exercise_name: "Front Squat" }, // duplicate sibling -> dropped
+            { item_type: "COMPLEX", block_id: cleanComplex.id },
+          ],
+        },
+      ],
+    });
+    const routineId = upserted.dailyRoutine.id as number;
+    assert.equal(upserted.dailyRoutine.items[0].alternatives.length, 2);
+    assert.equal(upserted.dailyRoutine.items[0].alternatives[0].exerciseName, "Front Squat");
+    assert.equal(upserted.dailyRoutine.items[0].alternatives[0].inheritsPrimaryTarget, true);
+    assert.equal(upserted.dailyRoutine.items[0].alternatives[0].effectiveSetsCount, 3);
+    assert.equal(upserted.dailyRoutine.items[0].alternatives[1].blockId, cleanComplex.id);
+
+    const listed = await callTool("list_daily_routines", { query: "Lower Strength Alts" });
+    assert.equal(listed.dailyRoutines.length, 1);
+    assert.equal(listed.dailyRoutines[0].items[0].alternatives.length, 2);
+
+    // 4) Log primary session, configured complex alternative (shared_set_weights_kg with 0 skip), one-off is_ad_hoc, and save_as_alternative_for_position
+    await callTool("log_daily_routine_session", {
+      date: "2026-12-01",
+      routine_id: routineId,
+      logged_items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Back Squat",
+          sets: [
+            { reps: 5, weight_kg: 100 },
+            { reps: 5, weight_kg: 105 },
+            { reps: 5, weight_kg: 110 },
+          ],
+        },
+      ],
+    });
+
+    await callTool("log_daily_routine_session", {
+      date: "2026-12-03",
+      routine_id: routineId,
+      logged_items: [
+        {
+          item_type: "COMPLEX",
+          block_id: cleanComplex.id,
+          shared_set_weights_kg: [70, 0, 75],
+        },
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Box Jump",
+          metric: "REPS",
+          sets: [{ reps: 8 }, { reps: 8 }],
+          is_ad_hoc: true,
+        },
+      ],
+    });
+
+    await callTool("log_daily_routine_session", {
+      date: "2026-12-05",
+      routine_id: routineId,
+      logged_items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Overhead Squat",
+          sets: [
+            { reps: 3, weight_kg: 65 },
+            { reps: 3, weight_kg: 65 },
+          ],
+          save_as_alternative_for_position: 0,
+        },
+      ],
+    });
+
+    // Verify save_as_alternative_for_position persisted Overhead Squat into routine template
+    const afterSaveList = await callTool("list_daily_routines", { query: "Lower Strength Alts" });
+    assert.equal(afterSaveList.dailyRoutines[0].items[0].alternatives.length, 3);
+    assert.equal(afterSaveList.dailyRoutines[0].items[0].alternatives[2].exerciseName, "Overhead Squat");
+
+    // Verify get_daily_routine_progress isolates primary vs alternatives (and excludes ad-hoc Box Jump)
+    const prog = await callTool("get_daily_routine_progress", { routine_id: routineId });
+    assert.equal(prog.items.length, 1);
+    assert.equal(prog.items[0].title, "Back Squat");
+    assert.equal(prog.items[0].chartPoints.length, 1);
+    assert.equal(prog.items[0].allTimeTop, 110);
+    assert.equal(prog.items[0].alternativeSummaries.length, 3);
+    const complexAltSummary = prog.items[0].alternativeSummaries.find(
+      (a: any) => a.title === "Clean Alt Wave"
+    );
+    assert.ok(complexAltSummary);
+    assert.equal(complexAltSummary.chartPoints.length, 1);
+    assert.equal(complexAltSummary.allTimeTop, 75);
+    const ohsAltSummary = prog.items[0].alternativeSummaries.find(
+      (a: any) => a.title === "Overhead Squat"
+    );
+    assert.ok(ohsAltSummary);
+    assert.equal(ohsAltSummary.chartPoints.length, 1);
+    assert.equal(ohsAltSummary.allTimeTop, 65);
+
+    // 5) Combining save_as_alternative_for_position + update_routine_template: true preserves slot 0 primary AND appends staged alt
+    const combinedRes = await callTool("log_daily_routine_session", {
+      date: "2026-12-07",
+      routine_id: routineId,
+      update_routine_template: true,
+      logged_items: [
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Pause Squat",
+          sets: [
+            { reps: 3, weight_kg: 95 },
+            { reps: 3, weight_kg: 95 },
+          ],
+          save_as_alternative_for_position: 0,
+        },
+        {
+          item_type: "EXERCISE",
+          exercise_name: "Romanian Deadlift",
+          sets: [
+            { reps: 6, weight_kg: 110 },
+            { reps: 6, weight_kg: 110 },
+          ],
+        },
+      ],
+    });
+    assert.ok(combinedRes.updatedRoutineTemplate);
+    assert.equal(combinedRes.updatedRoutineTemplate.items.length, 2);
+    assert.equal(combinedRes.updatedRoutineTemplate.items[0].exerciseName, "Back Squat");
+    assert.equal(combinedRes.updatedRoutineTemplate.items[0].setsCount, 3);
+    assert.equal(combinedRes.updatedRoutineTemplate.items[0].alternatives.length, 4);
+    assert.equal(
+      combinedRes.updatedRoutineTemplate.items[0].alternatives[3].exerciseName,
+      "Pause Squat"
+    );
+    assert.equal(combinedRes.updatedRoutineTemplate.items[1].exerciseName, "Romanian Deadlift");
+
+    const afterCombinedList = await callTool("list_daily_routines", { query: "Lower Strength Alts" });
+    assert.equal(afterCombinedList.dailyRoutines[0].items.length, 2);
+    assert.equal(afterCombinedList.dailyRoutines[0].items[0].exerciseName, "Back Squat");
+    assert.equal(afterCombinedList.dailyRoutines[0].items[0].alternatives.length, 4);
+    assert.equal(afterCombinedList.dailyRoutines[0].items[0].alternatives[3].exerciseName, "Pause Squat");
   });
 });
 

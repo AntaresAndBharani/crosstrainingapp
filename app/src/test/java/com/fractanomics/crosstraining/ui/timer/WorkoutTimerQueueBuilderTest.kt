@@ -584,4 +584,88 @@ class WorkoutTimerQueueBuilderTest {
         assertTrue(engine.snapshot.value.queuedStages.isEmpty())
         engine.stopAndClearAll()
     }
+
+    @Test
+    fun `syncQueuedStagesForBlockSwap updates matching queued stage title and rounds while leaving active stage untouched`() {
+        val stage1 = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.EMOM, intervalSeconds = 120, totalRounds = 4, workoutLabel = "Back Squat", sourceBlockKey = "slot-1"),
+            transitionSeconds = 90,
+            id = "stage-1"
+        )
+        val stage2 = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.TABATA, workSeconds = 20, restSeconds = 10, totalRounds = 8, workoutLabel = "Air Bike", sourceBlockKey = "slot-2"),
+            transitionSeconds = 60,
+            id = "stage-2"
+        )
+        val activeSnapshot = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            workoutLabel = "Warm-up",
+            activeConfig = WorkoutTimerConfig(mode = TimerMode.TIME_CAP, targetMinutes = 15, workoutLabel = "Warm-up", sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY),
+            queuedStages = listOf(stage1, stage2)
+        )
+
+        val updated = WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(
+            snapshot = activeSnapshot,
+            blockKey = "slot-1",
+            newTitle = "Front Squat",
+            newTotalRounds = 3
+        )
+        assertNotNull(updated)
+        assertEquals("Front Squat", updated!![0].config.workoutLabel)
+        assertEquals(3, updated[0].config.totalRounds)
+        assertEquals(120, updated[0].config.intervalSeconds)
+        assertEquals(90, updated[0].transitionSeconds)
+        assertEquals(stage2, updated[1])
+
+        // No-op when unchanged, unknown key, or IDLE/FINISHED
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(activeSnapshot.copy(queuedStages = updated), "slot-1", "Front Squat", 3))
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(activeSnapshot, "unknown", "Row", 4))
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(activeSnapshot.copy(phase = TimerPhase.IDLE), "slot-1", "Front Squat", 3))
+    }
+
+    @Test
+    fun `syncQueuedStagesForBlockSwap preserves rounds on user-reconfigured non-EMOM stages so duration is not inflated`() {
+        val amrapStage = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.AMRAP, targetMinutes = 12, totalRounds = 1, workoutLabel = "Back Squat", sourceBlockKey = "slot-1"),
+            transitionSeconds = 60,
+            id = "stage-amrap"
+        )
+        val tabataStage = QueuedTimerStage(
+            config = WorkoutTimerConfig(mode = TimerMode.TABATA, workSeconds = 20, restSeconds = 10, totalRounds = 8, workoutLabel = "Air Bike", sourceBlockKey = "slot-2"),
+            transitionSeconds = 60,
+            id = "stage-tabata"
+        )
+        val activeSnapshot = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            workoutLabel = "Warm-up",
+            activeConfig = WorkoutTimerConfig(mode = TimerMode.TIME_CAP, targetMinutes = 15, workoutLabel = "Warm-up", sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY),
+            queuedStages = listOf(amrapStage, tabataStage)
+        )
+
+        val updatedAmrap = WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(
+            snapshot = activeSnapshot,
+            blockKey = "slot-1",
+            newTitle = "Front Squat",
+            newTotalRounds = 4
+        )
+        assertNotNull(updatedAmrap)
+        assertEquals("Front Squat", updatedAmrap!![0].config.workoutLabel)
+        assertEquals(1, updatedAmrap[0].config.totalRounds)
+        assertEquals(amrapStage.config.stageTotalSeconds(), updatedAmrap[0].config.stageTotalSeconds())
+
+        val updatedTabata = WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(
+            snapshot = activeSnapshot,
+            blockKey = "slot-2",
+            newTitle = "Row",
+            newTotalRounds = 3
+        )
+        assertNotNull(updatedTabata)
+        assertEquals("Row", updatedTabata!![1].config.workoutLabel)
+        assertEquals(8, updatedTabata[1].config.totalRounds)
+
+        // Same title + non-EMOM stage → nothing changes
+        assertNull(WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(activeSnapshot, "slot-1", "Back Squat", 4))
+    }
 }

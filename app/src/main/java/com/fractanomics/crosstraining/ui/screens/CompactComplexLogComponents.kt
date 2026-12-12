@@ -272,6 +272,8 @@ internal fun CompactComplexLogCard(
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
+    onOpenSwap: (() -> Unit)? = null,
+    onRevertToPrimary: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = isAppDarkTheme()
@@ -285,6 +287,7 @@ internal fun CompactComplexLogCard(
         if (itemNumber != null) append("$itemNumber  ")
         append("COMPLEX: $blockTitle")
     }
+    val showSwapStrip = blockState.configuredAlternativeCount > 0 || blockState.isSwappedFromRoutineOrOriginal
     val cardShape = RoundedCornerShape(16.dp)
     val timerBorder = timerHighlightBorderOrNull(isTimerActive = isTimerActive, isTimerUpNext = isTimerUpNext)
 
@@ -330,8 +333,18 @@ internal fun CompactComplexLogCard(
                     moveUpContentDesc = "Move complex $blockTitle up",
                     moveDownContentDesc = "Move complex $blockTitle down",
                     onMoveUp = onMoveUp,
-                    onMoveDown = onMoveDown
+                    onMoveDown = onMoveDown,
+                    onSwap = if (!showSwapStrip) onOpenSwap else null,
+                    swapContentDesc = "Swap complex $blockTitle"
                 )
+
+                if (showSwapStrip && onOpenSwap != null && onRevertToPrimary != null) {
+                    WorkoutCardSwapStrip(
+                        blockState = blockState,
+                        onOpenSwap = onOpenSwap,
+                        onRevertToPrimary = onRevertToPrimary
+                    )
+                }
 
                 if (blockState.block.instructions.isNotBlank()) {
                     ComplexPrescriptionBox(

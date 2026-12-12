@@ -420,4 +420,54 @@ class TimerEngineTest {
 
         engine.stop()
     }
+
+    @Test
+    fun `test updateActiveWorkoutLabel updates label without disturbing clock rounds or guards mismatched key and idle`() = kotlinx.coroutines.test.runTest {
+        val testDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+        val engine = TimerEngine(context = null, coroutineDispatcher = testDispatcher)
+
+        // IDLE -> returns false
+        assertFalse(engine.updateActiveWorkoutLabel("Front Squat", "slot-1"))
+
+        val config = WorkoutTimerConfig(
+            mode = TimerMode.EMOM,
+            intervalSeconds = 120,
+            totalRounds = 4,
+            prepCountdownSeconds = 0,
+            workoutLabel = "Back Squat",
+            sourceBlockKey = "slot-1",
+            soundEnabled = false,
+            vibrationEnabled = false
+        )
+        engine.configure(config)
+        engine.start()
+        engine.skipRound() // R2
+        engine.setRemainingRoundsDuration(150)
+
+        // Mismatched sourceBlockKey -> false
+        assertFalse(engine.updateActiveWorkoutLabel("Front Squat", "other-slot"))
+        assertEquals("Back Squat", engine.snapshot.value.workoutLabel)
+
+        // Matching sourceBlockKey -> true; preserves round, remaining seconds, totalRounds, overrides
+        assertTrue(engine.updateActiveWorkoutLabel("Front Squat", "slot-1"))
+        val snap = engine.snapshot.value
+        assertEquals("Front Squat", snap.workoutLabel)
+        assertEquals("Front Squat", snap.activeConfig.workoutLabel)
+        assertEquals(2, snap.currentRound)
+        assertEquals(4, snap.totalRounds)
+        assertEquals(120, snap.roundSecondsRemaining)
+        assertEquals(150, snap.remainingRoundsDurationOverrideSeconds)
+
+        // Same label again -> false (idempotent)
+        assertFalse(engine.updateActiveWorkoutLabel("Front Squat", "slot-1"))
+
+        // FINISHED -> false
+        engine.skipRound() // R3
+        engine.skipRound() // R4
+        engine.skipRound() // FINISHED
+        assertEquals(TimerPhase.FINISHED, engine.snapshot.value.phase)
+        assertFalse(engine.updateActiveWorkoutLabel("Hack Squat", "slot-1"))
+
+        engine.stop()
+    }
 }

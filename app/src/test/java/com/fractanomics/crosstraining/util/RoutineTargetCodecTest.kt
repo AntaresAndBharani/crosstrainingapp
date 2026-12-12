@@ -256,4 +256,20 @@ class RoutineTargetCodecTest {
         assertEquals(listOf(15, 15, 12, 0), slots[0].perSetValues)
         assertEquals("Sprint intervals", RoutineTargetCodec.extractCleanNotes(reorderedNotes))
     }
+
+    @Test
+    fun `dr_alts headers are skipped in structured header scanning and stripped from clean notes`() {
+        val withAlts = """
+            [rb_v2=REPS:FIXED:8:8.8.8.8]
+            [dr_item=EXERCISE:id=10:name=Bench+Press]
+            [dr_alts=W3sidCI6IkUiLCJpZCI6MTIsIm4iOiJJbmNsaW5lIFByZXNzIn1d]
+            [ab_prs=Bench+Press:5]
+            Control eccentric
+        """.trimIndent()
+        assertTrue(RoutineTargetCodec.hasStructuredHeader(withAlts))
+        val slots = RoutineTargetCodec.decodeHeaderSlots(withAlts, 4)!!
+        assertEquals(1, slots.size)
+        assertEquals(8, slots[0].fixedValue)
+        assertEquals("Control eccentric", RoutineTargetCodec.extractCleanNotes(withAlts))
+    }
 }

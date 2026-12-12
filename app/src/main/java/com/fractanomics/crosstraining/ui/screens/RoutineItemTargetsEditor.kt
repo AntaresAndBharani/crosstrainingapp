@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
+import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
@@ -64,15 +66,60 @@ import com.fractanomics.crosstraining.util.TargetMode
 const val DAILY_ROUTINE_ALL_ZERO_TARGET_ERROR =
     "Set a target above 0 on at least one set, or clear targets"
 
-internal fun isDailyRoutineItemTargetValid(item: DailyRoutineItem): Boolean = when (item) {
-    is DailyRoutineItem.StandaloneExercise -> {
-        if (!item.hasConfiguredTarget) true
-        else !(item.targetSpec?.isAllZeroInvalid ?: false)
+internal fun isDailyRoutineAlternativeTargetValid(alt: DailyRoutineAlternative): Boolean = when (alt) {
+    is DailyRoutineAlternative.StandaloneExercise -> {
+        if (!alt.hasConfiguredTarget) true
+        else !(alt.targetSpec?.isAllZeroInvalid ?: false)
     }
-    is DailyRoutineItem.BlockRef -> {
-        if (!item.hasConfiguredTargets) true
-        else item.exerciseTargets.values.none { it.isAllZeroInvalid } &&
-            item.exerciseTargetsByName.values.none { it.isAllZeroInvalid }
+    is DailyRoutineAlternative.BlockRef -> {
+        if (!alt.hasConfiguredTargets) true
+        else alt.exerciseTargets.values.none { it.isAllZeroInvalid } &&
+            alt.exerciseTargetsByName.values.none { it.isAllZeroInvalid }
+    }
+}
+
+internal fun isDailyRoutineItemTargetValid(item: DailyRoutineItem): Boolean {
+    val primaryValid = when (item) {
+        is DailyRoutineItem.StandaloneExercise -> {
+            if (!item.hasConfiguredTarget) true
+            else !(item.targetSpec?.isAllZeroInvalid ?: false)
+        }
+        is DailyRoutineItem.BlockRef -> {
+            if (!item.hasConfiguredTargets) true
+            else item.exerciseTargets.values.none { it.isAllZeroInvalid } &&
+                item.exerciseTargetsByName.values.none { it.isAllZeroInvalid }
+        }
+    }
+    return primaryValid && item.alternatives.all(::isDailyRoutineAlternativeTargetValid)
+}
+
+internal fun formatAlternativeTargetStatus(
+    primary: DailyRoutineItem,
+    alt: DailyRoutineAlternative
+): String? = when (alt) {
+    is DailyRoutineAlternative.StandaloneExercise -> {
+        val effective = DailyRoutineCodec.resolveEffectiveExerciseAlternativeTarget(primary, alt)
+        val spec = effective.targetSpec
+        val sets = effective.setsCount
+        if (spec != null && sets != null) {
+            val summary = formatDailyRoutineTargetSummary(sets, spec)
+            if (effective.isInherited) "Inherits primary: $summary" else "Targets: $summary"
+        } else {
+            null
+        }
+    }
+    is DailyRoutineAlternative.BlockRef -> {
+        if (alt.hasConfiguredTargets) {
+            val summary = formatBlockRoutineTargetsSummary(
+                setsCount = alt.targetSetsCount ?: 4,
+                exercises = alt.resolvedBlock?.exercises.orEmpty(),
+                targetsById = alt.exerciseTargets,
+                targetsByName = alt.exerciseTargetsByName
+            )
+            "Targets: $summary"
+        } else {
+            null
+        }
     }
 }
 

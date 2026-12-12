@@ -821,4 +821,143 @@ class DailyRoutineCodecTest {
         )
         assertEquals(listOf(90.0), lastRdl!!.weights)
     }
+
+    @Test
+    fun `encodeAlternativesHeader and decodeRawAlternativesHeader match shared wire vector round-trip special chars and deduplicate`() {
+        val frontSquat = Exercise(12L, "Front Squat, Pause", ExerciseCategory.BARBELL, MetricType.WEIGHT, "kg", true)
+        val snatchPullBlock = AvailableBlock(
+            id = 7L,
+            title = "Snatch [Pull + Hang]",
+            instructions = "Pull then hang",
+            exercises = listOf(AvailableBlockExercise(20L, "Snatch Pull", true)),
+            trackedPrs = listOf(TrackedPrSlot(20L, "Snatch Pull", 2))
+        )
+        val altEx = DailyRoutineAlternative.StandaloneExercise(
+            exerciseId = frontSquat.id,
+            exerciseName = frontSquat.name,
+            note = "Tempo [3010]\nPause 2s",
+            defaultTrackedPrs = listOf(TrackedPrSlot(frontSquat.id, frontSquat.name, 3)),
+            resolvedExercise = frontSquat,
+            targetSetsCount = 4,
+            targetSpec = RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.PER_SET, 5, listOf(5, 5, 0, 3))
+        )
+        val altBlock = DailyRoutineAlternative.BlockRef(
+            blockId = snatchPullBlock.id,
+            blockTitle = snatchPullBlock.title,
+            resolvedBlock = snatchPullBlock,
+            targetSetsCount = 3,
+            exerciseTargets = mapOf(
+                20L to RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 2, listOf(2, 2, 2))
+            )
+        )
+        val header = DailyRoutineCodec.encodeAlternativesHeader(listOf(altEx, altBlock))
+        assertEquals(
+            "[dr_alts=W3sidCI6IkUiLCJpZCI6MTIsIm4iOiJGcm9udCBTcXVhdCwgUGF1c2UiLCJudCI6IlRlbXBvIFszMDEwXVxuUGF1c2UgMnMiLCJwcnMiOlt7ImlkIjoxMiwibiI6IkZyb250IFNxdWF0LCBQYXVzZSIsInIiOjN9XSwic2MiOjQsInRzIjoiUkVQUzpQRVJfU0VUOjU6NS41LjAuMyJ9LHsidCI6IkIiLCJpZCI6NywibiI6IlNuYXRjaCBbUHVsbCArIEhhbmddIiwic2MiOjMsImV0IjpbeyJpZCI6MjAsIm4iOiJTbmF0Y2ggUHVsbCIsInMiOiJSRVBTOkZJWEVEOjI6Mi4yLjIifV19XQ]",
+            header
+        )
+
+        val primary = DailyRoutineItem.StandaloneExercise(
+            exerciseId = backSquat.id,
+            exerciseName = backSquat.name,
+            resolvedExercise = backSquat,
+            alternatives = listOf(altEx, altBlock, altEx.copy())
+        )
+        val rwb = DailyRoutineCodec.toRoutineWithBlocks(DailyRoutine(500L, "Wire Parity", "", listOf(primary)))
+        // Verify dedup removed duplicate altEx before persisting
+        assertEquals(2, DailyRoutineCodec.decodeRawAlternativesHeader(rwb.blocks.single().notes).size)
+
+        // Cross-device ID-mismatch resolves cleanly by case-insensitive name/title
+        val remoteFrontSquat = frontSquat.copy(id = 912L)
+        val remoteBlock = snatchPullBlock.copy(
+            id = 907L,
+            exercises = listOf(AvailableBlockExercise(920L, "Snatch Pull", true)),
+            trackedPrs = listOf(TrackedPrSlot(920L, "Snatch Pull", 2))
+        )
+        val hydrated = DailyRoutineCodec.fromRoutineWithBlocks(
+            rwb = rwb,
+            availableBlocks = listOf(remoteBlock),
+            exercises = listOf(backSquat, remoteFrontSquat, Exercise(920L, "Snatch Pull", ExerciseCategory.BARBELL))
+        )
+        val decPrimary = hydrated.items.single() as DailyRoutineItem.StandaloneExercise
+        assertEquals(2, decPrimary.alternatives.size)
+        val decExAlt = decPrimary.alternatives[0] as DailyRoutineAlternative.StandaloneExercise
+        assertEquals(912L, decExAlt.exerciseId)
+        assertEquals("Tempo [3010]\nPause 2s", decExAlt.note)
+        assertEquals(listOf(5, 5, 0, 3), decExAlt.targetSpec!!.perSetValues)
+        val decBlkAlt = decPrimary.alternatives[1] as DailyRoutineAlternative.BlockRef
+        assertEquals(907L, decBlkAlt.blockId)
+        assertEquals(2, decBlkAlt.exerciseTargets[920L]!!.fixedValue)
+
+        // Missing alternative Complex increments missingBlockCount while keeping surviving items
+        val deletedAltBlock = DailyRoutineCodec.fromRoutineWithBlocks(
+            rwb = rwb,
+            availableBlocks = emptyList(),
+            exercises = listOf(backSquat, remoteFrontSquat)
+        )
+        assertEquals(1, deletedAltBlock.missingBlockCount)
+        assertEquals(1, deletedAltBlock.items.single().alternatives.size)
+    }
+
+    @Test
+    fun `compatible target inheritance promoteAlternativeToPrimary search filter and edit hydration work end-to-end`() {
+        val frontSquat = Exercise(12L, "Front Squat", ExerciseCategory.BARBELL, MetricType.WEIGHT, "kg", true)
+        val airBike = Exercise(13L, "Air Bike", ExerciseCategory.MACHINE, MetricType.CALORIES, "cal", false)
+        val primarySquat = DailyRoutineItem.StandaloneExercise(
+            exerciseId = backSquat.id,
+            exerciseName = backSquat.name,
+            resolvedExercise = backSquat,
+            targetSetsCount = 4,
+            targetSpec = RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 5, listOf(5, 5, 5, 5))
+        )
+        val compatibleAlt = DailyRoutineAlternative.StandaloneExercise(
+            exerciseId = frontSquat.id,
+            exerciseName = frontSquat.name,
+            resolvedExercise = frontSquat
+        )
+        val incompatibleAlt = DailyRoutineAlternative.StandaloneExercise(
+            exerciseId = airBike.id,
+            exerciseName = airBike.name,
+            resolvedExercise = airBike
+        )
+
+        val inheritedEff = DailyRoutineCodec.resolveEffectiveExerciseAlternativeTarget(primarySquat, compatibleAlt)
+        assertTrue(inheritedEff.isInherited)
+        assertEquals(4, inheritedEff.setsCount)
+        assertEquals(5, inheritedEff.targetSpec!!.fixedValue)
+
+        val incompatibleEff = DailyRoutineCodec.resolveEffectiveExerciseAlternativeTarget(primarySquat, incompatibleAlt)
+        assertFalse(incompatibleEff.isInherited)
+        assertNull(incompatibleEff.targetSpec)
+
+        // Promoting compatible alt materializes inherited target onto new primary and rotates former primary into alt slot
+        val slot = primarySquat.copy(alternatives = listOf(compatibleAlt, incompatibleAlt))
+        val promoted = DailyRoutineCodec.promoteAlternativeToPrimary(slot, altIndex = 0) as DailyRoutineItem.StandaloneExercise
+        assertEquals(frontSquat.id, promoted.exerciseId)
+        assertEquals(4, promoted.targetSetsCount)
+        assertEquals(5, promoted.targetSpec!!.fixedValue)
+        assertEquals("Back Squat", (promoted.alternatives[0] as DailyRoutineAlternative.StandaloneExercise).exerciseName)
+
+        // filterDailyRoutines matches alternative name and notes
+        val routine = DailyRoutine(600L, "Lower A", "", listOf(slot))
+        assertEquals(1, DailyRoutineCodec.filterDailyRoutines(listOf(routine), "Front Squat").size)
+        assertEquals(0, DailyRoutineCodec.filterDailyRoutines(listOf(routine), "Bench").size)
+
+        // Edit Session hydration pairs logged Front Squat back to slot 0 with activeSwapOptionKey
+        val loggedAltBlock = AvailableBlock(
+            id = 0L,
+            title = "Front Squat",
+            instructions = "",
+            exercises = listOf(AvailableBlockExercise(frontSquat.id, frontSquat.name, true)),
+            trackedPrs = emptyList()
+        )
+        val slotMatch = DailyRoutineCodec.resolveMatchingRoutineSlotForHydratedBlock(
+            routine = routine,
+            isStandaloneExercise = true,
+            block = loggedAltBlock,
+            claimedSlotIndices = emptySet()
+        )
+        assertNotNull(slotMatch)
+        assertEquals(0, slotMatch!!.slotIndex)
+        assertTrue(slotMatch.activeSwapOptionKey!!.startsWith("alt:"))
+    }
 }

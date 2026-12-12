@@ -5,6 +5,11 @@ import com.fractanomics.crosstraining.data.firebase.UserCloudSyncManager
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockSet
 import com.fractanomics.crosstraining.data.model.Cycle
+import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.data.model.ExerciseCategory
+import com.fractanomics.crosstraining.data.model.MetricType
+import com.fractanomics.crosstraining.data.model.RoutineBlock
+import com.fractanomics.crosstraining.data.model.RoutineWithBlocks
 import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.util.AvailableBlock
@@ -12,13 +17,18 @@ import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.ExerciseTargetMetric
+import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT
+import com.fractanomics.crosstraining.util.TargetMode
 import com.fractanomics.crosstraining.util.TrackedPrSlot
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -291,5 +301,127 @@ class DailyRoutineRepositoryAndSyncTest {
         val afterUnlink = repository.sessionById(sessionId)!!
         assertNull(afterUnlink.session.dailyRoutineId)
         assertNull(afterUnlink.blocks.single().block.dailyRoutineId)
+    }
+
+    @Test
+    fun `computeExerciseDeleteImpact appendAlternativesToDailyRoutine provisionExercises and BackupCsv preserve alternatives`() = runTest {
+        val backSquat = repository.getOrCreateExercise("Back Squat")
+        val frontSquat = repository.getOrCreateExercise("Front Squat")
+        val legPress = repository.getOrCreateExercise("Leg Press")
+        val altComplexBlockId = repository.saveAvailableBlock(
+            AvailableBlock(
+                id = 0L,
+                title = "Pause Squat Wave",
+                instructions = "3x3",
+                exercises = listOf(AvailableBlockExercise(frontSquat.id, frontSquat.name, true)),
+                trackedPrs = emptyList()
+            )
+        )
+
+        val routineId = repository.saveDailyRoutine(
+            DailyRoutine(
+                id = 0L,
+                title = "Lower Day",
+                notes = "",
+                items = listOf(
+                    DailyRoutineItem.StandaloneExercise(
+                        exerciseId = backSquat.id,
+                        exerciseName = backSquat.name,
+                        resolvedExercise = backSquat,
+                        alternatives = listOf(
+                            DailyRoutineAlternative.StandaloneExercise(
+                                exerciseId = frontSquat.id,
+                                exerciseName = frontSquat.name,
+                                note = "Tempo 31X0",
+                                defaultTrackedPrs = listOf(TrackedPrSlot(frontSquat.id, frontSquat.name, 3)),
+                                resolvedExercise = frontSquat,
+                                targetSetsCount = 4,
+                                targetSpec = RoutineExerciseTargetSpec(ExerciseTargetMetric.REPS, TargetMode.FIXED, 5, listOf(5, 5, 5, 5))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+        // 1. Delete impact catches Front Squat even when only referenced inside [dr_alts=...]
+        val allRwbs = repository.getAllRoutinesWithBlocksOnce()
+        val frontImpact = computeExerciseDeleteImpact(
+            exerciseId = frontSquat.id,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = allRwbs,
+            sessions = emptyList(),
+            exerciseName = frontSquat.name
+        )
+        assertEquals(2, frontImpact.routineUsageCount) // 1 complex + 1 daily routine alt
+        val legPressUnused = computeExerciseDeleteImpact(
+            exerciseId = legPress.id,
+            repMaxes = emptyList(),
+            cycleGoals = emptyList(),
+            routinesWithBlocks = allRwbs,
+            sessions = emptyList(),
+            exerciseName = legPress.name
+        )
+        assertEquals(0, legPressUnused.routineUsageCount)
+
+        // 2. appendAlternativesToDailyRoutine appends safely and deduplicates repeated calls
+        val primaryItem = DailyRoutineItem.StandaloneExercise(backSquat.id, backSquat.name, resolvedExercise = backSquat)
+        val expectedKey = DailyRoutineCodec.primaryIdentityKey(primaryItem)
+        repository.appendAlternativesToDailyRoutine(
+            routineId = routineId,
+            additions = listOf(
+                StagedRoutineAlternativeAddition(
+                    slotIndex = 0,
+                    expectedPrimaryKey = expectedKey,
+                    alternative = DailyRoutineAlternative.StandaloneExercise(legPress.id, legPress.name, resolvedExercise = legPress)
+                ),
+                StagedRoutineAlternativeAddition(
+                    slotIndex = 0,
+                    expectedPrimaryKey = expectedKey,
+                    alternative = DailyRoutineAlternative.BlockRef(altComplexBlockId, "Pause Squat Wave")
+                ),
+                StagedRoutineAlternativeAddition(
+                    slotIndex = 0,
+                    expectedPrimaryKey = expectedKey,
+                    alternative = DailyRoutineAlternative.StandaloneExercise(frontSquat.id, frontSquat.name) // already exists -> deduped
+                )
+            )
+        )
+
+        val blocks = repository.getAllRoutinesWithBlocksOnce()
+            .filterNot { DailyRoutineCodec.isDailyRoutine(it) }
+            .map { AvailableBlockCodec.fromRoutineWithBlocks(it, repository.getAllExercisesOnce()) }
+        val updatedRwb = repository.getAllRoutinesWithBlocksOnce().first { it.routine.id == routineId }
+        val decodedUpdated = DailyRoutineCodec.fromRoutineWithBlocks(updatedRwb, blocks, repository.getAllExercisesOnce())
+        assertEquals(3, decodedUpdated.items.single().alternatives.size)
+
+        // 3. CSV backup v5 export -> decode -> rehydrate preserves [dr_alts=...] byte-for-byte
+        val csv = BackupCsv.encode(
+            BackupData(
+                exercises = repository.getAllExercisesOnce(),
+                routines = repository.getAllRoutinesWithBlocksOnce().map { it.routine },
+                routineBlocks = repository.getAllRoutinesWithBlocksOnce().flatMap { it.blocks }
+            )
+        )
+        val restored = BackupCsv.decode(csv)
+        val restoredDrBlock = restored.routineBlocks.first { it.routineId == routineId }
+        assertEquals(updatedRwb.blocks.single().notes, restoredDrBlock.notes)
+
+        // 4. provisionExercisesFromRoutineNotes auto-creates missing exercises referenced in [dr_alts=...]
+        val altWithNewEx = DailyRoutineCodec.encodeAlternativesHeader(
+            listOf(
+                DailyRoutineAlternative.StandaloneExercise(
+                    exerciseId = 888L,
+                    exerciseName = "Belt Squat",
+                    defaultTrackedPrs = listOf(TrackedPrSlot(889L, "Belt Squat Hold", 1))
+                )
+            )
+        )
+        val remap = repository.provisionExercisesFromRoutineNotes("[dr_item=EXERCISE:id=${backSquat.id}:name=Back+Squat]\n$altWithNewEx")
+        val beltSquat = repository.getAllExercisesOnce().firstOrNull { it.name == "Belt Squat" }
+        assertNotNull(beltSquat)
+        assertEquals(beltSquat!!.id, remap[888L])
+        assertNotNull(repository.getAllExercisesOnce().firstOrNull { it.name == "Belt Squat Hold" })
     }
 }

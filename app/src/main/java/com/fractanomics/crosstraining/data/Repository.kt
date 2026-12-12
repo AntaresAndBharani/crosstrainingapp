@@ -28,6 +28,7 @@ import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
@@ -41,6 +42,16 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+
+/**
+ * Staged ad-hoc alternative queued during Log/Edit Session to append to a [DailyRoutine] slot
+ * on session save (`Save as alternative for <Routine>`).
+ */
+data class StagedRoutineAlternativeAddition(
+    val slotIndex: Int,
+    val expectedPrimaryKey: String,
+    val alternative: DailyRoutineAlternative
+)
 
 /**
  * Input for one block when saving a session: the block (with [SessionBlock.mainExerciseId]
@@ -108,11 +119,13 @@ internal fun computeExerciseDeleteImpact(
     repMaxes: List<RepMax>,
     cycleGoals: List<CycleGoal>,
     routinesWithBlocks: List<RoutineWithBlocks>,
-    sessions: List<SessionWithBlocks> = emptyList()
+    sessions: List<SessionWithBlocks> = emptyList(),
+    exerciseName: String? = null
 ): ExerciseDeleteImpact {
     if (exerciseId <= 0L) {
         return ExerciseDeleteImpact(repMaxCount = 0, cycleGoalCount = 0, routineUsageCount = 0, sessionUsageCount = 0)
     }
+    val cleanLowerName = exerciseName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val repMaxCount = repMaxes.count { it.exerciseId == exerciseId }
     val cycleGoalCount = cycleGoals.count { it.exerciseId == exerciseId }
     val sessionUsageCount = sessions.count { swb ->
@@ -127,8 +140,26 @@ internal fun computeExerciseDeleteImpact(
                 .contains(exerciseId)
             val drMatch = DailyRoutineCodec.decodeItemHeader(block.notes)
                 ?.takeIf { it.itemType == DailyRoutineItemType.EXERCISE }
-                ?.refId == exerciseId
-            csvMatch || drMatch
+                ?.let { hdr ->
+                    hdr.refId == exerciseId ||
+                        (cleanLowerName != null && hdr.refName.trim().lowercase() == cleanLowerName)
+                } == true
+            val altMatch = DailyRoutineCodec.decodeRawAlternativesHeader(block.notes).any { rawAlt ->
+                val exMatch = rawAlt.itemType == DailyRoutineItemType.EXERCISE && (
+                    rawAlt.refId == exerciseId ||
+                        (cleanLowerName != null && rawAlt.refName.trim().lowercase() == cleanLowerName)
+                    )
+                val prMatch = rawAlt.defaultTrackedPrs.any { slot ->
+                    slot.movementId == exerciseId ||
+                        (cleanLowerName != null && slot.movementName.trim().lowercase() == cleanLowerName)
+                }
+                val targetMatch = rawAlt.exerciseTargets.any { et ->
+                    et.exerciseId == exerciseId ||
+                        (cleanLowerName != null && et.exerciseName.trim().lowercase() == cleanLowerName)
+                }
+                exMatch || prMatch || targetMatch
+            }
+            csvMatch || drMatch || altMatch
         }
     }
     return ExerciseDeleteImpact(
@@ -444,6 +475,156 @@ class Repository(
             rawRoutine = existing
         )
         return saveDailyRoutine(updated)
+    }
+
+    /**
+     * Appends staged ad-hoc alternatives from a logged/edited session onto their target
+     * [DailyRoutine] slots without disturbing primary items or unrelated slots.
+     */
+    suspend fun appendAlternativesToDailyRoutine(
+        routineId: Long,
+        additions: List<StagedRoutineAlternativeAddition>
+    ): Long? {
+        if (routineId <= 0L || additions.isEmpty()) return null
+        return withDatabaseTransaction {
+            val allRwbs = routineDao.getAllWithBlocksOnce()
+            val existing = allRwbs.firstOrNull {
+                it.routine.id == routineId && DailyRoutineCodec.isDailyRoutine(it)
+            } ?: return@withDatabaseTransaction null
+            val allExercises = exerciseDao.getAllOnce()
+            val availableBlocks = allRwbs
+                .filterNot { DailyRoutineCodec.isDailyRoutine(it) }
+                .map { AvailableBlockCodec.fromRoutineWithBlocks(it, allExercises) }
+            val exercisesById = allExercises.associateBy { it.id }
+            val exercisesByLowerName = allExercises.associateBy { it.name.trim().lowercase() }
+            val blocksById = availableBlocks.associateBy { it.id }
+            val blocksByLowerTitle = availableBlocks.associateBy { it.title.trim().lowercase() }
+
+            val decoded = DailyRoutineCodec.fromRoutineWithBlocks(existing, availableBlocks, allExercises)
+            val mutableItems = decoded.items.toMutableList()
+            var changed = false
+
+            additions.forEach { addition ->
+                val targetIdx = if (addition.slotIndex in mutableItems.indices &&
+                    DailyRoutineCodec.primaryIdentityKey(mutableItems[addition.slotIndex]) == addition.expectedPrimaryKey
+                ) {
+                    addition.slotIndex
+                } else {
+                    mutableItems.indexOfFirst {
+                        DailyRoutineCodec.primaryIdentityKey(it) == addition.expectedPrimaryKey
+                    }
+                }
+                if (targetIdx !in mutableItems.indices) return@forEach
+
+                val resolvedAlt = when (val rawAlt = addition.alternative) {
+                    is DailyRoutineAlternative.BlockRef -> {
+                        val blk = rawAlt.resolvedBlock
+                            ?: rawAlt.blockId.takeIf { it > 0L }?.let { blocksById[it] }
+                            ?: blocksByLowerTitle[rawAlt.blockTitle.trim().lowercase()]
+                        if (blk != null) {
+                            rawAlt.copy(blockId = blk.id, blockTitle = blk.title, resolvedBlock = blk)
+                        } else {
+                            rawAlt
+                        }
+                    }
+                    is DailyRoutineAlternative.StandaloneExercise -> {
+                        val ex = rawAlt.resolvedExercise
+                            ?: rawAlt.exerciseId.takeIf { it > 0L }?.let { exercisesById[it] }
+                            ?: exercisesByLowerName[rawAlt.exerciseName.trim().lowercase()]
+                        if (ex != null) {
+                            rawAlt.copy(exerciseId = ex.id, exerciseName = ex.name, resolvedExercise = ex)
+                        } else {
+                            rawAlt
+                        }
+                    }
+                }
+
+                val currentSlot = mutableItems[targetIdx]
+                val nextAlts = DailyRoutineCodec.deduplicateAlternatives(
+                    currentSlot,
+                    currentSlot.alternatives + resolvedAlt
+                )
+                if (nextAlts != currentSlot.alternatives) {
+                    changed = true
+                    mutableItems[targetIdx] = when (currentSlot) {
+                        is DailyRoutineItem.BlockRef -> currentSlot.copy(alternatives = nextAlts)
+                        is DailyRoutineItem.StandaloneExercise -> currentSlot.copy(alternatives = nextAlts)
+                    }
+                }
+            }
+
+            if (!changed) {
+                existing.routine.id
+            } else {
+                saveDailyRoutine(decoded.copy(items = mutableItems))
+            }
+        }
+    }
+
+    /**
+     * Ensures every exercise referenced inside routine block metadata (`[ab_prs=...]`,
+     * `[dr_item=EXERCISE:...]`, and `[dr_alts=...]`) exists locally and returns a map of any
+     * remote exercise IDs embedded in the headers to their resolved local Room IDs.
+     */
+    suspend fun provisionExercisesFromRoutineNotes(
+        rawNotes: String,
+        setsCount: Int = 1
+    ): Map<Long, Long> {
+        if (rawNotes.isBlank()) return emptyMap()
+        val remappedIds = linkedMapOf<Long, Long>()
+        AvailableBlockCodec.decodeTrackedPrHeader(rawNotes).forEach { slot ->
+            if (slot.movementName.isNotBlank()) {
+                val local = getOrCreateExercise(slot.movementName.trim())
+                if (slot.movementId > 0L) remappedIds[slot.movementId] = local.id
+            }
+        }
+        DailyRoutineCodec.decodeItemHeader(rawNotes)?.let { drHeader ->
+            if (drHeader.itemType == DailyRoutineItemType.EXERCISE && drHeader.refName.isNotBlank()) {
+                val metricType = RoutineTargetCodec.decodeHeaderSlots(rawNotes, setsCount.coerceAtLeast(1))
+                    ?.firstOrNull()
+                    ?.metric
+                    ?.toLibraryMetricType()
+                    ?: MetricType.WEIGHT
+                val localEx = getOrCreateExercise(
+                    name = drHeader.refName.trim(),
+                    category = ExerciseCategory.BARBELL,
+                    metricType = metricType
+                )
+                if (drHeader.refId > 0L) {
+                    remappedIds[drHeader.refId] = localEx.id
+                }
+            }
+        }
+        DailyRoutineCodec.decodeRawAlternativesHeader(rawNotes).forEach { rawAlt ->
+            if (rawAlt.itemType == DailyRoutineItemType.EXERCISE && rawAlt.refName.isNotBlank()) {
+                val metricType = rawAlt.targetSpec?.metric?.toLibraryMetricType() ?: MetricType.WEIGHT
+                val localAltEx = getOrCreateExercise(
+                    name = rawAlt.refName.trim(),
+                    category = ExerciseCategory.BARBELL,
+                    metricType = metricType
+                )
+                if (rawAlt.refId > 0L) {
+                    remappedIds[rawAlt.refId] = localAltEx.id
+                }
+            }
+            rawAlt.defaultTrackedPrs.forEach { slot ->
+                if (slot.movementName.isNotBlank()) {
+                    val local = getOrCreateExercise(slot.movementName.trim())
+                    if (slot.movementId > 0L) remappedIds[slot.movementId] = local.id
+                }
+            }
+            rawAlt.exerciseTargets.forEach { et ->
+                if (et.exerciseName.isNotBlank()) {
+                    val localEt = getOrCreateExercise(
+                        name = et.exerciseName.trim(),
+                        category = ExerciseCategory.BARBELL,
+                        metricType = et.spec.metric.toLibraryMetricType()
+                    )
+                    if (et.exerciseId > 0L) remappedIds[et.exerciseId] = localEt.id
+                }
+            }
+        }
+        return remappedIds
     }
 
     /**

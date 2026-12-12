@@ -196,9 +196,12 @@ import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.TimerService
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
+import com.fractanomics.crosstraining.data.StagedRoutineAlternativeAddition
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
+import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.SessionBlockHydrationResult
@@ -313,8 +316,18 @@ internal fun reassignSessionDailyRoutine(
     val newId = targetRoutine?.id?.takeIf { it > 0L }
     val newTitle = targetRoutine?.title.orEmpty()
     blocks.forEach { blk ->
-        blk.sourceDailyRoutineId = newId
-        blk.sourceDailyRoutineTitle = newTitle
+        if (newId == null) {
+            blk.sourceDailyRoutineId = null
+            blk.sourceDailyRoutineTitle = ""
+            blk.originDailyRoutineId = null
+            blk.originDailyRoutineTitle = ""
+            blk.sourceRoutineItem = null
+            blk.activeSwapOptionKey = null
+            blk.saveAsAlternativeChecked = false
+        } else if (!blk.isOneOffAdHocSwap) {
+            blk.sourceDailyRoutineId = newId
+            blk.sourceDailyRoutineTitle = newTitle
+        }
     }
     legacyBlocks.forEach { blk ->
         blk.dailyRoutineId = newId
@@ -338,11 +351,70 @@ internal fun resolveAppendedSessionRoutineLink(
     }
 }
 
+private fun LoadedAvailableBlockState.toCurrentActiveAlternative(): DailyRoutineAlternative? =
+    when (itemKind) {
+        SessionItemKind.BLOCK -> {
+            if (block.id <= 0L) null
+            else DailyRoutineAlternative.BlockRef(
+                blockId = block.id,
+                blockTitle = block.title,
+                resolvedBlock = block
+            )
+        }
+
+        SessionItemKind.EXERCISE -> {
+            val exSection = exerciseSections.firstOrNull()
+            val exId = exSection?.exerciseId ?: block.exercises.firstOrNull()?.id ?: 0L
+            val exName = exSection?.exerciseName?.ifBlank { block.title } ?: block.title
+            if (exName.isBlank()) null
+            else DailyRoutineAlternative.StandaloneExercise(
+                exerciseId = exId,
+                exerciseName = exName,
+                note = block.instructions.trim(),
+                defaultTrackedPrs = AvailableBlockCodec.normalizeTrackedPrSlots(trackedPrSlots.toList())
+            )
+        }
+    }
+
 internal fun deriveRoutineItemsFromSessionStates(
-    states: List<LoadedAvailableBlockState>
+    states: List<LoadedAvailableBlockState>,
+    includeStagedAlternatives: Boolean = true
 ): List<DailyRoutineItem>? {
     val items = mutableListOf<DailyRoutineItem>()
     for (state in states) {
+        val src = state.sourceRoutineItem
+        if (src != null && state.originDailyRoutineId != null) {
+            val swapKey = state.activeSwapOptionKey
+            val resolvedSlotItem = when {
+                swapKey == null -> when (src) {
+                    is DailyRoutineItem.BlockRef -> src
+                    is DailyRoutineItem.StandaloneExercise -> src.copy(
+                        note = state.block.instructions,
+                        defaultTrackedPrs = AvailableBlockCodec.normalizeTrackedPrSlots(state.trackedPrSlots.toList())
+                    )
+                }
+
+                includeStagedAlternatives && swapKey.startsWith("adhoc:") && state.saveAsAlternativeChecked -> {
+                    val stagedAlt = state.toCurrentActiveAlternative()
+                    if (stagedAlt != null) {
+                        val merged = DailyRoutineCodec.deduplicateAlternatives(
+                            primary = src,
+                            alternatives = src.alternatives + stagedAlt
+                        )
+                        when (src) {
+                            is DailyRoutineItem.BlockRef -> src.copy(alternatives = merged)
+                            is DailyRoutineItem.StandaloneExercise -> src.copy(alternatives = merged)
+                        }
+                    } else {
+                        src
+                    }
+                }
+
+                else -> src
+            }
+            items += resolvedSlotItem
+            continue
+        }
         when (state.itemKind) {
             SessionItemKind.BLOCK -> {
                 if (state.block.id <= 0L) return null
@@ -353,7 +425,8 @@ internal fun deriveRoutineItemsFromSessionStates(
                     resolvedBlock = state.block,
                     targetSetsCount = srcBlock?.targetSetsCount,
                     exerciseTargets = srcBlock?.exerciseTargets.orEmpty(),
-                    exerciseTargetsByName = srcBlock?.exerciseTargetsByName.orEmpty()
+                    exerciseTargetsByName = srcBlock?.exerciseTargetsByName.orEmpty(),
+                    alternatives = srcBlock?.alternatives.orEmpty()
                 )
             }
 
@@ -369,7 +442,8 @@ internal fun deriveRoutineItemsFromSessionStates(
                     defaultTrackedPrs = AvailableBlockCodec.normalizeTrackedPrSlots(state.trackedPrSlots.toList()),
                     resolvedExercise = srcExercise?.resolvedExercise,
                     targetSetsCount = srcExercise?.targetSetsCount,
-                    targetSpec = srcExercise?.targetSpec
+                    targetSpec = srcExercise?.targetSpec,
+                    alternatives = srcExercise?.alternatives.orEmpty()
                 )
             }
         }
@@ -377,12 +451,45 @@ internal fun deriveRoutineItemsFromSessionStates(
     return items
 }
 
+internal fun collectStagedRoutineAlternativesByRoutine(
+    dailyRoutines: List<DailyRoutine>,
+    states: List<LoadedAvailableBlockState>
+): Map<Long, List<StagedRoutineAlternativeAddition>> {
+    val result = linkedMapOf<Long, MutableList<StagedRoutineAlternativeAddition>>()
+    val routinesById = dailyRoutines.associateBy { it.id }
+    for (state in states) {
+        val drId = state.originDailyRoutineId ?: continue
+        if (state.activeSwapOptionKey?.startsWith("adhoc:") != true || !state.saveAsAlternativeChecked) continue
+        val src = state.sourceRoutineItem ?: continue
+        val routine = routinesById[drId] ?: continue
+        val alt = state.toCurrentActiveAlternative() ?: continue
+        val expectedPrimaryKey = DailyRoutineCodec.primaryIdentityKey(src)
+        val matchingSlotIndices = routine.items.mapIndexedNotNull { index, item ->
+            index.takeIf { DailyRoutineCodec.primaryIdentityKey(item) == expectedPrimaryKey }
+        }
+        val targetSlotIndex = matchingSlotIndices.getOrNull(state.originSlotOccurrenceIndex)
+            ?: matchingSlotIndices.firstOrNull()
+            ?: continue
+        result.getOrPut(drId) { mutableListOf() }.add(
+            StagedRoutineAlternativeAddition(
+                slotIndex = targetSlotIndex,
+                expectedPrimaryKey = expectedPrimaryKey,
+                alternative = alt
+            )
+        )
+    }
+    return result
+}
+
 internal fun hasStructuralDiffFromRoutine(
     initialSignature: String,
     states: List<LoadedAvailableBlockState>
 ): Boolean {
     if (initialSignature.isBlank()) return false
-    val currentItems = deriveRoutineItemsFromSessionStates(states) ?: return true
+    val currentItems = deriveRoutineItemsFromSessionStates(
+        states = states,
+        includeStagedAlternatives = false
+    ) ?: return true
     return DailyRoutineCodec.routineItemsSignature(currentItems) != initialSignature
 }
 
@@ -404,13 +511,24 @@ internal fun resolveSessionSaveAttribution(
     val trimmedTitle = rawTitle.trim()
     if (syncTemplateId != null && syncTemplateId > 0L) {
         val promotedBlocks = blockDrafts.map { bd ->
-            if (bd.dailyRoutineId == null) bd.copy(dailyRoutineId = syncTemplateId) else bd
+            if (bd.dailyRoutineId == null && !bd.isolateFromRoutineTemplateSync) {
+                bd.copy(dailyRoutineId = syncTemplateId)
+            } else {
+                bd
+            }
         }
-        return ResolvedSessionSaveAttribution(
-            sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
-            sessionTitle = trimmedTitle,
-            blocks = promotedBlocks
-        )
+        // When every remaining block is an isolated one-off ad-hoc swap, no block carries an explicit
+        // routine id; keeping the session-level link would let `blockBelongsToDailyRoutine` fall back
+        // to it (or to a matching title) and leak the isolated blocks into routine progress/pre-fill.
+        // Fall through to the dropped-link guard below instead.
+        val anyPromotedBlockLinked = promotedBlocks.any { it.dailyRoutineId != null }
+        if (promotedBlocks.isEmpty() || anyPromotedBlockLinked) {
+            return ResolvedSessionSaveAttribution(
+                sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
+                sessionTitle = trimmedTitle,
+                blocks = promotedBlocks
+            )
+        }
     }
     if (loadedRoutineId != null) {
         val anyBlockMatchesLoadedRoutine = blockDrafts.any { it.dailyRoutineId == loadedRoutineId }
@@ -1201,14 +1319,19 @@ fun SessionEditorBody(
                     add(restoreLoadedAvailableBlockState(blockSnap, exercises, availableBlocks))
                 }
             } else if (initialHydration != null && hydrationSource != null) {
+                val claimedByRoutine = mutableMapOf<Long, MutableSet<Int>>()
                 initialHydration.simplifiedBlocks.forEach { blockSeed ->
+                    val claimed = blockSeed.sourceDailyRoutineId?.let { drId ->
+                        claimedByRoutine.getOrPut(drId) { mutableSetOf() }
+                    }
                     add(
                         buildHydratedBlockState(
                             seed = blockSeed,
                             exercises = exercises,
                             editingSessionId = if (isEditMode) hydrationSource.session.id else null,
                             isEditMode = isEditMode,
-                            dailyRoutines = dailyRoutines
+                            dailyRoutines = dailyRoutines,
+                            claimedRoutineSlotIndices = claimed
                         )
                     )
                 }
@@ -1331,6 +1454,7 @@ fun SessionEditorBody(
     var showLinkRoutineSheet by remember { mutableStateOf(false) }
     var showAddExerciseSheet by remember { mutableStateOf(false) }
     var activePrPickerForBlock by remember { mutableStateOf<LoadedAvailableBlockState?>(null) }
+    var activeSwapTargetBlock by remember { mutableStateOf<LoadedAvailableBlockState?>(null) }
     var skipFlushOnDispose by remember(key) { mutableStateOf(false) }
     var scrollRestored by remember(key) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -1514,11 +1638,78 @@ fun SessionEditorBody(
                 loadedRoutineTitle = matched.title
             }
         }
+        val claimedByRoutine = mutableMapOf<Long, MutableSet<Int>>()
         loadedAvailableBlocks.forEach { blk ->
-            val blkDrId = blk.sourceDailyRoutineId
-            if (blkDrId != null && blk.sourceDailyRoutineTitle.isBlank()) {
-                dailyRoutines.firstOrNull { it.id == blkDrId }?.let { matched ->
-                    blk.sourceDailyRoutineTitle = matched.title
+            val drId = blk.originDailyRoutineId ?: blk.sourceDailyRoutineId
+            val existingSrc = blk.sourceRoutineItem
+            if (drId != null && existingSrc != null) {
+                val matchedRoutine = dailyRoutines.firstOrNull { it.id == drId }
+                if (matchedRoutine != null) {
+                    val primaryKey = DailyRoutineCodec.primaryIdentityKey(existingSrc)
+                    val claimed = claimedByRoutine.getOrPut(drId) { mutableSetOf() }
+                    val matchingIndices = matchedRoutine.items.indices.filter { idx ->
+                        DailyRoutineCodec.primaryIdentityKey(matchedRoutine.items[idx]) == primaryKey
+                    }
+                    val preferredIdx = matchingIndices.getOrNull(blk.originSlotOccurrenceIndex)
+                        ?.takeIf { it !in claimed }
+                    val slotIdx = preferredIdx
+                        ?: matchingIndices.firstOrNull { it !in claimed }
+                        ?: matchingIndices.firstOrNull()
+                    if (slotIdx != null) claimed.add(slotIdx)
+                }
+            }
+        }
+        loadedAvailableBlocks.forEach { blk ->
+            val blkDrId = blk.sourceDailyRoutineId ?: return@forEach
+            val matchedRoutine = dailyRoutines.firstOrNull { it.id == blkDrId } ?: return@forEach
+            if (blk.sourceDailyRoutineTitle.isBlank()) {
+                blk.sourceDailyRoutineTitle = matchedRoutine.title
+            }
+            if (blk.originDailyRoutineId == null) {
+                blk.originDailyRoutineId = matchedRoutine.id
+            }
+            if (blk.originDailyRoutineTitle.isBlank()) {
+                blk.originDailyRoutineTitle = matchedRoutine.title
+            }
+            if (blk.sourceRoutineItem == null && blk.activeSwapOptionKey == null) {
+                val claimed = claimedByRoutine.getOrPut(blkDrId) { mutableSetOf() }
+                val slotCandidateBlock = if (
+                    blk.itemKind == SessionItemKind.EXERCISE &&
+                    blk.exerciseSections.isNotEmpty() &&
+                    blk.block.exercises.isEmpty()
+                ) {
+                    blk.block.copy(
+                        exercises = listOf(
+                            AvailableBlockExercise(
+                                id = blk.exerciseSections.first().exerciseId,
+                                name = blk.exerciseSections.first().exerciseName,
+                                tracksRepMax = true
+                            )
+                        )
+                    )
+                } else {
+                    blk.block
+                }
+                val match = DailyRoutineCodec.resolveMatchingRoutineSlotForHydratedBlock(
+                    routine = matchedRoutine,
+                    isStandaloneExercise = blk.itemKind == SessionItemKind.EXERCISE,
+                    block = slotCandidateBlock,
+                    claimedSlotIndices = claimed
+                )
+                if (match != null) {
+                    claimed.add(match.slotIndex)
+                    blk.sourceRoutineItem = match.item
+                    blk.activeSwapOptionKey = match.activeSwapOptionKey
+                    val occs = DailyRoutineCodec.computeItemSlotOccurrences(matchedRoutine.items)
+                    val (occIdx, totalOcc) = occs[match.slotIndex]
+                    blk.originSlotOccurrenceIndex = occIdx
+                    blk.originSlotTotalOccurrences = totalOcc
+                    if (match.activeSwapOptionKey != null) {
+                        blk.swappedFromTitle = when (val p = match.item) {
+                            is DailyRoutineItem.BlockRef -> p.blockTitle
+                            is DailyRoutineItem.StandaloneExercise -> p.exerciseName
+                        }
+                    }
                 }
             }
         }
@@ -1544,14 +1735,19 @@ fun SessionEditorBody(
         loadedAvailableBlocks.clear()
         blockCardBounds.clear()
         recentlyRemovedItems.clear()
+        val claimedByRoutine = mutableMapOf<Long, MutableSet<Int>>()
         hydrated.simplifiedBlocks.forEach { blockSeed ->
+            val claimed = blockSeed.sourceDailyRoutineId?.let { drId ->
+                claimedByRoutine.getOrPut(drId) { mutableSetOf() }
+            }
             loadedAvailableBlocks.add(
                 buildHydratedBlockState(
                     seed = blockSeed,
                     exercises = exercises,
                     editingSessionId = if (isEditMode) source.session.id else null,
                     isEditMode = isEditMode,
-                    dailyRoutines = dailyRoutines
+                    dailyRoutines = dailyRoutines,
+                    claimedRoutineSlotIndices = claimed
                 )
             )
         }
@@ -2044,6 +2240,100 @@ fun SessionEditorBody(
         if (updatedQueue != null) {
             timerEngine.setQueuedStages(updatedQueue)
         }
+    }
+
+    val syncLiveTimerForSwappedBlock: (LoadedAvailableBlockState) -> Unit = syncSwap@{ swappedState ->
+        if (!ownsLiveTimerQueue()) return@syncSwap
+        val newTitle = resolveSimplifiedItemTitle(swappedState)
+        val snap = timerEngine.snapshot.value
+        if (snap.activeConfig.sourceBlockKey == swappedState.uiKey) {
+            timerEngine.updateActiveWorkoutLabel(
+                newLabel = newTitle,
+                expectedSourceBlockKey = swappedState.uiKey
+            )
+        }
+        val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(
+            snapshot = timerEngine.snapshot.value,
+            blockKey = swappedState.uiKey,
+            newTitle = newTitle,
+            newTotalRounds = swappedState.complexSetCount
+        )
+        if (updatedQueue != null) {
+            timerEngine.setQueuedStages(updatedQueue)
+        }
+    }
+
+    val handleApplySwapSelection: (LoadedAvailableBlockState, SwapOptionSelection) -> Unit = { targetBlock, selection ->
+        val originDrId = targetBlock.originDailyRoutineId ?: targetBlock.sourceDailyRoutineId
+        val originRoutine = originDrId?.let { id -> dailyRoutines.firstOrNull { it.id == id } }
+        val undoSnapshot = swapLoadedBlockInPlace(
+            blockState = targetBlock,
+            selection = selection,
+            originRoutine = originRoutine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = sessions,
+            repMaxes = repMaxes,
+            weightUnit = weightUnit,
+            editingSessionId = editingSessionId
+        )
+        activeSwapTargetBlock = null
+        if (undoSnapshot != null) {
+            blockCardBounds.remove(targetBlock.uiKey)
+            syncLiveTimerForSwappedBlock(targetBlock)
+            val newTitle = resolveSimplifiedItemTitle(targetBlock)
+            val feedbackMessage = if (selection is SwapOptionSelection.RevertToPrimary) {
+                "Reverted to $newTitle"
+            } else {
+                "Swapped to $newTitle"
+            }
+            scope.launch {
+                val undone = snackbar.showUndoSnackbar(
+                    message = feedbackMessage,
+                    actionLabel = context.getString(R.string.workout_action_undo),
+                    duration = SnackbarDuration.Long
+                )
+                if (undone) {
+                    targetBlock.restoreFromFullSwapUndoSnapshot(
+                        undo = undoSnapshot,
+                        exercises = exercises,
+                        availableBlocks = availableBlocks
+                    )
+                    blockCardBounds.remove(targetBlock.uiKey)
+                    syncLiveTimerForSwappedBlock(targetBlock)
+                }
+            }
+        }
+    }
+
+    val swapBlock = activeSwapTargetBlock
+    if (swapBlock != null) {
+        val originDrId = swapBlock.originDailyRoutineId ?: swapBlock.sourceDailyRoutineId
+        val originRoutine = originDrId?.let { id -> dailyRoutines.firstOrNull { it.id == id } }
+        SwapRoutineOptionSheet(
+            blockState = swapBlock,
+            originRoutine = originRoutine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = sessions,
+            weightUnit = weightUnit,
+            editingSessionId = editingSessionId,
+            onCreateExercise = { name, onCreated ->
+                viewModel.getOrCreateExerciseForRoutine(
+                    name = name,
+                    category = ExerciseCategory.BARBELL,
+                    metricType = MetricType.WEIGHT,
+                    onCreated = onCreated
+                )
+            },
+            onToggleActiveSaveAsAlternative = { checked ->
+                swapBlock.setAdHocSaveAsAlternative(checked, originRoutine)
+            },
+            onSelectOption = { selection ->
+                handleApplySwapSelection(swapBlock, selection)
+            },
+            onDismiss = { activeSwapTargetBlock = null }
+        )
     }
 
     val handleMoveSimplifiedItem: (Int, Int) -> Unit = { index, delta ->
@@ -3005,6 +3295,8 @@ fun SessionEditorBody(
                             onMoveUp = onMoveItemUp,
                             onMoveDown = onMoveItemDown,
                             onShowUndoSnackbar = onCardUndoSnackbar,
+                            onOpenSwap = { activeSwapTargetBlock = availState },
+                            onRevertToPrimary = { handleApplySwapSelection(availState, SwapOptionSelection.RevertToPrimary) },
                             modifier = cardModifier
                         )
                     } else {
@@ -3026,6 +3318,8 @@ fun SessionEditorBody(
                             onMoveUp = onMoveItemUp,
                             onMoveDown = onMoveItemDown,
                             onShowUndoSnackbar = onCardUndoSnackbar,
+                            onOpenSwap = { activeSwapTargetBlock = availState },
+                            onRevertToPrimary = { handleApplySwapSelection(availState, SwapOptionSelection.RevertToPrimary) },
                             modifier = cardModifier
                         )
                     }
@@ -3411,6 +3705,12 @@ fun SessionEditorBody(
                     .mapValues { (_, lists) -> AvailableBlockCodec.normalizeTrackedPrSlots(lists.flatten()) }
                 val syncTemplateId = if (syncRoutineTemplateChecked) syncTargetRoutine?.id else null
                 val syncTemplateItems = if (syncTemplateId != null) syncTargetItems.orEmpty() else emptyList()
+                val stagedAlternatives = collectStagedRoutineAlternativesByRoutine(
+                    dailyRoutines = dailyRoutines,
+                    states = loadedAvailableBlocks
+                ).let { rawMap ->
+                    if (syncTemplateId != null) rawMap - syncTemplateId else rawMap
+                }
                 val preserveLegacyLink = isEditMode &&
                     initialHydration?.simplifiedBlocks.isNullOrEmpty() &&
                     loadedAvailableBlocks.isEmpty() &&
@@ -3449,7 +3749,8 @@ fun SessionEditorBody(
                         endedAtEpochMillis = timing?.endedAtEpochMillis,
                         durationSeconds = timing?.durationSeconds,
                         timingBreakdownJson = rawBreakdown,
-                        dailyRoutineId = resolvedAttribution.sessionDailyRoutineId
+                        dailyRoutineId = resolvedAttribution.sessionDailyRoutineId,
+                        stagedRoutineAlternatives = stagedAlternatives
                     )
                 )
                 if (clearAfterSave) {

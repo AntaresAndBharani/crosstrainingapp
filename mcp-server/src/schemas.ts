@@ -1585,6 +1585,85 @@ const makeDailyRoutineBlockExerciseLogSchema = () =>
       .describe("Alias for set_count_for_empty"),
   });
 
+const makeDailyRoutineAlternativeInputSchema = () =>
+  z.object({
+    item_type: z
+      .enum(["COMPLEX", "EXERCISE", "BLOCK"])
+      .describe("Alternative item type: 'COMPLEX' (saved Complex ref), 'EXERCISE' (standalone Exercise), or 'BLOCK' (deprecated alias normalized to 'COMPLEX')"),
+    complex_id: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe("For item_type='COMPLEX': preferred numeric Complex ID (takes precedence over `block_id`)"),
+    complex_title: z
+      .string()
+      .min(1)
+      .max(300)
+      .optional()
+      .describe("For item_type='COMPLEX': preferred Complex title (takes precedence over `block_title`, resolved case-insensitively)"),
+    block_id: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe("Deprecated alias for `complex_id`"),
+    block_title: z
+      .string()
+      .min(1)
+      .max(300)
+      .optional()
+      .describe("Deprecated alias for `complex_title`"),
+    exercise_name: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe("For item_type='EXERCISE': standalone exercise name (auto-created if missing)"),
+    note: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("For item_type='EXERCISE': optional routine note / cue"),
+    default_tracked_prs: z
+      .array(makeDailyRoutineTrackedPrSlotSchema())
+      .max(20)
+      .optional()
+      .describe("For item_type='EXERCISE': optional default tracked RM slots"),
+    sets_count: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Optional explicit sets/rounds count (1-100); when omitted on a compatible EXERCISE alternative, inherits primary target automatically"),
+    target_metric: z
+      .enum(RoutineTargetMetricValues)
+      .optional()
+      .describe("For item_type='EXERCISE': optional target metric (REPS, CALORIES, TIME_SECONDS, METERS)"),
+    target_mode: z
+      .enum(RoutineTargetModeValues)
+      .optional()
+      .describe("For item_type='EXERCISE': FIXED or PER_SET (defaults to FIXED, or PER_SET when per_set_values is passed)"),
+    fixed_value: z
+      .number()
+      .int()
+      .min(0)
+      .max(100000)
+      .optional()
+      .describe("For item_type='EXERCISE': target value per set when FIXED (must be > 0)"),
+    per_set_values: z
+      .array(z.number().int().min(0).max(100000))
+      .max(100)
+      .optional()
+      .describe("For item_type='EXERCISE': per-set target values when PER_SET (0 = skip; at least one > 0)"),
+    exercise_targets: z
+      .array(makeDailyRoutineBlockExerciseTargetSchema())
+      .max(30)
+      .optional()
+      .describe("For item_type='COMPLEX': optional per-routine exercise target overrides (does not mutate underlying Complex)"),
+  });
+
 const makeDailyRoutineItemInputSchema = () =>
   z.object({
     item_type: z
@@ -1662,6 +1741,11 @@ const makeDailyRoutineItemInputSchema = () =>
       .max(30)
       .optional()
       .describe("For item_type='COMPLEX': optional per-routine exercise target overrides (does not mutate underlying Complex)"),
+    alternatives: z
+      .array(makeDailyRoutineAlternativeInputSchema())
+      .max(20)
+      .optional()
+      .describe("Optional ordered list of 1-level alternative Complexes ('COMPLEX') or standalone Exercises ('EXERCISE') that can be swapped into this slot"),
   });
 
 export const ListDailyRoutinesInputSchema = {
@@ -1669,7 +1753,7 @@ export const ListDailyRoutinesInputSchema = {
     .string()
     .max(200)
     .optional()
-    .describe("Optional case-insensitive filter across routine title, notes, constituent complexes, and exercises"),
+    .describe("Optional case-insensitive filter across routine title, notes, constituent complexes, exercises, and configured alternatives"),
   limit: z
     .number()
     .int()
@@ -1803,6 +1887,17 @@ const makeDailyRoutineLoggedItemInputSchema = () =>
       .max(30)
       .optional()
       .describe("Optional PRs achieved on this item; recorded to `rep_maxes` and auto-inherited"),
+    is_ad_hoc: z
+      .boolean()
+      .optional()
+      .describe("When true (and `save_as_alternative_for_position` is omitted), logs this item as a one-off ad-hoc substitution with dailyRoutineId=null so routine analytics stay unpolluted"),
+    save_as_alternative_for_position: z
+      .number()
+      .int()
+      .min(0)
+      .max(49)
+      .optional()
+      .describe("Optional 0-based routine slot position: appends this logged Complex/Exercise as a saved alternative on that slot in the matched Daily Routine and attributes the logged block to the routine"),
   });
 
 export const LogDailyRoutineSessionInputSchema = {
@@ -2488,6 +2583,8 @@ const AB_PRS_HEADER_LINE_REGEX = /^\[ab_prs=([^\r\n\]]*)\](?:\r?\n)?/i;
 const AB_PRS_GLOBAL_REGEX = /\[ab_prs=([^\]]*)\]/gi;
 const DR_ITEM_HEADER_LINE_REGEX = /^\[dr_item=([^\r\n\]]*)\](?:\r?\n)?/i;
 const DR_ITEM_SEARCH_REGEX = /\[dr_item=([^\]]*)\]/i;
+const DR_ALTS_HEADER_LINE_REGEX = /^\[dr_alts=([^\r\n\]]*)\](?:\r?\n)?/i;
+const DR_ALTS_SEARCH_REGEX = /\[dr_alts=([^\]]*)\]/i;
 const LOG_METRIC_HEADER_LINE_REGEX = /^\[log_metric=([^\r\n\]]*)\](?:\r?\n)?/i;
 const LOG_METRIC_SEARCH_REGEX = /\[log_metric=([^\]]*)\]/i;
 
@@ -2721,6 +2818,10 @@ function findLeadingRbV2HeaderMatch(notes?: string): RegExpExecArray | null {
       remaining = remaining.replace(DR_ITEM_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
+    if (DR_ALTS_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_ALTS_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
     if (AB_PRS_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(AB_PRS_HEADER_LINE_REGEX, "").trimStart();
       continue;
@@ -2744,6 +2845,10 @@ export function extractCleanRoutineNotes(notes?: string): string {
   while (true) {
     if (DR_ITEM_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(DR_ITEM_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
+    if (DR_ALTS_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_ALTS_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
     if (RB_V2_HEADER_LINE_REGEX.test(remaining)) {
@@ -2865,6 +2970,280 @@ export function replaceAvailableBlockTrackedPrHeader(
   return `${headerOnly}\n${withoutHeader}`;
 }
 
+export function encodeTargetSlotToken(
+  slot: RoutineExerciseTargetSlot,
+  setsCount: number
+): string {
+  const normalizedSets = Math.max(1, Math.trunc(setsCount));
+  const cleanFixed = Math.max(0, Math.trunc(slot.fixedValue));
+  const values =
+    slot.mode === "FIXED"
+      ? Array.from({ length: normalizedSets }, () => cleanFixed)
+      : resizeRoutinePerSetValues(slot.perSetValues, cleanFixed, normalizedSets);
+  return `${slot.metric}:${slot.mode}:${cleanFixed}:${values.join(".")}`;
+}
+
+export function decodeTargetSlotToken(
+  rawSlot: string,
+  setsCount: number
+): RoutineExerciseTargetSlot | null {
+  const normalizedSets = Math.max(1, Math.trunc(setsCount));
+  const parts = rawSlot.trim().split(":");
+  if (parts.length < 4) return null;
+  const rawMetric = parts[0].trim().toUpperCase();
+  const metric: RoutineTargetMetric | null =
+    rawMetric === "REPS" ||
+    rawMetric === "CALORIES" ||
+    rawMetric === "TIME_SECONDS" ||
+    rawMetric === "METERS"
+      ? rawMetric
+      : null;
+  const rawMode = parts[1].trim().toUpperCase();
+  const mode: RoutineTargetMode | null =
+    rawMode === "FIXED" || rawMode === "PER_SET" ? rawMode : null;
+  if (!metric || !mode) return null;
+  const parsedFixed = Number.parseInt(parts[2].trim(), 10);
+  const fixedValue = Number.isFinite(parsedFixed)
+    ? Math.max(0, parsedFixed)
+    : defaultFixedForRoutineMetric(metric);
+  const rawValues = parts[3]
+    .split(".")
+    .map((s) => Number.parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n))
+    .map((n) => Math.max(0, n));
+  const perSetValues =
+    mode === "FIXED"
+      ? Array.from({ length: normalizedSets }, () => fixedValue)
+      : resizeRoutinePerSetValues(rawValues, fixedValue, normalizedSets);
+  return { metric, mode, fixedValue, perSetValues };
+}
+
+export interface EncodedDailyRoutineAlternativeBlockExerciseTarget {
+  exerciseId?: number | null;
+  exerciseName: string;
+  slot: RoutineExerciseTargetSlot;
+}
+
+export type EncodedDailyRoutineAlternative =
+  | {
+      itemType: "BLOCK";
+      blockId?: number | null;
+      blockTitle: string;
+      setsCount?: number | null;
+      exerciseTargets?: EncodedDailyRoutineAlternativeBlockExerciseTarget[];
+    }
+  | {
+      itemType: "EXERCISE";
+      exerciseId?: number | null;
+      exerciseName: string;
+      note?: string | null;
+      defaultTrackedPrs?: Array<{
+        movementId?: number | null;
+        movementName: string;
+        rmReps: number;
+      }>;
+      setsCount?: number | null;
+      targetSpec?: RoutineExerciseTargetSlot | null;
+    };
+
+export interface DecodedDailyRoutineAlternativeExerciseTarget {
+  exerciseId: number;
+  exerciseName: string;
+  spec: RoutineExerciseTargetSlot;
+}
+
+export interface DecodedDailyRoutineAlternative {
+  itemType: "BLOCK" | "EXERCISE";
+  refId: number;
+  refName: string;
+  note: string;
+  defaultTrackedPrs: Array<{
+    movementId: number;
+    movementName: string;
+    rmReps: number;
+  }>;
+  targetSetsCount: number | null;
+  targetSpec: RoutineExerciseTargetSlot | null;
+  exerciseTargets: DecodedDailyRoutineAlternativeExerciseTarget[];
+}
+
+export function encodeDailyRoutineAlternativesHeader(
+  alternatives: EncodedDailyRoutineAlternative[]
+): string {
+  if (!alternatives || alternatives.length === 0) return "";
+  const payload: Array<Record<string, unknown>> = alternatives.map((alt) => {
+    if (alt.itemType === "BLOCK") {
+      const cleanTitle = (alt.blockTitle ?? "").trim() || "Complex";
+      const resolvedId = Math.max(0, Math.trunc(Number(alt.blockId ?? 0) || 0));
+      const entry: Record<string, unknown> = {
+        t: "B",
+        id: resolvedId,
+        n: cleanTitle,
+      };
+      const targets = alt.exerciseTargets ?? [];
+      if (targets.length > 0 && (alt.setsCount ?? 0) > 0) {
+        const setsCount = Math.max(1, Math.trunc(alt.setsCount ?? 4));
+        entry.sc = setsCount;
+        entry.et = targets.map((t) => ({
+          id: Math.max(0, Math.trunc(Number(t.exerciseId ?? 0) || 0)),
+          n: (t.exerciseName ?? "").trim(),
+          s: encodeTargetSlotToken(t.slot, setsCount),
+        }));
+      }
+      return entry;
+    }
+
+    const cleanName = (alt.exerciseName ?? "").trim() || "Exercise";
+    const resolvedId = Math.max(0, Math.trunc(Number(alt.exerciseId ?? 0) || 0));
+    const entry: Record<string, unknown> = {
+      t: "E",
+      id: resolvedId,
+      n: cleanName,
+    };
+    const cleanNote = extractCleanRoutineNotes(alt.note ?? "");
+    if (cleanNote.length > 0) {
+      entry.nt = cleanNote;
+    }
+    const seenPrs = new Map<string, { id: number; n: string; r: number }>();
+    for (const pr of alt.defaultTrackedPrs ?? []) {
+      const mvName = (pr.movementName ?? "").trim();
+      const rmReps = Math.trunc(Number(pr.rmReps) || 0);
+      if (!mvName || rmReps <= 0) continue;
+      const clampedRm = Math.min(20, Math.max(1, rmReps));
+      const key = `${mvName.toLowerCase()}:${clampedRm}`;
+      if (!seenPrs.has(key)) {
+        seenPrs.set(key, {
+          id: Math.max(0, Math.trunc(Number(pr.movementId ?? 0) || 0)),
+          n: mvName,
+          r: clampedRm,
+        });
+      }
+    }
+    const normalizedPrs = Array.from(seenPrs.values());
+    if (normalizedPrs.length > 0) {
+      entry.prs = normalizedPrs;
+    }
+    if (alt.targetSpec) {
+      const setsCount = Math.max(1, Math.trunc(alt.setsCount ?? 4));
+      entry.sc = setsCount;
+      entry.ts = encodeTargetSlotToken(alt.targetSpec, setsCount);
+    }
+    return entry;
+  });
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  return `[dr_alts=${b64}]`;
+}
+
+export function decodeDailyRoutineAlternativesHeader(
+  notes?: string | null
+): DecodedDailyRoutineAlternative[] {
+  if (!notes) return [];
+  const match = DR_ALTS_SEARCH_REGEX.exec(notes);
+  if (!match) return [];
+  const rawToken = (match[1] ?? "")
+    .replace(/\s+/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+  if (!rawToken || !/^[A-Za-z0-9_-]+$/.test(rawToken)) return [];
+  try {
+    const json = Buffer.from(rawToken, "base64url").toString("utf8");
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    const results: DecodedDailyRoutineAlternative[] = [];
+    for (const rawEntry of parsed) {
+      if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+      const m = rawEntry as Record<string, unknown>;
+      const typeStr = typeof m.t === "string" ? m.t.trim().toUpperCase() : "";
+      const itemType: "BLOCK" | "EXERCISE" | null =
+        typeStr === "B" || typeStr === "BLOCK" || typeStr === "COMPLEX"
+          ? "BLOCK"
+          : typeStr === "E" || typeStr === "EXERCISE"
+            ? "EXERCISE"
+            : null;
+      if (!itemType) continue;
+      const refId =
+        typeof m.id === "number" && Number.isFinite(m.id)
+          ? Math.max(0, Math.trunc(m.id))
+          : 0;
+      const refName = typeof m.n === "string" ? m.n.trim() : "";
+      const rawSets =
+        typeof m.sc === "number" && Number.isFinite(m.sc) && Math.trunc(m.sc) >= 1
+          ? Math.trunc(m.sc)
+          : null;
+      if (itemType === "BLOCK") {
+        const rawEt = Array.isArray(m.et) ? m.et : [];
+        const exerciseTargets: DecodedDailyRoutineAlternativeExerciseTarget[] = [];
+        for (const tRaw of rawEt) {
+          if (!tRaw || typeof tRaw !== "object" || Array.isArray(tRaw)) continue;
+          const tm = tRaw as Record<string, unknown>;
+          const token = typeof tm.s === "string" ? tm.s : "";
+          const spec = decodeTargetSlotToken(token, rawSets ?? 4);
+          if (!spec) continue;
+          const exId =
+            typeof tm.id === "number" && Number.isFinite(tm.id)
+              ? Math.max(0, Math.trunc(tm.id))
+              : 0;
+          const exName = typeof tm.n === "string" ? tm.n.trim() : "";
+          exerciseTargets.push({ exerciseId: exId, exerciseName: exName, spec });
+        }
+        results.push({
+          itemType: "BLOCK",
+          refId,
+          refName,
+          note: "",
+          defaultTrackedPrs: [],
+          targetSetsCount: rawSets !== null && exerciseTargets.length > 0 ? rawSets : null,
+          targetSpec: null,
+          exerciseTargets,
+        });
+      } else {
+        const note = extractCleanRoutineNotes(typeof m.nt === "string" ? m.nt : "");
+        const rawPrs = Array.isArray(m.prs) ? m.prs : [];
+        const seenPrs = new Map<
+          string,
+          { movementId: number; movementName: string; rmReps: number }
+        >();
+        for (const prRaw of rawPrs) {
+          if (!prRaw || typeof prRaw !== "object" || Array.isArray(prRaw)) continue;
+          const pm = prRaw as Record<string, unknown>;
+          const mName = typeof pm.n === "string" ? pm.n.trim() : "";
+          const mId =
+            typeof pm.id === "number" && Number.isFinite(pm.id)
+              ? Math.max(0, Math.trunc(pm.id))
+              : 0;
+          if (!mName && mId <= 0) continue;
+          const rm = Math.min(
+            20,
+            Math.max(1, typeof pm.r === "number" && Number.isFinite(pm.r) ? Math.trunc(pm.r) : 1)
+          );
+          const key = `${mName.toLowerCase()}:${rm}`;
+          if (!seenPrs.has(key)) {
+            seenPrs.set(key, { movementId: mId, movementName: mName, rmReps: rm });
+          }
+        }
+        const tsToken = typeof m.ts === "string" ? m.ts : "";
+        const targetSpec = tsToken.trim()
+          ? decodeTargetSlotToken(tsToken, rawSets ?? 4)
+          : null;
+        results.push({
+          itemType: "EXERCISE",
+          refId,
+          refName,
+          note,
+          defaultTrackedPrs: Array.from(seenPrs.values()),
+          targetSetsCount: targetSpec ? (rawSets ?? 4) : null,
+          targetSpec,
+          exerciseTargets: [],
+        });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 export function encodeRoutineBlockTargets(
   cleanNotes: string,
   slots: RoutineExerciseTargetSlot[],
@@ -2874,14 +3253,7 @@ export function encodeRoutineBlockTargets(
   if (slots.length === 0) return sanitizedNotes;
   const normalizedSets = Math.max(1, Math.trunc(setsCount));
   const encodedSlots = slots
-    .map((slot) => {
-      const cleanFixed = Math.max(0, Math.trunc(slot.fixedValue));
-      const values =
-        slot.mode === "FIXED"
-          ? Array.from({ length: normalizedSets }, () => cleanFixed)
-          : resizeRoutinePerSetValues(slot.perSetValues, cleanFixed, normalizedSets);
-      return `${slot.metric}:${slot.mode}:${cleanFixed}:${values.join(".")}`;
-    })
+    .map((slot) => encodeTargetSlotToken(slot, normalizedSets))
     .join(";");
   const header = `[rb_v2=${encodedSlots}]`;
   return sanitizedNotes.length === 0 ? header : `${header}\n${sanitizedNotes}`;
@@ -2900,34 +3272,8 @@ export function decodeRoutineHeaderSlots(
 
   const parsed: RoutineExerciseTargetSlot[] = [];
   for (const rawSlot of payload.split(";")) {
-    const parts = rawSlot.trim().split(":");
-    if (parts.length < 4) continue;
-    const rawMetric = parts[0].trim().toUpperCase();
-    const metric: RoutineTargetMetric | null =
-      rawMetric === "REPS" ||
-      rawMetric === "CALORIES" ||
-      rawMetric === "TIME_SECONDS" ||
-      rawMetric === "METERS"
-        ? rawMetric
-        : null;
-    const rawMode = parts[1].trim().toUpperCase();
-    const mode: RoutineTargetMode | null =
-      rawMode === "FIXED" || rawMode === "PER_SET" ? rawMode : null;
-    if (!metric || !mode) continue;
-    const parsedFixed = Number.parseInt(parts[2].trim(), 10);
-    const fixedValue = Number.isFinite(parsedFixed)
-      ? Math.max(0, parsedFixed)
-      : defaultFixedForRoutineMetric(metric);
-    const rawValues = parts[3]
-      .split(".")
-      .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => Number.isFinite(n))
-      .map((n) => Math.max(0, n));
-    const perSetValues =
-      mode === "FIXED"
-        ? Array.from({ length: normalizedSets }, () => fixedValue)
-        : resizeRoutinePerSetValues(rawValues, fixedValue, normalizedSets);
-    parsed.push({ metric, mode, fixedValue, perSetValues });
+    const slot = decodeTargetSlotToken(rawSlot, normalizedSets);
+    if (slot) parsed.push(slot);
   }
   return parsed.length > 0 ? parsed : null;
 }

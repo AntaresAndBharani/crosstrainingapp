@@ -21,7 +21,9 @@ import {
   type RoutineTargetMetric,
   type RoutineTargetMode,
   type TrackedPrSlotSpec,
+  type EncodedDailyRoutineAlternative,
   decodeAvailableBlockTrackedPrs,
+  decodeDailyRoutineAlternativesHeader,
   decodeDailyRoutineItemHeader,
   decodeLegacyRoutineSlots,
   decodeLogMetricHeader,
@@ -30,6 +32,7 @@ import {
   defaultSetsForRoutineFormat,
   encodeAvailableBlockTrackedPrs,
   encodeCycleGoalMetadata,
+  encodeDailyRoutineAlternativesHeader,
   encodeDailyRoutineBlockHeader,
   encodeDailyRoutineExerciseHeader,
   encodeNotesWithLogMetric,
@@ -495,6 +498,26 @@ export interface DailyRoutineBlockExerciseTargetRecord {
   target: RoutineExerciseTargetSlot;
 }
 
+export interface DailyRoutineAlternativeRecord {
+  itemType: "COMPLEX" | "EXERCISE";
+  complexId: number | null;
+  complexTitle: string | null;
+  blockId: number | null;
+  blockTitle: string | null;
+  instructions: string | null;
+  exerciseId: number | null;
+  exerciseName: string | null;
+  note: string;
+  defaultTrackedPrs: TrackedPrSlotRecord[];
+  setsCount: number | null;
+  targetSpec: RoutineExerciseTargetSlot | null;
+  effectiveSetsCount: number | null;
+  effectiveTargetSpec: RoutineExerciseTargetSlot | null;
+  inheritsPrimaryTarget: boolean;
+  exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
+  missingBlock?: boolean;
+}
+
 export interface DailyRoutineItemRecord {
   itemType: "COMPLEX" | "EXERCISE";
   position: number;
@@ -510,6 +533,7 @@ export interface DailyRoutineItemRecord {
   setsCount: number | null;
   targetSpec: RoutineExerciseTargetSlot | null;
   exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
+  alternatives: DailyRoutineAlternativeRecord[];
   missingBlock?: boolean;
 }
 
@@ -528,37 +552,43 @@ export interface DailyRoutineRecord {
   items: DailyRoutineItemRecord[];
 }
 
+export interface UpsertDailyRoutineAlternativeInput {
+  item_type: "COMPLEX" | "BLOCK" | "EXERCISE";
+  complex_id?: number;
+  complex_title?: string;
+  block_id?: number;
+  block_title?: string;
+  exercise_name?: string;
+  note?: string;
+  default_tracked_prs?: Array<{
+    movement_name?: string;
+    movementName?: string;
+    rm_reps?: number;
+    rmReps?: number;
+  }>;
+  sets_count?: number;
+  target_metric?: RoutineTargetMetric;
+  target_mode?: RoutineTargetMode;
+  fixed_value?: number;
+  per_set_values?: number[];
+  exercise_targets?: Array<{
+    exercise_name: string;
+    target_metric: RoutineTargetMetric;
+    target_mode?: RoutineTargetMode;
+    fixed_value?: number;
+    per_set_values?: number[];
+  }>;
+}
+
 export interface UpsertDailyRoutineInput {
   routine_id?: number;
   title: string;
   notes?: string;
-  items: Array<{
-    item_type: "COMPLEX" | "BLOCK" | "EXERCISE";
-    complex_id?: number;
-    complex_title?: string;
-    block_id?: number;
-    block_title?: string;
-    exercise_name?: string;
-    note?: string;
-    default_tracked_prs?: Array<{
-      movement_name?: string;
-      movementName?: string;
-      rm_reps?: number;
-      rmReps?: number;
-    }>;
-    sets_count?: number;
-    target_metric?: RoutineTargetMetric;
-    target_mode?: RoutineTargetMode;
-    fixed_value?: number;
-    per_set_values?: number[];
-    exercise_targets?: Array<{
-      exercise_name: string;
-      target_metric: RoutineTargetMetric;
-      target_mode?: RoutineTargetMode;
-      fixed_value?: number;
-      per_set_values?: number[];
-    }>;
-  }>;
+  items: Array<
+    UpsertDailyRoutineAlternativeInput & {
+      alternatives?: UpsertDailyRoutineAlternativeInput[];
+    }
+  >;
 }
 
 export interface LogDailyRoutineSessionInput {
@@ -607,6 +637,8 @@ export interface LogDailyRoutineSessionInput {
       rm_reps: number;
       weight_kg: number;
     }>;
+    is_ad_hoc?: boolean;
+    save_as_alternative_for_position?: number;
   }>;
 }
 
@@ -688,6 +720,121 @@ export interface DailyRoutineConstituentProgressRecord {
     lastTop: number | null;
     lastTopDate: string | null;
   }>;
+  alternativeSummaries?: DailyRoutineConstituentProgressRecord[];
+}
+
+interface ResolvedDailyRoutineAlternativeDraft {
+  itemType: "BLOCK" | "EXERCISE";
+  resolvedBlock?: RoutineWithBlocksRecord;
+  resolvedExercise?: ExerciseRecord;
+  note?: string;
+  defaultTrackedPrs?: TrackedPrSlotSpec[];
+  targetSetsCount?: number;
+  targetSpec?: RoutineExerciseTargetSlot | null;
+  blockExerciseTargets?: Array<{
+    exerciseId: number;
+    exerciseName: string;
+    slot: RoutineExerciseTargetSlot;
+  }>;
+}
+
+function sameRoutineSlotOption(
+  a: { itemType: "COMPLEX" | "EXERCISE"; id: number; name: string },
+  b: { itemType: "COMPLEX" | "EXERCISE"; id: number; name: string }
+): boolean {
+  if (a.itemType !== b.itemType) return false;
+  const cleanA = a.name.trim().toLowerCase();
+  const cleanB = b.name.trim().toLowerCase();
+  if (cleanA && cleanB) return cleanA === cleanB;
+  return a.id > 0 && b.id > 0 && a.id === b.id;
+}
+
+function resolveEffectiveExerciseAlternativeTargetRecord(
+  primary: {
+    itemType: "COMPLEX" | "EXERCISE";
+    setsCount: number | null;
+    targetSpec: RoutineExerciseTargetSlot | null;
+  },
+  alt: {
+    itemType: "COMPLEX" | "EXERCISE";
+    exerciseId: number | null;
+    exerciseName: string | null;
+    setsCount: number | null;
+    targetSpec: RoutineExerciseTargetSlot | null;
+  },
+  exercisesById: Map<number, ExerciseRecord>,
+  exercisesByLowerName: Map<string, ExerciseRecord>
+): {
+  effectiveSetsCount: number | null;
+  effectiveTargetSpec: RoutineExerciseTargetSlot | null;
+  inheritsPrimaryTarget: boolean;
+} {
+  if (alt.itemType !== "EXERCISE") {
+    return {
+      effectiveSetsCount: alt.setsCount,
+      effectiveTargetSpec: null,
+      inheritsPrimaryTarget: false,
+    };
+  }
+  if (alt.targetSpec !== null && alt.setsCount !== null) {
+    return {
+      effectiveSetsCount: alt.setsCount,
+      effectiveTargetSpec: alt.targetSpec,
+      inheritsPrimaryTarget: false,
+    };
+  }
+  if (primary.itemType === "EXERCISE" && primary.targetSpec !== null && primary.setsCount !== null) {
+    const altEx =
+      (alt.exerciseId ? exercisesById.get(alt.exerciseId) : undefined) ??
+      (alt.exerciseName ? exercisesByLowerName.get(alt.exerciseName.trim().toLowerCase()) : undefined);
+    const altMetric = altEx ? inferRoutineTargetMetricFromLibraryMetric(altEx.metricType) : null;
+    if (altMetric === null || altMetric === primary.targetSpec.metric) {
+      return {
+        effectiveSetsCount: primary.setsCount,
+        effectiveTargetSpec: primary.targetSpec,
+        inheritsPrimaryTarget: true,
+      };
+    }
+  }
+  return {
+    effectiveSetsCount: null,
+    effectiveTargetSpec: null,
+    inheritsPrimaryTarget: false,
+  };
+}
+
+function toEncodedAlternativeFromDraft(
+  alt: ResolvedDailyRoutineAlternativeDraft,
+  exercisesByLowerName?: Map<string, ExerciseRecord>
+): EncodedDailyRoutineAlternative {
+  if (alt.itemType === "BLOCK") {
+    const blk = alt.resolvedBlock!;
+    return {
+      itemType: "BLOCK",
+      blockId: blk.routine.id,
+      blockTitle: blk.routine.name,
+      setsCount: alt.targetSetsCount ?? null,
+      exerciseTargets: (alt.blockExerciseTargets ?? []).map((t) => ({
+        exerciseId: t.exerciseId,
+        exerciseName: t.exerciseName,
+        slot: t.slot,
+      })),
+    };
+  }
+  const ex = alt.resolvedExercise!;
+  return {
+    itemType: "EXERCISE",
+    exerciseId: ex.id,
+    exerciseName: ex.name,
+    note: alt.note ?? "",
+    defaultTrackedPrs: (alt.defaultTrackedPrs ?? []).map((p) => ({
+      movementId: exercisesByLowerName?.get(p.movementName.trim().toLowerCase())?.id ?? ex.id,
+      movementName: p.movementName,
+      rmReps: p.rmReps,
+    })),
+    setsCount: alt.targetSetsCount ?? null,
+    targetSpec: alt.targetSpec ?? null,
+  };
 }
 
 function isStandaloneExerciseBlockRecord(
@@ -5265,6 +5412,199 @@ export class WorkoutDomainService {
     const items: DailyRoutineItemRecord[] = [];
     let missingBlockCount = 0;
 
+    const resolveRawAlternativesForSlot = (
+      notes: string | undefined,
+      primaryOption: { itemType: "COMPLEX" | "EXERCISE"; id: number; name: string },
+      primaryTargets: {
+        itemType: "COMPLEX" | "EXERCISE";
+        setsCount: number | null;
+        targetSpec: RoutineExerciseTargetSlot | null;
+      }
+    ): DailyRoutineAlternativeRecord[] => {
+      const rawAlts = decodeDailyRoutineAlternativesHeader(notes);
+      if (rawAlts.length === 0) return [];
+      const kept: DailyRoutineAlternativeRecord[] = [];
+      for (const rawAlt of rawAlts) {
+        if (rawAlt.itemType === "BLOCK") {
+          const matchedById =
+            rawAlt.refId > 0 ? availableBlocksById.get(rawAlt.refId) : undefined;
+          const resolvedBlock =
+            matchedById &&
+            (!rawAlt.refName ||
+              matchedById.title.trim().toLowerCase() === rawAlt.refName.toLowerCase())
+              ? matchedById
+              : (rawAlt.refName
+                  ? availableBlocksByLowerTitle.get(rawAlt.refName.toLowerCase())
+                  : undefined) ?? matchedById;
+          if (!resolvedBlock) {
+            missingBlockCount += 1;
+            continue;
+          }
+          const exerciseTargets: DailyRoutineBlockExerciseTargetRecord[] = [];
+          if (rawAlt.targetSetsCount !== null && rawAlt.exerciseTargets.length > 0) {
+            rawAlt.exerciseTargets.forEach((et, etIdx) => {
+              const abEx =
+                (et.exerciseName
+                  ? resolvedBlock.exercises.find(
+                      (e) => e.name.trim().toLowerCase() === et.exerciseName.toLowerCase()
+                    )
+                  : undefined) ??
+                (et.exerciseId > 0
+                  ? resolvedBlock.exercises.find((e) => e.id === et.exerciseId)
+                  : undefined) ??
+                resolvedBlock.exercises[etIdx];
+              const finalId = abEx?.id ?? (et.exerciseId > 0 ? et.exerciseId : null);
+              const finalName =
+                abEx?.name ??
+                (et.exerciseName || (finalId ? exercisesById.get(finalId)?.name : undefined)) ??
+                `Exercise ${etIdx + 1}`;
+              exerciseTargets.push({
+                exerciseId: finalId,
+                exerciseName: finalName,
+                target: et.spec,
+              });
+            });
+          }
+          const candidateKey = {
+            itemType: "COMPLEX" as const,
+            id: resolvedBlock.id,
+            name: resolvedBlock.title,
+          };
+          if (sameRoutineSlotOption(primaryOption, candidateKey)) continue;
+          if (
+            kept.some((prev) =>
+              sameRoutineSlotOption(
+                {
+                  itemType: prev.itemType,
+                  id:
+                    prev.itemType === "COMPLEX"
+                      ? prev.complexId ?? 0
+                      : prev.exerciseId ?? 0,
+                  name:
+                    prev.itemType === "COMPLEX"
+                      ? prev.complexTitle ?? ""
+                      : prev.exerciseName ?? "",
+                },
+                candidateKey
+              )
+            )
+          ) {
+            continue;
+          }
+          const setsCount =
+            exerciseTargets.length > 0 ? (rawAlt.targetSetsCount ?? 4) : null;
+          kept.push({
+            itemType: "COMPLEX",
+            complexId: resolvedBlock.id,
+            complexTitle: resolvedBlock.title,
+            blockId: resolvedBlock.id,
+            blockTitle: resolvedBlock.title,
+            instructions: resolvedBlock.instructions,
+            exerciseId: null,
+            exerciseName: null,
+            note: "",
+            defaultTrackedPrs: resolvedBlock.trackedPrs,
+            setsCount,
+            targetSpec: null,
+            effectiveSetsCount: setsCount,
+            effectiveTargetSpec: null,
+            inheritsPrimaryTarget: false,
+            exerciseTargets,
+            missingBlock: false,
+          });
+        } else {
+          const matchedById =
+            rawAlt.refId > 0 ? exercisesById.get(rawAlt.refId) : undefined;
+          const resolvedEx =
+            matchedById &&
+            (!rawAlt.refName ||
+              matchedById.name.trim().toLowerCase() === rawAlt.refName.toLowerCase())
+              ? matchedById
+              : (rawAlt.refName
+                  ? exercisesByLowerName.get(rawAlt.refName.toLowerCase())
+                  : undefined) ?? matchedById;
+          const finalExId = resolvedEx?.id ?? (rawAlt.refId > 0 ? rawAlt.refId : null);
+          const finalExName = resolvedEx?.name ?? (rawAlt.refName || "Exercise");
+          const candidateKey = {
+            itemType: "EXERCISE" as const,
+            id: finalExId ?? 0,
+            name: finalExName,
+          };
+          if (sameRoutineSlotOption(primaryOption, candidateKey)) continue;
+          if (
+            kept.some((prev) =>
+              sameRoutineSlotOption(
+                {
+                  itemType: prev.itemType,
+                  id:
+                    prev.itemType === "COMPLEX"
+                      ? prev.complexId ?? 0
+                      : prev.exerciseId ?? 0,
+                  name:
+                    prev.itemType === "COMPLEX"
+                      ? prev.complexTitle ?? ""
+                      : prev.exerciseName ?? "",
+                },
+                candidateKey
+              )
+            )
+          ) {
+            continue;
+          }
+          const resolvedPrs = normalizeTrackedPrSlotsSpec(
+            rawAlt.defaultTrackedPrs.map((slot) => ({
+              movementName: slot.movementName,
+              rmReps: slot.rmReps,
+            }))
+          ).map((slot) => {
+            const matched = exercisesByLowerName.get(
+              slot.movementName.trim().toLowerCase()
+            );
+            return {
+              movementId: matched?.id ?? finalExId ?? 0,
+              movementName: matched?.name ?? slot.movementName,
+              rmReps: slot.rmReps,
+            };
+          });
+          const explicitSetsCount = rawAlt.targetSpec
+            ? (rawAlt.targetSetsCount ?? 4)
+            : null;
+          const eff = resolveEffectiveExerciseAlternativeTargetRecord(
+            primaryTargets,
+            {
+              itemType: "EXERCISE",
+              exerciseId: finalExId,
+              exerciseName: finalExName,
+              setsCount: explicitSetsCount,
+              targetSpec: rawAlt.targetSpec,
+            },
+            exercisesById,
+            exercisesByLowerName
+          );
+          kept.push({
+            itemType: "EXERCISE",
+            complexId: null,
+            complexTitle: null,
+            blockId: null,
+            blockTitle: null,
+            instructions: null,
+            exerciseId: finalExId,
+            exerciseName: finalExName,
+            note: rawAlt.note,
+            defaultTrackedPrs: resolvedPrs,
+            setsCount: explicitSetsCount,
+            targetSpec: rawAlt.targetSpec,
+            effectiveSetsCount: eff.effectiveSetsCount,
+            effectiveTargetSpec: eff.effectiveTargetSpec,
+            inheritsPrimaryTarget: eff.inheritsPrimaryTarget,
+            exerciseTargets: [],
+            missingBlock: false,
+          });
+        }
+      }
+      return kept;
+    };
+
     for (let idx = 0; idx < sortedBlocks.length; idx++) {
       const rb = sortedBlocks[idx];
       const decoded = decodeDailyRoutineItemHeader(rb.notes);
@@ -5313,6 +5653,12 @@ export class WorkoutDomainService {
               });
             });
           }
+          const primarySetsCount = exerciseTargets.length > 0 ? rbSetsCount : null;
+          const alternatives = resolveRawAlternativesForSlot(
+            rb.notes,
+            { itemType: "COMPLEX", id: resolvedBlock.id, name: resolvedBlock.title },
+            { itemType: "COMPLEX", setsCount: primarySetsCount, targetSpec: null }
+          );
           items.push({
             itemType: "COMPLEX",
             position: idx,
@@ -5325,9 +5671,10 @@ export class WorkoutDomainService {
             exerciseName: null,
             note: "",
             defaultTrackedPrs: resolvedBlock.trackedPrs,
-            setsCount: exerciseTargets.length > 0 ? rbSetsCount : null,
+            setsCount: primarySetsCount,
             targetSpec: null,
             exerciseTargets,
+            alternatives,
             missingBlock: false,
           });
         } else {
@@ -5355,6 +5702,14 @@ export class WorkoutDomainService {
           };
         });
         const targetSpec = headerSlots && headerSlots.length > 0 ? headerSlots[0] : null;
+        const finalExId = resolvedEx?.id ?? (refId > 0 ? refId : null);
+        const finalExName = resolvedEx?.name ?? (refName || "Exercise");
+        const primarySetsCount = targetSpec ? rbSetsCount : null;
+        const alternatives = resolveRawAlternativesForSlot(
+          rb.notes,
+          { itemType: "EXERCISE", id: finalExId ?? 0, name: finalExName },
+          { itemType: "EXERCISE", setsCount: primarySetsCount, targetSpec }
+        );
         items.push({
           itemType: "EXERCISE",
           position: idx,
@@ -5363,13 +5718,14 @@ export class WorkoutDomainService {
           blockId: null,
           blockTitle: null,
           instructions: null,
-          exerciseId: resolvedEx?.id ?? (refId > 0 ? refId : null),
-          exerciseName: resolvedEx?.name ?? (refName || "Exercise"),
+          exerciseId: finalExId,
+          exerciseName: finalExName,
           note: cleanNote,
           defaultTrackedPrs: decodedPrs,
-          setsCount: targetSpec ? rbSetsCount : null,
+          setsCount: primarySetsCount,
           targetSpec,
           exerciseTargets: [],
+          alternatives,
           missingBlock: false,
         });
       }
@@ -5383,12 +5739,18 @@ export class WorkoutDomainService {
     );
 
     const dedupPrSpecs = normalizeTrackedPrSlotsSpec(
-      items.flatMap((it) =>
-        it.defaultTrackedPrs.map((s) => ({
+      items.flatMap((it) => [
+        ...it.defaultTrackedPrs.map((s) => ({
           movementName: s.movementName,
           rmReps: s.rmReps,
-        }))
-      )
+        })),
+        ...it.alternatives.flatMap((alt) =>
+          alt.defaultTrackedPrs.map((s) => ({
+            movementName: s.movementName,
+            rmReps: s.rmReps,
+          }))
+        ),
+      ])
     );
 
     const complexCount = items.filter((i) => i.itemType === "COMPLEX").length;
@@ -5480,7 +5842,13 @@ export class WorkoutDomainService {
             (it) =>
               (it.complexTitle ?? it.blockTitle ?? "").toLowerCase().includes(q) ||
               (it.exerciseName ?? "").toLowerCase().includes(q) ||
-              it.note.toLowerCase().includes(q)
+              it.note.toLowerCase().includes(q) ||
+              it.alternatives.some(
+                (alt) =>
+                  (alt.complexTitle ?? alt.blockTitle ?? "").toLowerCase().includes(q) ||
+                  (alt.exerciseName ?? "").toLowerCase().includes(q) ||
+                  alt.note.toLowerCase().includes(q)
+              )
           )
       );
     }
@@ -5491,25 +5859,286 @@ export class WorkoutDomainService {
     return list;
   }
 
+  private collectDailyRoutineExerciseReqs(
+    raw: UpsertDailyRoutineAlternativeInput,
+    exerciseReqs: Array<{ name: string; metricType?: string; tracksRepMax?: boolean }>,
+    labelContext: string
+  ): void {
+    if (raw.item_type === "EXERCISE") {
+      const cleanEx = (raw.exercise_name ?? "").trim();
+      if (!cleanEx) {
+        throw new Error(`Each ${labelContext} with item_type='EXERCISE' must specify exercise_name.`);
+      }
+      exerciseReqs.push({
+        name: cleanEx,
+        metricType: raw.target_metric
+          ? inferLibraryMetricTypeFromRoutineTarget(raw.target_metric)
+          : "WEIGHT",
+        tracksRepMax: !raw.target_metric || raw.target_metric === "REPS",
+      });
+      for (const pr of raw.default_tracked_prs ?? []) {
+        const mvName = (pr.movement_name ?? pr.movementName ?? "").trim();
+        if (mvName) {
+          exerciseReqs.push({
+            name: mvName,
+            metricType: "WEIGHT",
+            tracksRepMax: true,
+          });
+        }
+      }
+    } else {
+      for (const bt of raw.exercise_targets ?? []) {
+        const btName = (bt.exercise_name ?? "").trim();
+        if (btName) {
+          exerciseReqs.push({
+            name: btName,
+            metricType: inferLibraryMetricTypeFromRoutineTarget(bt.target_metric),
+            tracksRepMax: bt.target_metric === "REPS",
+          });
+        }
+      }
+    }
+  }
+
+  private resolveDailyRoutineOptionDraftInTx(
+    raw: UpsertDailyRoutineAlternativeInput,
+    exerciseMap: Map<string, ExerciseRecord>,
+    exercisesById: Map<number, ExerciseRecord>,
+    exercisesByLowerName: Map<string, ExerciseRecord>,
+    activeAvailableRoutines: RoutineWithBlocksRecord[]
+  ): ResolvedDailyRoutineAlternativeDraft {
+    const normalizedType = raw.item_type === "EXERCISE" ? "EXERCISE" : "BLOCK";
+    if (normalizedType === "BLOCK") {
+      const resolvedRefId = raw.complex_id ?? raw.block_id;
+      const resolvedRefTitle = (raw.complex_title ?? raw.block_title ?? "").trim();
+      const matchedBlock =
+        resolvedRefId !== undefined
+          ? activeAvailableRoutines.find((r) => r.routine.id === resolvedRefId)
+          : resolvedRefTitle
+            ? activeAvailableRoutines.find(
+                (r) =>
+                  r.routine.name.trim().toLowerCase() ===
+                  resolvedRefTitle.toLowerCase()
+              )
+            : undefined;
+      if (!matchedBlock) {
+        throw new Error(
+          `Referenced Complex not found (${resolvedRefId ?? (resolvedRefTitle || "unspecified")}).`
+        );
+      }
+
+      let targetSetsCount: number | undefined;
+      let blockExerciseTargets:
+        | Array<{
+            exerciseId: number;
+            exerciseName: string;
+            slot: RoutineExerciseTargetSlot;
+          }>
+        | undefined;
+
+      const decodedAb = this.buildAvailableBlockRecord(
+        matchedBlock,
+        exercisesById,
+        exercisesByLowerName,
+        [],
+        false
+      );
+      const rawTargets = raw.exercise_targets ?? [];
+      if (rawTargets.length > 0 || raw.sets_count !== undefined) {
+        targetSetsCount = Math.max(1, Math.min(100, Math.trunc(raw.sets_count ?? 4)));
+        if (rawTargets.length > 0) {
+          const validatedByLower = new Map<
+            string,
+            { exerciseId: number; exerciseName: string; slot: RoutineExerciseTargetSlot }
+          >();
+          for (const bt of rawTargets) {
+            const btName = bt.exercise_name.trim();
+            const resolvedBtEx =
+              exerciseMap.get(btName.toLowerCase()) ??
+              exercisesByLowerName.get(btName.toLowerCase());
+            const slot = this.parseAndValidateTargetSlot(
+              bt,
+              targetSetsCount,
+              `${matchedBlock.routine.name} · ${btName}`
+            );
+            validatedByLower.set(btName.toLowerCase(), {
+              exerciseId: resolvedBtEx?.id ?? 0,
+              exerciseName: resolvedBtEx?.name ?? btName,
+              slot,
+            });
+          }
+
+          const orderedTargets: Array<{
+            exerciseId: number;
+            exerciseName: string;
+            slot: RoutineExerciseTargetSlot;
+          }> = [];
+          const consumedLower = new Set<string>();
+          for (const abEx of decodedAb.exercises) {
+            const lower = abEx.name.trim().toLowerCase();
+            const explicitTarget = validatedByLower.get(lower);
+            if (explicitTarget) {
+              orderedTargets.push({
+                exerciseId: abEx.id || explicitTarget.exerciseId,
+                exerciseName: abEx.name,
+                slot: explicitTarget.slot,
+              });
+              consumedLower.add(lower);
+            } else {
+              const defaultMetric = inferRoutineTargetMetricFromLibraryMetric(
+                abEx.metricType
+              );
+              const defaultVal = defaultFixedForRoutineMetric(defaultMetric);
+              orderedTargets.push({
+                exerciseId: abEx.id,
+                exerciseName: abEx.name,
+                slot: {
+                  metric: defaultMetric,
+                  mode: "FIXED",
+                  fixedValue: defaultVal,
+                  perSetValues: Array.from(
+                    { length: targetSetsCount },
+                    () => defaultVal
+                  ),
+                },
+              });
+            }
+          }
+          for (const [lower, val] of validatedByLower.entries()) {
+            if (!consumedLower.has(lower)) {
+              orderedTargets.push(val);
+            }
+          }
+          blockExerciseTargets = orderedTargets;
+        } else if (decodedAb.exercises.length > 0) {
+          blockExerciseTargets = decodedAb.exercises.map((abEx) => {
+            const metric = inferRoutineTargetMetricFromLibraryMetric(abEx.metricType);
+            const fixedVal = defaultFixedForRoutineMetric(metric);
+            return {
+              exerciseId: abEx.id,
+              exerciseName: abEx.name,
+              slot: {
+                metric,
+                mode: "FIXED",
+                fixedValue: fixedVal,
+                perSetValues: Array.from(
+                  { length: targetSetsCount! },
+                  () => fixedVal
+                ),
+              },
+            };
+          });
+        }
+      }
+
+      return {
+        itemType: "BLOCK",
+        resolvedBlock: matchedBlock,
+        targetSetsCount,
+        blockExerciseTargets,
+      };
+    }
+
+    const cleanName = (raw.exercise_name ?? "").trim();
+    const ex =
+      exerciseMap.get(cleanName.toLowerCase()) ??
+      exercisesByLowerName.get(cleanName.toLowerCase());
+    if (!ex) {
+      throw new Error(`Failed to resolve standalone exercise '${cleanName}'.`);
+    }
+    const normalizedPrs = normalizeTrackedPrSlotsSpec(
+      (raw.default_tracked_prs ?? []).map((s) => {
+        const mv = (s.movement_name ?? s.movementName ?? "").trim();
+        const reps = Number(s.rm_reps ?? s.rmReps ?? 1);
+        return {
+          movementName:
+            exerciseMap.get(mv.toLowerCase())?.name ?? mv,
+          rmReps: reps,
+        };
+      })
+    );
+
+    let targetSetsCount: number | undefined;
+    let targetSpec: RoutineExerciseTargetSlot | null = null;
+    const hasAnyTargetInput =
+      raw.sets_count !== undefined ||
+      raw.target_metric !== undefined ||
+      raw.target_mode !== undefined ||
+      raw.fixed_value !== undefined ||
+      raw.per_set_values !== undefined;
+    if (hasAnyTargetInput) {
+      targetSetsCount = Math.max(1, Math.min(100, Math.trunc(raw.sets_count ?? 4)));
+      const resolvedMetric =
+        raw.target_metric ??
+        inferRoutineTargetMetricFromLibraryMetric(ex.metricType);
+      targetSpec = this.parseAndValidateTargetSlot(
+        {
+          target_metric: resolvedMetric,
+          target_mode: raw.target_mode,
+          fixed_value: raw.fixed_value,
+          per_set_values: raw.per_set_values,
+        },
+        targetSetsCount,
+        ex.name
+      );
+    }
+
+    return {
+      itemType: "EXERCISE",
+      resolvedExercise: ex,
+      note: extractCleanRoutineNotes(raw.note ?? ""),
+      defaultTrackedPrs: normalizedPrs,
+      targetSetsCount,
+      targetSpec,
+    };
+  }
+
+  private deduplicateResolvedAlternatives(
+    primary: ResolvedDailyRoutineAlternativeDraft,
+    alts: ResolvedDailyRoutineAlternativeDraft[]
+  ): ResolvedDailyRoutineAlternativeDraft[] {
+    const keyOf = (d: ResolvedDailyRoutineAlternativeDraft) =>
+      d.itemType === "BLOCK"
+        ? {
+            itemType: "COMPLEX" as const,
+            id: d.resolvedBlock?.routine.id ?? 0,
+            name: d.resolvedBlock?.routine.name ?? "",
+          }
+        : {
+            itemType: "EXERCISE" as const,
+            id: d.resolvedExercise?.id ?? 0,
+            name: d.resolvedExercise?.name ?? "",
+          };
+    const pKey = keyOf(primary);
+    const kept: ResolvedDailyRoutineAlternativeDraft[] = [];
+    for (const alt of alts) {
+      const aKey = keyOf(alt);
+      if (sameRoutineSlotOption(pKey, aKey)) continue;
+      if (kept.some((prev) => sameRoutineSlotOption(keyOf(prev), aKey))) continue;
+      kept.push(alt);
+    }
+    return kept;
+  }
+
   private buildDailyRoutineStoredBlocksInTx(
     routineId: number,
-    items: Array<{
-      itemType: "BLOCK" | "EXERCISE";
-      resolvedBlock?: RoutineWithBlocksRecord;
-      resolvedExercise?: ExerciseRecord;
-      note?: string;
-      defaultTrackedPrs?: TrackedPrSlotSpec[];
-      targetSetsCount?: number;
-      targetSpec?: RoutineExerciseTargetSlot | null;
-      blockExerciseTargets?: Array<{
-        exerciseId: number;
-        exerciseName: string;
-        slot: RoutineExerciseTargetSlot;
-      }>;
-    }>,
-    nextBlockIdFn: () => number
+    items: Array<
+      ResolvedDailyRoutineAlternativeDraft & {
+        alternatives?: ResolvedDailyRoutineAlternativeDraft[];
+      }
+    >,
+    nextBlockIdFn: () => number,
+    exercisesByLowerName?: Map<string, ExerciseRecord>
   ): RoutineBlockRecord[] {
     return items.map((item, idx) => {
+      const dedupedAlts = this.deduplicateResolvedAlternatives(
+        item,
+        item.alternatives ?? []
+      );
+      const altsHeader = encodeDailyRoutineAlternativesHeader(
+        dedupedAlts.map((alt) => toEncodedAlternativeFromDraft(alt, exercisesByLowerName))
+      );
+
       if (item.itemType === "BLOCK") {
         const blk = item.resolvedBlock!;
         const blkExIds = Array.from(
@@ -5535,6 +6164,9 @@ export class WorkoutDomainService {
               .map((t) => t.exerciseId)
               .filter((id) => id > 0)
               .join(",") || blkExIds.join(",");
+          const fullNotes = [rbHeader, drHeader, altsHeader]
+            .filter((part) => part.length > 0)
+            .join("\n");
           return {
             id: nextBlockIdFn(),
             routineId,
@@ -5546,11 +6178,14 @@ export class WorkoutDomainService {
             targetRepsScheme: summary,
             exerciseIdsCsv: targetCsv,
             exerciseNamesCsv: "",
-            notes: rbHeader ? `${rbHeader}\n${drHeader}` : drHeader,
+            notes: fullNotes,
             section: "",
             subBlock: blk.routine.name,
           };
         }
+        const fullNotes = [drHeader, altsHeader]
+          .filter((part) => part.length > 0)
+          .join("\n");
         return {
           id: nextBlockIdFn(),
           routineId,
@@ -5562,7 +6197,7 @@ export class WorkoutDomainService {
           targetRepsScheme: "",
           exerciseIdsCsv: blkExIds.join(","),
           exerciseNamesCsv: "",
-          notes: drHeader,
+          notes: fullNotes,
           section: "",
           subBlock: blk.routine.name,
         };
@@ -5578,7 +6213,7 @@ export class WorkoutDomainService {
         const setsCount = Math.max(1, Math.trunc(item.targetSetsCount ?? 4));
         const rbHeader = encodeRoutineBlockTargets("", [item.targetSpec], setsCount);
         const summary = formatRoutineBlockTargetSummary([item.targetSpec], setsCount);
-        const fullNotes = [rbHeader, drHeader, noteAndPrs]
+        const fullNotes = [rbHeader, drHeader, altsHeader, noteAndPrs]
           .filter((part) => part.length > 0)
           .join("\n");
         return {
@@ -5597,7 +6232,9 @@ export class WorkoutDomainService {
           subBlock: "",
         };
       }
-      const fullNotes = noteAndPrs ? `${drHeader}\n${noteAndPrs}` : drHeader;
+      const fullNotes = [drHeader, altsHeader, noteAndPrs]
+        .filter((part) => part.length > 0)
+        .join("\n");
       return {
         id: nextBlockIdFn(),
         routineId,
@@ -5631,39 +6268,9 @@ export class WorkoutDomainService {
     return this.runWithUserMutationLock(ctx, ["exercises", "routines"], async (tx) => {
       const exerciseReqs: Array<{ name: string; metricType?: string; tracksRepMax?: boolean }> = [];
       for (const item of input.items) {
-        if (item.item_type === "EXERCISE") {
-          const cleanEx = (item.exercise_name ?? "").trim();
-          if (!cleanEx) {
-            throw new Error("Each item with item_type='EXERCISE' must specify exercise_name.");
-          }
-          exerciseReqs.push({
-            name: cleanEx,
-            metricType: item.target_metric
-              ? inferLibraryMetricTypeFromRoutineTarget(item.target_metric)
-              : "WEIGHT",
-            tracksRepMax: !item.target_metric || item.target_metric === "REPS",
-          });
-          for (const pr of item.default_tracked_prs ?? []) {
-            const mvName = (pr.movement_name ?? pr.movementName ?? "").trim();
-            if (mvName) {
-              exerciseReqs.push({
-                name: mvName,
-                metricType: "WEIGHT",
-                tracksRepMax: true,
-              });
-            }
-          }
-        } else {
-          for (const bt of item.exercise_targets ?? []) {
-            const btName = (bt.exercise_name ?? "").trim();
-            if (btName) {
-              exerciseReqs.push({
-                name: btName,
-                metricType: inferLibraryMetricTypeFromRoutineTarget(bt.target_metric),
-                tracksRepMax: bt.target_metric === "REPS",
-              });
-            }
-          }
+        this.collectDailyRoutineExerciseReqs(item, exerciseReqs, "item");
+        for (const alt of item.alternatives ?? []) {
+          this.collectDailyRoutineExerciseReqs(alt, exerciseReqs, "alternative");
         }
       }
 
@@ -5683,206 +6290,33 @@ export class WorkoutDomainService {
           !isDailyRoutineFormat(r.routine?.defaultFormat)
       );
 
-      const resolvedItems: Array<{
-        itemType: "BLOCK" | "EXERCISE";
-        resolvedBlock?: RoutineWithBlocksRecord;
-        resolvedExercise?: ExerciseRecord;
-        note?: string;
-        defaultTrackedPrs?: TrackedPrSlotSpec[];
-        targetSetsCount?: number;
-        targetSpec?: RoutineExerciseTargetSlot | null;
-        blockExerciseTargets?: Array<{
-          exerciseId: number;
-          exerciseName: string;
-          slot: RoutineExerciseTargetSlot;
-        }>;
-      }> = [];
+      const resolvedItems: Array<
+        ResolvedDailyRoutineAlternativeDraft & {
+          alternatives: ResolvedDailyRoutineAlternativeDraft[];
+        }
+      > = [];
 
       for (const item of input.items) {
-        const normalizedType = item.item_type === "EXERCISE" ? "EXERCISE" : "BLOCK";
-        if (normalizedType === "BLOCK") {
-          const resolvedRefId = item.complex_id ?? item.block_id;
-          const resolvedRefTitle = (item.complex_title ?? item.block_title ?? "").trim();
-          const matchedBlock =
-            resolvedRefId !== undefined
-              ? activeAvailableRoutines.find((r) => r.routine.id === resolvedRefId)
-              : resolvedRefTitle
-                ? activeAvailableRoutines.find(
-                    (r) =>
-                      r.routine.name.trim().toLowerCase() ===
-                      resolvedRefTitle.toLowerCase()
-                  )
-                : undefined;
-          if (!matchedBlock) {
-            throw new Error(
-              `Referenced Complex not found (${resolvedRefId ?? (resolvedRefTitle || "unspecified")}).`
-            );
-          }
-
-          let targetSetsCount: number | undefined;
-          let blockExerciseTargets:
-            | Array<{
-                exerciseId: number;
-                exerciseName: string;
-                slot: RoutineExerciseTargetSlot;
-              }>
-            | undefined;
-
-          const decodedAb = this.buildAvailableBlockRecord(
-            matchedBlock,
+        const primaryDraft = this.resolveDailyRoutineOptionDraftInTx(
+          item,
+          exerciseMap,
+          exercisesById,
+          exercisesByLowerName,
+          activeAvailableRoutines
+        );
+        const resolvedAlts = (item.alternatives ?? []).map((alt) =>
+          this.resolveDailyRoutineOptionDraftInTx(
+            alt,
+            exerciseMap,
             exercisesById,
             exercisesByLowerName,
-            [],
-            false
-          );
-          const rawTargets = item.exercise_targets ?? [];
-          if (rawTargets.length > 0 || item.sets_count !== undefined) {
-            targetSetsCount = Math.max(1, Math.min(100, Math.trunc(item.sets_count ?? 4)));
-            if (rawTargets.length > 0) {
-              const validatedByLower = new Map<
-                string,
-                { exerciseId: number; exerciseName: string; slot: RoutineExerciseTargetSlot }
-              >();
-              for (const bt of rawTargets) {
-                const btName = bt.exercise_name.trim();
-                const resolvedBtEx =
-                  exerciseMap.get(btName.toLowerCase()) ??
-                  exercisesByLowerName.get(btName.toLowerCase());
-                const slot = this.parseAndValidateTargetSlot(
-                  bt,
-                  targetSetsCount,
-                  `${matchedBlock.routine.name} · ${btName}`
-                );
-                validatedByLower.set(btName.toLowerCase(), {
-                  exerciseId: resolvedBtEx?.id ?? 0,
-                  exerciseName: resolvedBtEx?.name ?? btName,
-                  slot,
-                });
-              }
-
-              const orderedTargets: Array<{
-                exerciseId: number;
-                exerciseName: string;
-                slot: RoutineExerciseTargetSlot;
-              }> = [];
-              const consumedLower = new Set<string>();
-              for (const abEx of decodedAb.exercises) {
-                const lower = abEx.name.trim().toLowerCase();
-                const explicitTarget = validatedByLower.get(lower);
-                if (explicitTarget) {
-                  orderedTargets.push({
-                    exerciseId: abEx.id || explicitTarget.exerciseId,
-                    exerciseName: abEx.name,
-                    slot: explicitTarget.slot,
-                  });
-                  consumedLower.add(lower);
-                } else {
-                  const defaultMetric = inferRoutineTargetMetricFromLibraryMetric(
-                    abEx.metricType
-                  );
-                  const defaultVal = defaultFixedForRoutineMetric(defaultMetric);
-                  orderedTargets.push({
-                    exerciseId: abEx.id,
-                    exerciseName: abEx.name,
-                    slot: {
-                      metric: defaultMetric,
-                      mode: "FIXED",
-                      fixedValue: defaultVal,
-                      perSetValues: Array.from(
-                        { length: targetSetsCount },
-                        () => defaultVal
-                      ),
-                    },
-                  });
-                }
-              }
-              for (const [lower, val] of validatedByLower.entries()) {
-                if (!consumedLower.has(lower)) {
-                  orderedTargets.push(val);
-                }
-              }
-              blockExerciseTargets = orderedTargets;
-            } else if (decodedAb.exercises.length > 0) {
-              blockExerciseTargets = decodedAb.exercises.map((abEx) => {
-                const metric = inferRoutineTargetMetricFromLibraryMetric(abEx.metricType);
-                const fixedVal = defaultFixedForRoutineMetric(metric);
-                return {
-                  exerciseId: abEx.id,
-                  exerciseName: abEx.name,
-                  slot: {
-                    metric,
-                    mode: "FIXED",
-                    fixedValue: fixedVal,
-                    perSetValues: Array.from(
-                      { length: targetSetsCount! },
-                      () => fixedVal
-                    ),
-                  },
-                };
-              });
-            }
-          }
-
-          resolvedItems.push({
-            itemType: "BLOCK",
-            resolvedBlock: matchedBlock,
-            targetSetsCount,
-            blockExerciseTargets,
-          });
-        } else {
-          const cleanName = (item.exercise_name ?? "").trim();
-          const ex =
-            exerciseMap.get(cleanName.toLowerCase()) ??
-            exercisesByLowerName.get(cleanName.toLowerCase());
-          if (!ex) {
-            throw new Error(`Failed to resolve standalone exercise '${cleanName}'.`);
-          }
-          const normalizedPrs = normalizeTrackedPrSlotsSpec(
-            (item.default_tracked_prs ?? []).map((s) => {
-              const mv = (s.movement_name ?? s.movementName ?? "").trim();
-              const reps = Number(s.rm_reps ?? s.rmReps ?? 1);
-              return {
-                movementName:
-                  exerciseMap.get(mv.toLowerCase())?.name ?? mv,
-                rmReps: reps,
-              };
-            })
-          );
-
-          let targetSetsCount: number | undefined;
-          let targetSpec: RoutineExerciseTargetSlot | null = null;
-          const hasAnyTargetInput =
-            item.sets_count !== undefined ||
-            item.target_metric !== undefined ||
-            item.target_mode !== undefined ||
-            item.fixed_value !== undefined ||
-            item.per_set_values !== undefined;
-          if (hasAnyTargetInput) {
-            targetSetsCount = Math.max(1, Math.min(100, Math.trunc(item.sets_count ?? 4)));
-            const resolvedMetric =
-              item.target_metric ??
-              inferRoutineTargetMetricFromLibraryMetric(ex.metricType);
-            targetSpec = this.parseAndValidateTargetSlot(
-              {
-                target_metric: resolvedMetric,
-                target_mode: item.target_mode,
-                fixed_value: item.fixed_value,
-                per_set_values: item.per_set_values,
-              },
-              targetSetsCount,
-              ex.name
-            );
-          }
-
-          resolvedItems.push({
-            itemType: "EXERCISE",
-            resolvedExercise: ex,
-            note: extractCleanRoutineNotes(item.note ?? ""),
-            defaultTrackedPrs: normalizedPrs,
-            targetSetsCount,
-            targetSpec,
-          });
-        }
+            activeAvailableRoutines
+          )
+        );
+        resolvedItems.push({
+          ...primaryDraft,
+          alternatives: this.deduplicateResolvedAlternatives(primaryDraft, resolvedAlts),
+        });
       }
 
       const existingIdx =
@@ -5919,7 +6353,8 @@ export class WorkoutDomainService {
       const storedBlocks = this.buildDailyRoutineStoredBlocksInTx(
         routineId,
         resolvedItems,
-        () => ++maxRoutineBlockId
+        () => ++maxRoutineBlockId,
+        exercisesByLowerName
       );
 
       const now = Date.now();
@@ -6181,23 +6616,168 @@ export class WorkoutDomainService {
           targetBlockId: number;
           sourceBlockTitle: string;
         }> = [];
-        const templateItemsForUpdate: Array<{
-          itemType: "BLOCK" | "EXERCISE";
-          resolvedBlock?: RoutineWithBlocksRecord;
-          resolvedExercise?: ExerciseRecord;
-          note?: string;
-          defaultTrackedPrs?: TrackedPrSlotSpec[];
-          targetSetsCount?: number;
-          targetSpec?: RoutineExerciseTargetSlot | null;
-          blockExerciseTargets?: Array<{
-            exerciseId: number;
-            exerciseName: string;
-            slot: RoutineExerciseTargetSlot;
-          }>;
-        }> = [];
+        type TemplateItemDraft = ResolvedDailyRoutineAlternativeDraft & {
+          alternatives: ResolvedDailyRoutineAlternativeDraft[];
+          sourceSlotIdx?: number;
+        };
+        const templateItemsForUpdate: TemplateItemDraft[] = [];
+        const claimedPriorSlotIndices = new Set<number>();
+        const pendingAltAdditionsByBlockPos = new Map<
+          number,
+          ResolvedDailyRoutineAlternativeDraft[]
+        >();
+        const sortedMatchedDrBlocks = matchedDr
+          ? [...(matchedDr.blocks ?? [])].sort((a, b) => a.position - b.position)
+          : [];
+
+        const resolvePriorAlternativesDrafts = (
+          priorItem: DailyRoutineItemRecord | undefined
+        ): ResolvedDailyRoutineAlternativeDraft[] => {
+          if (!priorItem) return [];
+          const out: ResolvedDailyRoutineAlternativeDraft[] = [];
+          for (const alt of priorItem.alternatives) {
+            if (alt.itemType === "COMPLEX") {
+              const cid = alt.complexId ?? alt.blockId;
+              const ab =
+                (cid ? nonDailyRoutines.find((r) => r.routine.id === cid) : undefined) ??
+                (alt.complexTitle ?? alt.blockTitle
+                  ? nonDailyRoutines.find(
+                      (r) =>
+                        r.routine.name.trim().toLowerCase() ===
+                        (alt.complexTitle ?? alt.blockTitle ?? "").trim().toLowerCase()
+                    )
+                  : undefined);
+              if (ab) {
+                out.push({
+                  itemType: "BLOCK",
+                  resolvedBlock: ab,
+                  targetSetsCount: alt.setsCount ?? undefined,
+                  blockExerciseTargets:
+                    alt.exerciseTargets.length > 0
+                      ? alt.exerciseTargets.map((et) => ({
+                          exerciseId: et.exerciseId ?? 0,
+                          exerciseName: et.exerciseName,
+                          slot: et.target,
+                        }))
+                      : undefined,
+                });
+              }
+            } else {
+              const ex =
+                (alt.exerciseId ? exercisesById.get(alt.exerciseId) : undefined) ??
+                (alt.exerciseName
+                  ? exercisesByLowerName.get(alt.exerciseName.trim().toLowerCase())
+                  : undefined);
+              if (ex) {
+                out.push({
+                  itemType: "EXERCISE",
+                  resolvedExercise: ex,
+                  note: alt.note,
+                  defaultTrackedPrs: alt.defaultTrackedPrs.map((p) => ({
+                    movementName: p.movementName,
+                    rmReps: p.rmReps,
+                  })),
+                  targetSetsCount: alt.setsCount ?? undefined,
+                  targetSpec: alt.targetSpec,
+                });
+              }
+            }
+          }
+          return out;
+        };
+
+        const pushPriorSlotPrimaryForTemplate = (
+          slotPrimary: DailyRoutineItemRecord | undefined
+        ) => {
+          if (!slotPrimary) return;
+          const itemIdx = priorDailyRoutine
+            ? priorDailyRoutine.items.indexOf(slotPrimary)
+            : -1;
+          if (itemIdx >= 0) claimedPriorSlotIndices.add(itemIdx);
+          const slotIdx = slotPrimary.position;
+          if (templateItemsForUpdate.some((t) => t.sourceSlotIdx === slotIdx)) return;
+          if (slotPrimary.itemType === "COMPLEX") {
+            const cid = slotPrimary.complexId ?? slotPrimary.blockId;
+            const pAb = cid
+              ? nonDailyRoutines.find((r) => r.routine.id === cid)
+              : undefined;
+            if (pAb) {
+              templateItemsForUpdate.push({
+                itemType: "BLOCK",
+                resolvedBlock: pAb,
+                targetSetsCount: slotPrimary.setsCount ?? undefined,
+                blockExerciseTargets:
+                  slotPrimary.exerciseTargets.length > 0
+                    ? slotPrimary.exerciseTargets.map((et) => ({
+                        exerciseId: et.exerciseId ?? 0,
+                        exerciseName: et.exerciseName,
+                        slot: et.target,
+                      }))
+                    : undefined,
+                alternatives: resolvePriorAlternativesDrafts(slotPrimary),
+                sourceSlotIdx: slotIdx,
+              });
+            }
+          } else {
+            const pEx =
+              (slotPrimary.exerciseId
+                ? exercisesById.get(slotPrimary.exerciseId)
+                : undefined) ??
+              (slotPrimary.exerciseName
+                ? exercisesByLowerName.get(
+                    slotPrimary.exerciseName.trim().toLowerCase()
+                  )
+                : undefined);
+            if (pEx) {
+              templateItemsForUpdate.push({
+                itemType: "EXERCISE",
+                resolvedExercise: pEx,
+                note: slotPrimary.note,
+                defaultTrackedPrs: slotPrimary.defaultTrackedPrs.map((p) => ({
+                  movementName: p.movementName,
+                  rmReps: p.rmReps,
+                })),
+                targetSetsCount: slotPrimary.setsCount ?? undefined,
+                targetSpec: slotPrimary.targetSpec,
+                alternatives: resolvePriorAlternativesDrafts(slotPrimary),
+                sourceSlotIdx: slotIdx,
+              });
+            }
+          }
+        };
+
+        const resolveTargetBlockPosForSaveAsAlt = (slotPosRaw: number): number => {
+          if (!matchedDr || !priorDailyRoutine) {
+            throw new Error(
+              "save_as_alternative_for_position requires routine_id or routine_title matching an active Daily Routine."
+            );
+          }
+          const slotPos = Math.trunc(slotPosRaw);
+          const itemAtIdx = priorDailyRoutine.items[slotPos];
+          const itemAtPos = priorDailyRoutine.items.find((it) => it.position === slotPos);
+          const blockPos =
+            itemAtIdx?.position ??
+            itemAtPos?.position ??
+            (slotPos >= 0 && slotPos < sortedMatchedDrBlocks.length ? slotPos : -1);
+          if (blockPos < 0 || blockPos >= sortedMatchedDrBlocks.length) {
+            throw new Error(
+              `save_as_alternative_for_position (${slotPos}) is out of range for Daily Routine '${matchedDr.routine.name}'.`
+            );
+          }
+          return blockPos;
+        };
 
         for (const item of input.logged_items) {
           const normalizedType = item.item_type === "EXERCISE" ? "EXERCISE" : "BLOCK";
+          const hasSaveAsAltPos = item.save_as_alternative_for_position !== undefined;
+          const isOneOffAdHoc = item.is_ad_hoc === true && !hasSaveAsAltPos;
+          const itemBlockDrAttr = isOneOffAdHoc
+            ? { dailyRoutineId: null, dailyRoutineName: null }
+            : blockDrAttr;
+          const targetAltBlockPos = hasSaveAsAltPos
+            ? resolveTargetBlockPosForSaveAsAlt(item.save_as_alternative_for_position!)
+            : null;
+
           if (normalizedType === "BLOCK") {
             const resolvedRefId = item.complex_id ?? item.block_id;
             const cleanTitle = (item.complex_title ?? item.block_title ?? "").trim();
@@ -6210,6 +6790,11 @@ export class WorkoutDomainService {
                         r.routine.name.trim().toLowerCase() === cleanTitle.toLowerCase()
                     )
                   : undefined;
+            if (hasSaveAsAltPos && !matchedAb) {
+              throw new Error(
+                `save_as_alternative_for_position requires a resolved Complex (${resolvedRefId ?? (cleanTitle || "unspecified")}).`
+              );
+            }
             const decodedAb = matchedAb
               ? this.buildAvailableBlockRecord(
                   matchedAb,
@@ -6222,15 +6807,79 @@ export class WorkoutDomainService {
             const resolvedBlockTitle =
               matchedAb?.routine.name || cleanTitle || "Training Complex";
             const instructions = decodedAb?.instructions ?? "";
-            const priorBlockItem = matchedAb
-              ? priorDailyRoutine?.items.find(
-                  (pi) =>
-                    pi.itemType === "COMPLEX" &&
-                    ((pi.complexId ?? pi.blockId) === matchedAb.routine.id ||
-                      (pi.complexTitle ?? pi.blockTitle ?? "").trim().toLowerCase() ===
-                        matchedAb.routine.name.trim().toLowerCase())
-                )
-              : undefined;
+
+            const complexMatchesRecord = (c: {
+              itemType: string;
+              complexId: number | null;
+              blockId: number | null;
+              complexTitle: string | null;
+              blockTitle: string | null;
+            }): boolean => {
+              if (c.itemType !== "COMPLEX") return false;
+              if (matchedAb) {
+                if ((c.complexId ?? c.blockId) === matchedAb.routine.id) return true;
+                return (
+                  (c.complexTitle ?? c.blockTitle ?? "").trim().toLowerCase() ===
+                  matchedAb.routine.name.trim().toLowerCase()
+                );
+              }
+              return (
+                Boolean(cleanTitle) &&
+                (c.complexTitle ?? c.blockTitle ?? "").trim().toLowerCase() ===
+                  cleanTitle.toLowerCase()
+              );
+            };
+
+            let matchedPrimarySlotIdx = -1;
+            let matchedAltSlotIdx = -1;
+            let matchedAltRecord: DailyRoutineAlternativeRecord | undefined;
+            if (priorDailyRoutine && !isOneOffAdHoc && !hasSaveAsAltPos) {
+              matchedPrimarySlotIdx = priorDailyRoutine.items.findIndex(
+                (pi, idx) => !claimedPriorSlotIndices.has(idx) && complexMatchesRecord(pi)
+              );
+              if (matchedPrimarySlotIdx >= 0) {
+                claimedPriorSlotIndices.add(matchedPrimarySlotIdx);
+              } else {
+                for (let idx = 0; idx < priorDailyRoutine.items.length; idx++) {
+                  if (claimedPriorSlotIndices.has(idx)) continue;
+                  const alt = priorDailyRoutine.items[idx].alternatives.find((a) =>
+                    complexMatchesRecord(a)
+                  );
+                  if (alt) {
+                    matchedAltSlotIdx = idx;
+                    matchedAltRecord = alt;
+                    claimedPriorSlotIndices.add(idx);
+                    break;
+                  }
+                }
+                if (matchedAltSlotIdx < 0) {
+                  matchedPrimarySlotIdx = priorDailyRoutine.items.findIndex((pi) =>
+                    complexMatchesRecord(pi)
+                  );
+                  if (matchedPrimarySlotIdx < 0) {
+                    for (let idx = 0; idx < priorDailyRoutine.items.length; idx++) {
+                      const alt = priorDailyRoutine.items[idx].alternatives.find((a) =>
+                        complexMatchesRecord(a)
+                      );
+                      if (alt) {
+                        matchedAltSlotIdx = idx;
+                        matchedAltRecord = alt;
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            const priorBlockItem =
+              matchedPrimarySlotIdx >= 0 && priorDailyRoutine
+                ? priorDailyRoutine.items[matchedPrimarySlotIdx]
+                : undefined;
+            const activeBlockTargetsForExpand =
+              priorBlockItem?.exerciseTargets ??
+              matchedAltRecord?.exerciseTargets ??
+              [];
 
             const movementLogs: Array<{
               exerciseName: string;
@@ -6256,7 +6905,7 @@ export class WorkoutDomainService {
                     const fallbackNames =
                       orderedNames.length > 0 ? orderedNames : [resolvedBlockTitle];
                     const targetsByLowerName = new Map<string, RoutineExerciseTargetSlot>();
-                    for (const et of priorBlockItem?.exerciseTargets ?? []) {
+                    for (const et of activeBlockTargetsForExpand) {
                       if (et.exerciseName.trim()) {
                         targetsByLowerName.set(et.exerciseName.trim().toLowerCase(), et.target);
                       }
@@ -6379,26 +7028,45 @@ export class WorkoutDomainService {
                   exerciseIdsCsv: ex ? String(ex.id) : "",
                   exerciseNamesCsv: ex ? ex.name : mLog.exerciseName.trim(),
                   isCompleted: true,
-                  ...blockDrAttr,
+                  ...itemBlockDrAttr,
                 },
                 sets,
               });
             }
 
-            if (matchedAb) {
-              templateItemsForUpdate.push({
+            if (targetAltBlockPos !== null && matchedAb) {
+              const list = pendingAltAdditionsByBlockPos.get(targetAltBlockPos) ?? [];
+              list.push({
                 itemType: "BLOCK",
                 resolvedBlock: matchedAb,
-                targetSetsCount: priorBlockItem?.setsCount ?? undefined,
-                blockExerciseTargets:
-                  priorBlockItem && priorBlockItem.exerciseTargets.length > 0
-                    ? priorBlockItem.exerciseTargets.map((et) => ({
-                        exerciseId: et.exerciseId ?? 0,
-                        exerciseName: et.exerciseName,
-                        slot: et.target,
-                      }))
-                    : undefined,
               });
+              pendingAltAdditionsByBlockPos.set(targetAltBlockPos, list);
+              if (input.update_routine_template === true && priorDailyRoutine) {
+                const targetSlotPrimary =
+                  priorDailyRoutine.items.find((it) => it.position === targetAltBlockPos) ??
+                  priorDailyRoutine.items[targetAltBlockPos];
+                pushPriorSlotPrimaryForTemplate(targetSlotPrimary);
+              }
+            } else if (!isOneOffAdHoc) {
+              if (matchedAltSlotIdx >= 0 && priorDailyRoutine) {
+                pushPriorSlotPrimaryForTemplate(priorDailyRoutine.items[matchedAltSlotIdx]);
+              } else if (matchedAb) {
+                templateItemsForUpdate.push({
+                  itemType: "BLOCK",
+                  resolvedBlock: matchedAb,
+                  targetSetsCount: priorBlockItem?.setsCount ?? undefined,
+                  blockExerciseTargets:
+                    priorBlockItem && priorBlockItem.exerciseTargets.length > 0
+                      ? priorBlockItem.exerciseTargets.map((et) => ({
+                          exerciseId: et.exerciseId ?? 0,
+                          exerciseName: et.exerciseName,
+                          slot: et.target,
+                        }))
+                      : undefined,
+                  alternatives: resolvePriorAlternativesDrafts(priorBlockItem),
+                  sourceSlotIdx: priorBlockItem?.position,
+                });
+              }
             }
 
             for (const pr of item.achieved_prs ?? []) {
@@ -6463,7 +7131,7 @@ export class WorkoutDomainService {
                 exerciseIdsCsv: String(ex.id),
                 exerciseNamesCsv: ex.name,
                 isCompleted: true,
-                ...blockDrAttr,
+                ...itemBlockDrAttr,
               },
               sets,
             });
@@ -6478,27 +7146,92 @@ export class WorkoutDomainService {
                   rmReps: p.rm_reps,
                 }))
             );
-            const priorExItem = priorDailyRoutine?.items.find(
-              (pi) =>
-                pi.itemType === "EXERCISE" &&
-                (pi.exerciseId === ex.id ||
-                  (pi.exerciseName ?? "").trim().toLowerCase() ===
-                    ex.name.trim().toLowerCase())
-            );
-            templateItemsForUpdate.push({
-              itemType: "EXERCISE",
-              resolvedExercise: ex,
-              note: cleanNote,
-              defaultTrackedPrs:
-                itemPrSlots.length > 0
-                  ? itemPrSlots
-                  : (priorExItem?.defaultTrackedPrs ?? []).map((p) => ({
-                      movementName: p.movementName,
-                      rmReps: p.rmReps,
-                    })),
-              targetSetsCount: priorExItem?.setsCount ?? undefined,
-              targetSpec: priorExItem?.targetSpec ?? null,
-            });
+
+            const exMatchesRecord = (c: {
+              itemType: string;
+              exerciseId: number | null;
+              exerciseName: string | null;
+            }): boolean =>
+              c.itemType === "EXERCISE" &&
+              (c.exerciseId === ex.id ||
+                (c.exerciseName ?? "").trim().toLowerCase() ===
+                  ex.name.trim().toLowerCase());
+
+            let matchedPrimarySlotIdx = -1;
+            let matchedAltSlotIdx = -1;
+            if (priorDailyRoutine && !isOneOffAdHoc && !hasSaveAsAltPos) {
+              matchedPrimarySlotIdx = priorDailyRoutine.items.findIndex(
+                (pi, idx) => !claimedPriorSlotIndices.has(idx) && exMatchesRecord(pi)
+              );
+              if (matchedPrimarySlotIdx >= 0) {
+                claimedPriorSlotIndices.add(matchedPrimarySlotIdx);
+              } else {
+                for (let idx = 0; idx < priorDailyRoutine.items.length; idx++) {
+                  if (claimedPriorSlotIndices.has(idx)) continue;
+                  if (priorDailyRoutine.items[idx].alternatives.some((a) => exMatchesRecord(a))) {
+                    matchedAltSlotIdx = idx;
+                    claimedPriorSlotIndices.add(idx);
+                    break;
+                  }
+                }
+                if (matchedAltSlotIdx < 0) {
+                  matchedPrimarySlotIdx = priorDailyRoutine.items.findIndex((pi) =>
+                    exMatchesRecord(pi)
+                  );
+                  if (matchedPrimarySlotIdx < 0) {
+                    for (let idx = 0; idx < priorDailyRoutine.items.length; idx++) {
+                      if (priorDailyRoutine.items[idx].alternatives.some((a) => exMatchesRecord(a))) {
+                        matchedAltSlotIdx = idx;
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            const priorExItem =
+              matchedPrimarySlotIdx >= 0 && priorDailyRoutine
+                ? priorDailyRoutine.items[matchedPrimarySlotIdx]
+                : undefined;
+
+            if (targetAltBlockPos !== null) {
+              const list = pendingAltAdditionsByBlockPos.get(targetAltBlockPos) ?? [];
+              list.push({
+                itemType: "EXERCISE",
+                resolvedExercise: ex,
+                note: extractCleanRoutineNotes(cleanNote),
+                defaultTrackedPrs: itemPrSlots,
+              });
+              pendingAltAdditionsByBlockPos.set(targetAltBlockPos, list);
+              if (input.update_routine_template === true && priorDailyRoutine) {
+                const targetSlotPrimary =
+                  priorDailyRoutine.items.find((it) => it.position === targetAltBlockPos) ??
+                  priorDailyRoutine.items[targetAltBlockPos];
+                pushPriorSlotPrimaryForTemplate(targetSlotPrimary);
+              }
+            } else if (!isOneOffAdHoc) {
+              if (matchedAltSlotIdx >= 0 && priorDailyRoutine) {
+                pushPriorSlotPrimaryForTemplate(priorDailyRoutine.items[matchedAltSlotIdx]);
+              } else {
+                templateItemsForUpdate.push({
+                  itemType: "EXERCISE",
+                  resolvedExercise: ex,
+                  note: cleanNote,
+                  defaultTrackedPrs:
+                    itemPrSlots.length > 0
+                      ? itemPrSlots
+                      : (priorExItem?.defaultTrackedPrs ?? []).map((p) => ({
+                          movementName: p.movementName,
+                          rmReps: p.rmReps,
+                        })),
+                  targetSetsCount: priorExItem?.setsCount ?? undefined,
+                  targetSpec: priorExItem?.targetSpec ?? null,
+                  alternatives: resolvePriorAlternativesDrafts(priorExItem),
+                  sourceSlotIdx: priorExItem?.position,
+                });
+              }
+            }
 
             for (const pr of item.achieved_prs ?? []) {
               pendingItemPrs.push({
@@ -6509,6 +7242,15 @@ export class WorkoutDomainService {
             }
           }
         }
+
+        const hasAnyAttributedBlock = createdBlocks.some(
+          (b) =>
+            (b.block.dailyRoutineId !== undefined && b.block.dailyRoutineId !== null) ||
+            Boolean((b.block.dailyRoutineName ?? "").trim())
+        );
+        const sessionDrAttr = hasAnyAttributedBlock
+          ? blockDrAttr
+          : { dailyRoutineId: null, dailyRoutineName: null };
 
         const sessionRecord: SessionWithBlocksRecord = {
           session: {
@@ -6522,7 +7264,7 @@ export class WorkoutDomainService {
             updatedAtMillis: now,
             deletedAtMillis: null,
             ...pickSessionTiming(sessions[existingSessionIdx]?.session),
-            ...blockDrAttr,
+            ...sessionDrAttr,
           },
           blocks: createdBlocks,
         };
@@ -6609,6 +7351,16 @@ export class WorkoutDomainService {
           matchedDr &&
           templateItemsForUpdate.length > 0
         ) {
+          const mergedTemplateItems = templateItemsForUpdate.map((tItem) => {
+            const stagedAdditions =
+              tItem.sourceSlotIdx !== undefined
+                ? pendingAltAdditionsByBlockPos.get(tItem.sourceSlotIdx) ?? []
+                : [];
+            return {
+              ...tItem,
+              alternatives: [...tItem.alternatives, ...stagedAdditions],
+            };
+          });
           let maxRoutineBlockId = routines.reduce(
             (max, r) =>
               Math.max(max, ...(r.blocks ?? []).map((b) => Number(b.id) || 0)),
@@ -6616,13 +7368,14 @@ export class WorkoutDomainService {
           );
           const storedBlocks = this.buildDailyRoutineStoredBlocksInTx(
             matchedDr.routine.id,
-            templateItemsForUpdate,
-            () => ++maxRoutineBlockId
+            mergedTemplateItems,
+            () => ++maxRoutineBlockId,
+            exercisesByLowerName
           );
           const firstExId =
-            templateItemsForUpdate.find((t) => t.itemType === "EXERCISE")
+            mergedTemplateItems.find((t) => t.itemType === "EXERCISE")
               ?.resolvedExercise?.id ??
-            templateItemsForUpdate.find((t) => t.itemType === "BLOCK")?.resolvedBlock
+            mergedTemplateItems.find((t) => t.itemType === "BLOCK")?.resolvedBlock
               ?.routine.mainExerciseId ??
             matchedDr.routine.mainExerciseId;
 
@@ -6638,6 +7391,153 @@ export class WorkoutDomainService {
               deletedAtMillis: null,
             },
             blocks: storedBlocks,
+          };
+          routines[matchedDrIdx] = updatedDrRecord;
+          await tx.writeCollection(ctx, "routines", routines);
+
+          const activeAbRecords = routines
+            .filter(
+              (r) =>
+                !isDeletedTombstone(r.routine?.deletedAtMillis) &&
+                !isDailyRoutineFormat(r.routine?.defaultFormat)
+            )
+            .map((r) =>
+              this.buildAvailableBlockRecord(
+                r,
+                exercisesById,
+                exercisesByLowerName,
+                [],
+                false
+              )
+            );
+          updatedRoutineTemplate = this.buildDailyRoutineRecord(
+            updatedDrRecord,
+            new Map(activeAbRecords.map((b) => [b.id, b])),
+            new Map(activeAbRecords.map((b) => [b.title.trim().toLowerCase(), b])),
+            exercisesById,
+            exercisesByLowerName,
+            [sessionRecord]
+          );
+        } else if (
+          pendingAltAdditionsByBlockPos.size > 0 &&
+          matchedDrIdx >= 0 &&
+          matchedDr
+        ) {
+          const updatedSortedBlocks = sortedMatchedDrBlocks.map((rb, blockIdx) => {
+            const additions = pendingAltAdditionsByBlockPos.get(blockIdx);
+            if (!additions || additions.length === 0) return rb;
+
+            const decodedPrimary = decodeDailyRoutineItemHeader(rb.notes);
+            const primaryType: "COMPLEX" | "EXERCISE" =
+              (decodedPrimary?.itemType ??
+                ((rb.format ?? "").trim().toUpperCase() === DAILY_ROUTINE_BLOCK_ITEM_FORMAT
+                  ? "BLOCK"
+                  : "EXERCISE")) === "BLOCK"
+                ? "COMPLEX"
+                : "EXERCISE";
+            const primaryKey = {
+              itemType: primaryType,
+              id: decodedPrimary?.refId ?? 0,
+              name: (decodedPrimary?.refName || rb.name || "").trim(),
+            };
+
+            const existingDecodedAlts = decodeDailyRoutineAlternativesHeader(rb.notes);
+            const encodedAlts: EncodedDailyRoutineAlternative[] = [];
+            const seenAltKeys: Array<{
+              itemType: "COMPLEX" | "EXERCISE";
+              id: number;
+              name: string;
+            }> = [];
+
+            for (const rawAlt of existingDecodedAlts) {
+              const altKey = {
+                itemType:
+                  rawAlt.itemType === "BLOCK" ? ("COMPLEX" as const) : ("EXERCISE" as const),
+                id: rawAlt.refId,
+                name: rawAlt.refName,
+              };
+              if (sameRoutineSlotOption(primaryKey, altKey)) continue;
+              if (seenAltKeys.some((k) => sameRoutineSlotOption(k, altKey))) continue;
+              seenAltKeys.push(altKey);
+              if (rawAlt.itemType === "BLOCK") {
+                encodedAlts.push({
+                  itemType: "BLOCK",
+                  blockId: rawAlt.refId,
+                  blockTitle: rawAlt.refName,
+                  setsCount: rawAlt.targetSetsCount,
+                  exerciseTargets: rawAlt.exerciseTargets.map((et) => ({
+                    exerciseId: et.exerciseId,
+                    exerciseName: et.exerciseName,
+                    slot: et.spec,
+                  })),
+                });
+              } else {
+                encodedAlts.push({
+                  itemType: "EXERCISE",
+                  exerciseId: rawAlt.refId,
+                  exerciseName: rawAlt.refName,
+                  note: rawAlt.note,
+                  defaultTrackedPrs: rawAlt.defaultTrackedPrs,
+                  setsCount: rawAlt.targetSetsCount,
+                  targetSpec: rawAlt.targetSpec,
+                });
+              }
+            }
+
+            let mutated = false;
+            for (const addDraft of additions) {
+              const enc = toEncodedAlternativeFromDraft(addDraft, exercisesByLowerName);
+              const addKey =
+                enc.itemType === "BLOCK"
+                  ? {
+                      itemType: "COMPLEX" as const,
+                      id: enc.blockId ?? 0,
+                      name: enc.blockTitle,
+                    }
+                  : {
+                      itemType: "EXERCISE" as const,
+                      id: enc.exerciseId ?? 0,
+                      name: enc.exerciseName,
+                    };
+              if (sameRoutineSlotOption(primaryKey, addKey)) continue;
+              if (seenAltKeys.some((k) => sameRoutineSlotOption(k, addKey))) continue;
+              seenAltKeys.push(addKey);
+              encodedAlts.push(enc);
+              mutated = true;
+            }
+            if (!mutated) return rb;
+
+            const newAltsHeader = encodeDailyRoutineAlternativesHeader(encodedAlts);
+            const rawLines = (rb.notes ?? "").split(/\r?\n/);
+            const rbLine = rawLines.find((l) => /^\[rb_v2=/i.test(l.trim())) ?? "";
+            const drLine =
+              rawLines.find((l) => /^\[dr_item=/i.test(l.trim())) ??
+              (primaryType === "COMPLEX"
+                ? encodeDailyRoutineBlockHeader(primaryKey.id, primaryKey.name || "Complex")
+                : encodeDailyRoutineExerciseHeader(
+                    primaryKey.id,
+                    primaryKey.name || "Exercise"
+                  ));
+            const trailingLines = rawLines.filter((l) => {
+              const t = l.trim();
+              return (
+                t.length > 0 &&
+                !/^\[(?:rb_v2|dr_item|dr_alts)=/i.test(t)
+              );
+            });
+            const rebuiltNotes = [rbLine, drLine, newAltsHeader, ...trailingLines]
+              .filter((p) => p.length > 0)
+              .join("\n");
+            return { ...rb, notes: rebuiltNotes };
+          });
+
+          const updatedDrRecord: RoutineWithBlocksRecord = {
+            routine: {
+              ...matchedDr.routine,
+              updatedAtMillis: now,
+              deletedAtMillis: null,
+            },
+            blocks: updatedSortedBlocks,
           };
           routines[matchedDrIdx] = updatedDrRecord;
           await tx.writeCollection(ctx, "routines", routines);
@@ -6764,591 +7664,646 @@ export class WorkoutDomainService {
     const slotOccurrences = computeDailyRoutineItemSlotOccurrences(dailyRoutine.items);
     const routineRef = { id: dailyRoutine.id, title: dailyRoutine.title };
 
-    const items: DailyRoutineConstituentProgressRecord[] = dailyRoutine.items.map(
-      (item, itemIdx) => {
-        const { occurrenceIndex, totalOccurrences } = slotOccurrences[itemIdx];
-        const isComplex = item.itemType === "COMPLEX";
-        const resolvedComplexId = item.complexId ?? item.blockId;
-        const itemTitle = isComplex
-          ? item.complexTitle ?? item.blockTitle ?? "Complex"
-          : item.exerciseName ?? "Exercise";
-        const subtitle = isComplex ? item.instructions ?? "" : item.note ?? "";
+    const computeConstituent = (
+      spec: {
+        itemType: "COMPLEX" | "EXERCISE";
+        complexId: number | null;
+        complexTitle: string | null;
+        instructions: string | null;
+        exerciseId: number | null;
+        exerciseName: string | null;
+        note: string;
+        defaultTrackedPrs: TrackedPrSlotRecord[];
+        targetSpec: RoutineExerciseTargetSlot | null;
+        exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
+      },
+      occurrenceIndex: number,
+      totalOccurrences: number,
+      alternativeSummaries?: DailyRoutineConstituentProgressRecord[]
+    ): DailyRoutineConstituentProgressRecord => {
+      const isComplex = spec.itemType === "COMPLEX";
+      const resolvedComplexId = spec.complexId;
+      const itemTitle = isComplex
+        ? spec.complexTitle ?? "Complex"
+        : spec.exerciseName ?? "Exercise";
+      const subtitle = isComplex ? spec.instructions ?? "" : spec.note ?? "";
 
-        const matchedEntries: Array<{
-          sessionId: number;
-          date: string;
-          sessionTitle: string;
-          values: number[];
-          weightsKg: number[];
-          volume: number;
-          volumeKg: number;
-          hasAnyPositiveWeight: boolean;
-          lastMetricBlock: SessionBlockEntryRecord | null;
-        }> = [];
-        const matchedBlockEntries: Array<{
-          date: string;
-          entry: SessionBlockEntryRecord;
-        }> = [];
+      const matchedEntries: Array<{
+        sessionId: number;
+        date: string;
+        sessionTitle: string;
+        values: number[];
+        weightsKg: number[];
+        volume: number;
+        volumeKg: number;
+        hasAnyPositiveWeight: boolean;
+        lastMetricBlock: SessionBlockEntryRecord | null;
+      }> = [];
+      const matchedBlockEntries: Array<{
+        date: string;
+        entry: SessionBlockEntryRecord;
+      }> = [];
 
-        const ascSessions = [...activeSessions].reverse();
-        let anyPositiveWeightAllSessions = false;
-        let lastMetricBlockOverall: SessionBlockEntryRecord | null = null;
-        let lastValuesKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
+      const ascSessions = [...activeSessions].reverse();
+      let anyPositiveWeightAllSessions = false;
+      let lastMetricBlockOverall: SessionBlockEntryRecord | null = null;
+      let lastValuesKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
 
-        for (const sw of ascSessions) {
-          const sessionHasExplicitBlock = (sw.blocks ?? []).some((b) =>
-            blockHasExplicitRoutineAttribution(b.block)
-          );
-          const orderedBlocks = [...(sw.blocks ?? [])].sort(
-            (a, b) => (Number(a.block?.position) || 0) - (Number(b.block?.position) || 0)
-          );
-          const rawPredicate = (entry: SessionBlockEntryRecord): boolean => {
-            const blk = entry.block;
-            if (!blockBelongsToDailyRoutineRecord(sw.session, blk, routineRef, sessionHasExplicitBlock)) {
-              return false;
-            }
-            if (isComplex) {
-              return blockMatchesComplexRecord(blk, resolvedComplexId ?? null, itemTitle);
-            }
-            if (!isStandaloneExerciseBlockRecord(blk)) {
-              return false;
-            }
-            const exId = item.exerciseId ?? 0;
-            if (exId > 0 && blk.mainExerciseId === exId) return true;
-            const csvIds = (blk.exerciseIdsCsv ?? "")
-              .split(",")
-              .map((s) => Number.parseInt(s.trim(), 10))
-              .filter((n) => Number.isFinite(n) && n > 0);
-            if (exId > 0 && blk.mainExerciseId == null && csvIds.length === 1 && csvIds[0] === exId) {
-              return true;
-            }
-            const cleanBlkName = (blk.name ?? "").trim();
-            const cleanItemTitle = itemTitle.trim();
-            return (
-              cleanBlkName.length > 0 &&
-              cleanBlkName.toLowerCase() === cleanItemTitle.toLowerCase() &&
-              (blk.mainExerciseId == null || (exId > 0 && blk.mainExerciseId === exId))
-            );
-          };
-
-          const matchingBlocks =
-            totalOccurrences > 1
-              ? isComplex
-                ? clusterMatchingComplexBlocksRecord(orderedBlocks, rawPredicate)[occurrenceIndex] ?? []
-                : (() => {
-                    const allMatched = orderedBlocks.filter(rawPredicate);
-                    return allMatched[occurrenceIndex] ? [allMatched[occurrenceIndex]] : [];
-                  })()
-              : orderedBlocks.filter(rawPredicate);
-
-          if (matchingBlocks.length === 0) continue;
-
-          const values: number[] = [];
-          const weightsKg: number[] = [];
-          let volume = 0;
-          let volumeKg = 0;
-          let entryHasWeight = false;
-          let entryLastMetricBlock: SessionBlockEntryRecord | null = null;
-
-          for (const entry of matchingBlocks) {
-            matchedBlockEntries.push({ date: sw.session.date, entry });
-            const workingSets = (entry.sets ?? []).filter(
-              (st) => !st.isWarmup && !st.isFailed
-            );
-            const targetSets =
-              workingSets.length > 0 ? workingSets : entry.sets ?? [];
-            if (targetSets.length === 0) continue;
-
-            const hasWeight = targetSets.some((st) => Number(st.weight) > 0);
-            const hasMetricVal = targetSets.some((st) => Number(st.metricValue) > 0);
-            const explicitReps = decodeLogMetricHeader(entry.block.notes) === "REPS";
-            const isSingleBlank =
-              targetSets.length === 1 &&
-              Number(targetSets[0].reps) <= 1 &&
-              !explicitReps;
-
-            if (hasWeight) {
-              anyPositiveWeightAllSessions = true;
-              entryHasWeight = true;
-              lastValuesKind = "WEIGHT";
-              for (const st of targetSets) {
-                const w = Number(st.weight);
-                if (Number.isFinite(w) && w > 0) {
-                  values.push(w);
-                  weightsKg.push(w);
-                  const mult = Math.max(1, Number(st.reps) || 1);
-                  volume += w * mult;
-                  volumeKg += w * mult;
-                }
-              }
-            } else if (hasMetricVal) {
-              entryLastMetricBlock = entry;
-              lastMetricBlockOverall = entry;
-              lastValuesKind = "METRIC";
-              for (const st of targetSets) {
-                const mv = Number(st.metricValue);
-                if (Number.isFinite(mv) && mv > 0) {
-                  values.push(mv);
-                  volume += mv;
-                }
-              }
-            } else if (!isSingleBlank) {
-              entryLastMetricBlock = entry;
-              lastMetricBlockOverall = entry;
-              lastValuesKind = "REPS";
-              for (const st of targetSets) {
-                const r = Math.trunc(Number(st.reps));
-                if (Number.isFinite(r) && r > 0) {
-                  values.push(r);
-                  volume += r;
-                }
-              }
-            }
+      for (const sw of ascSessions) {
+        const sessionHasExplicitBlock = (sw.blocks ?? []).some((b) =>
+          blockHasExplicitRoutineAttribution(b.block)
+        );
+        const orderedBlocks = [...(sw.blocks ?? [])].sort(
+          (a, b) => (Number(a.block?.position) || 0) - (Number(b.block?.position) || 0)
+        );
+        const rawPredicate = (entry: SessionBlockEntryRecord): boolean => {
+          const blk = entry.block;
+          if (!blockBelongsToDailyRoutineRecord(sw.session, blk, routineRef, sessionHasExplicitBlock)) {
+            return false;
           }
-
-          if (values.length > 0) {
-            matchedEntries.push({
-              sessionId: sw.session.id,
-              date: sw.session.date,
-              sessionTitle: sw.session.title,
-              values,
-              weightsKg,
-              volume: this.round2dp(volume),
-              volumeKg: this.round2dp(volumeKg),
-              hasAnyPositiveWeight: entryHasWeight,
-              lastMetricBlock: entryLastMetricBlock,
-            });
+          if (isComplex) {
+            return blockMatchesComplexRecord(blk, resolvedComplexId ?? null, itemTitle);
           }
-        }
+          if (!isStandaloneExerciseBlockRecord(blk)) {
+            return false;
+          }
+          const exId = spec.exerciseId ?? 0;
+          if (exId > 0 && blk.mainExerciseId === exId) return true;
+          const csvIds = (blk.exerciseIdsCsv ?? "")
+            .split(",")
+            .map((s) => Number.parseInt(s.trim(), 10))
+            .filter((n) => Number.isFinite(n) && n > 0);
+          if (exId > 0 && blk.mainExerciseId == null && csvIds.length === 1 && csvIds[0] === exId) {
+            return true;
+          }
+          const cleanBlkName = (blk.name ?? "").trim();
+          const cleanItemTitle = itemTitle.trim();
+          return (
+            cleanBlkName.length > 0 &&
+            cleanBlkName.toLowerCase() === cleanItemTitle.toLowerCase() &&
+            (blk.mainExerciseId == null || (exId > 0 && blk.mainExerciseId === exId))
+          );
+        };
 
-        const ab = resolvedComplexId ? abById.get(resolvedComplexId) : undefined;
-        const fallbackMetric: RoutineTargetMetric | null = isComplex
-          ? item.exerciseTargets[0]?.target.metric ?? null
-          : item.targetSpec?.metric ?? null;
-        const fallbackEx: ExerciseRecord | undefined = isComplex
-          ? (ab?.exercises[0]?.id ? exercisesById.get(ab.exercises[0].id) : undefined)
-          : (item.exerciseId ? exercisesById.get(item.exerciseId) : undefined) ??
-            exercisesByLowerName.get(itemTitle.trim().toLowerCase());
+        const matchingBlocks =
+          totalOccurrences > 1
+            ? isComplex
+              ? clusterMatchingComplexBlocksRecord(orderedBlocks, rawPredicate)[occurrenceIndex] ?? []
+              : (() => {
+                  const allMatched = orderedBlocks.filter(rawPredicate);
+                  return allMatched[occurrenceIndex] ? [allMatched[occurrenceIndex]] : [];
+                })()
+            : orderedBlocks.filter(rawPredicate);
 
-        let unit: "kg" | "reps" | "cal" | "s" | "m" = "kg";
-        if (anyPositiveWeightAllSessions) {
-          unit = "kg";
-        } else if (lastMetricBlockOverall) {
-          const working = (lastMetricBlockOverall.sets ?? []).filter(
+        if (matchingBlocks.length === 0) continue;
+
+        const values: number[] = [];
+        const weightsKg: number[] = [];
+        let volume = 0;
+        let volumeKg = 0;
+        let entryHasWeight = false;
+        let entryLastMetricBlock: SessionBlockEntryRecord | null = null;
+
+        for (const entry of matchingBlocks) {
+          matchedBlockEntries.push({ date: sw.session.date, entry });
+          const workingSets = (entry.sets ?? []).filter(
             (st) => !st.isWarmup && !st.isFailed
           );
-          const target = working.length > 0 ? working : lastMetricBlockOverall.sets ?? [];
-          const blkEx = lastMetricBlockOverall.block.mainExerciseId
-            ? exercisesById.get(lastMetricBlockOverall.block.mainExerciseId)
-            : fallbackEx;
-          if (target.some((st) => Number(st.metricValue) > 0)) {
-            const decoded = resolveSessionBlockMetric(
-              lastMetricBlockOverall.block.notes,
-              target,
-              blkEx?.metricType
-            );
-            const eff =
-              decoded === "REPS" && fallbackMetric && fallbackMetric !== "REPS"
-                ? fallbackMetric
-                : decoded;
-            unit = routineMetricCompactUnit(eff);
-          } else if (lastValuesKind === "REPS" || target.some((st) => Number(st.reps) > 0)) {
-            unit = "reps";
-          }
-        } else if (fallbackMetric) {
-          unit =
-            fallbackMetric === "REPS"
-              ? (fallbackEx?.metricType ?? "").toUpperCase() === "REPS"
-                ? "reps"
-                : "kg"
-              : routineMetricCompactUnit(fallbackMetric);
-        } else if (fallbackEx) {
-          switch ((fallbackEx.metricType ?? "").toUpperCase()) {
-            case "CALORIES":
-              unit = "cal";
-              break;
-            case "TIME":
-              unit = "s";
-              break;
-            case "DISTANCE":
-              unit = "m";
-              break;
-            case "REPS":
-              unit = "reps";
-              break;
-            default:
-              unit = "kg";
-              break;
-          }
-        }
+          const targetSets =
+            workingSets.length > 0 ? workingSets : entry.sets ?? [];
+          if (targetSets.length === 0) continue;
 
-        const isKgUnit = unit === "kg";
-        const byDate = new Map<
-          string,
-          { values: number[]; weightsKg: number[]; volume: number; volumeKg: number }
-        >();
-        for (const m of matchedEntries) {
-          const cur = byDate.get(m.date) ?? {
-            values: [],
-            weightsKg: [],
-            volume: 0,
-            volumeKg: 0,
-          };
-          cur.values.push(...m.values);
-          cur.weightsKg.push(...m.weightsKg);
-          cur.volume = this.round2dp(cur.volume + m.volume);
-          cur.volumeKg = this.round2dp(cur.volumeKg + m.volumeKg);
-          byDate.set(m.date, cur);
-        }
+          const hasWeight = targetSets.some((st) => Number(st.weight) > 0);
+          const hasMetricVal = targetSets.some((st) => Number(st.metricValue) > 0);
+          const explicitReps = decodeLogMetricHeader(entry.block.notes) === "REPS";
+          const isSingleBlank =
+            targetSets.length === 1 &&
+            Number(targetSets[0].reps) <= 1 &&
+            !explicitReps;
 
-        const chartPoints = Array.from(byDate.entries())
-          .sort((a, b) => a[0].localeCompare(b[0]))
-          .map(([date, agg]) => {
-            const top = Math.max(...agg.values);
-            const avg = agg.values.reduce((s, v) => s + v, 0) / agg.values.length;
-            const topKg =
-              agg.weightsKg.length > 0 ? this.round2dp(Math.max(...agg.weightsKg)) : 0;
-            const avgKg =
-              agg.weightsKg.length > 0
-                ? this.round2dp(
-                    agg.weightsKg.reduce((s, w) => s + w, 0) / agg.weightsKg.length
-                  )
-                : 0;
-            const bw = isKgUnit ? resolveBodyWeightForIsoDate(date, sortedWeights) : null;
-            return {
-              date,
-              top: this.round2dp(top),
-              average: this.round2dp(avg),
-              volume: agg.volume,
-              topKg,
-              averageKg: avgKg,
-              volumeKg: agg.volumeKg,
-              topPercentBw: bw ? computePercentBw(topKg, "kg", bw.weightKg) : null,
-              averagePercentBw: bw ? computePercentBw(avgKg, "kg", bw.weightKg) : null,
-              volumePercentBw: bw ? computePercentBw(agg.volumeKg, "kg", bw.weightKg) : null,
-              bodyWeightKg: bw ? bw.weightKg : null,
-              bodyWeightDate: bw ? bw.sourceDate : null,
-              isBodyWeightEstimated: bw ? bw.isEstimated : false,
-            };
-          });
-
-        const allTimeTop =
-          chartPoints.length > 0
-            ? this.round2dp(Math.max(...chartPoints.map((c) => c.top)))
-            : null;
-        const latestDay =
-          chartPoints.length > 0 ? chartPoints[chartPoints.length - 1] : null;
-        const prevDay =
-          chartPoints.length > 1 ? chartPoints[chartPoints.length - 2] : null;
-        const topDelta =
-          latestDay && prevDay
-            ? this.round2dp(latestDay.top - prevDay.top)
-            : null;
-        const lastSets = latestDay
-          ? byDate.get(latestDay.date)?.values ?? []
-          : [];
-
-        const allTimeTopKg = isKgUnit ? allTimeTop : null;
-        const lastTopKg = isKgUnit ? (latestDay?.top ?? null) : null;
-        const lastAverageKg = isKgUnit ? (latestDay?.average ?? null) : null;
-        const lastVolumeKg = isKgUnit ? (latestDay?.volume ?? null) : null;
-        const topDeltaKg = isKgUnit ? topDelta : null;
-        const lastSetsKg = isKgUnit ? lastSets : [];
-
-        let allTimeTopPoint = chartPoints[0] ?? null;
-        for (const cp of chartPoints) {
-          if (!allTimeTopPoint || cp.top > allTimeTopPoint.top || (cp.top === allTimeTopPoint.top && cp.date >= allTimeTopPoint.date)) {
-            allTimeTopPoint = cp;
-          }
-        }
-        let peakPoint: (typeof chartPoints)[number] | null = null;
-        if (isKgUnit) {
-          for (const cp of chartPoints) {
-            if (cp.topPercentBw == null) continue;
-            if (
-              !peakPoint ||
-              cp.topPercentBw > (peakPoint.topPercentBw ?? -1) ||
-              (cp.topPercentBw === peakPoint.topPercentBw && cp.date >= peakPoint.date)
-            ) {
-              peakPoint = cp;
+          if (hasWeight) {
+            anyPositiveWeightAllSessions = true;
+            entryHasWeight = true;
+            lastValuesKind = "WEIGHT";
+            for (const st of targetSets) {
+              const w = Number(st.weight);
+              if (Number.isFinite(w) && w > 0) {
+                values.push(w);
+                weightsKg.push(w);
+                const mult = Math.max(1, Number(st.reps) || 1);
+                volume += w * mult;
+                volumeKg += w * mult;
+              }
+            }
+          } else if (hasMetricVal) {
+            entryLastMetricBlock = entry;
+            lastMetricBlockOverall = entry;
+            lastValuesKind = "METRIC";
+            for (const st of targetSets) {
+              const mv = Number(st.metricValue);
+              if (Number.isFinite(mv) && mv > 0) {
+                values.push(mv);
+                volume += mv;
+              }
+            }
+          } else if (!isSingleBlank) {
+            entryLastMetricBlock = entry;
+            lastMetricBlockOverall = entry;
+            lastValuesKind = "REPS";
+            for (const st of targetSets) {
+              const r = Math.trunc(Number(st.reps));
+              if (Number.isFinite(r) && r > 0) {
+                values.push(r);
+                volume += r;
+              }
             }
           }
         }
-        const allTimeTopPercentBw = isKgUnit ? (allTimeTopPoint?.topPercentBw ?? null) : null;
-        const allTimeTopPercentBwEstimated = isKgUnit
-          ? Boolean(allTimeTopPoint?.isBodyWeightEstimated)
-          : false;
-        const lastTopPercentBw = isKgUnit ? (latestDay?.topPercentBw ?? null) : null;
-        const lastTopPercentBwEstimated = isKgUnit
-          ? Boolean(latestDay?.isBodyWeightEstimated)
-          : false;
-        const lastAveragePercentBw = isKgUnit ? (latestDay?.averagePercentBw ?? null) : null;
-        const lastVolumePercentBw = isKgUnit ? (latestDay?.volumePercentBw ?? null) : null;
-        const topPercentBwDelta = isKgUnit
-          ? computePercentBwDelta(lastTopPercentBw, prevDay?.topPercentBw ?? null)
-          : null;
-        const bodyWeightCoverage = isKgUnit
-          ? `${chartPoints.filter((cp) => cp.topPercentBw != null).length}/${chartPoints.length}`
-          : null;
 
-        const targetExIds = new Set<number>();
-        if (isComplex && ab) {
-          for (const ex of ab.exercises) targetExIds.add(ex.id);
-          for (const p of ab.trackedPrs) {
-            if (p.movementId > 0) targetExIds.add(p.movementId);
-          }
-        } else if (item.exerciseId && item.exerciseId > 0) {
-          targetExIds.add(item.exerciseId);
+        if (values.length > 0) {
+          matchedEntries.push({
+            sessionId: sw.session.id,
+            date: sw.session.date,
+            sessionTitle: sw.session.title,
+            values,
+            weightsKg,
+            volume: this.round2dp(volume),
+            volumeKg: this.round2dp(volumeKg),
+            hasAnyPositiveWeight: entryHasWeight,
+            lastMetricBlock: entryLastMetricBlock,
+          });
         }
+      }
 
-        const bestByKey = new Map<string, RepMaxRecord>();
-        for (const rm of activeRms) {
-          if (!targetExIds.has(rm.exerciseId)) continue;
-          const k = `${rm.exerciseId}#${rm.reps}`;
-          const prev = bestByKey.get(k);
-          if (!prev || Number(rm.weight) > Number(prev.weight)) {
-            bestByKey.set(k, rm);
-          }
+      const ab = resolvedComplexId ? abById.get(resolvedComplexId) : undefined;
+      const fallbackMetric: RoutineTargetMetric | null = isComplex
+        ? spec.exerciseTargets[0]?.target.metric ?? null
+        : spec.targetSpec?.metric ?? null;
+      const fallbackEx: ExerciseRecord | undefined = isComplex
+        ? (ab?.exercises[0]?.id ? exercisesById.get(ab.exercises[0].id) : undefined)
+        : (spec.exerciseId ? exercisesById.get(spec.exerciseId) : undefined) ??
+          exercisesByLowerName.get(itemTitle.trim().toLowerCase());
+
+      let unit: "kg" | "reps" | "cal" | "s" | "m" = "kg";
+      if (anyPositiveWeightAllSessions) {
+        unit = "kg";
+      } else if (lastMetricBlockOverall) {
+        const working = (lastMetricBlockOverall.sets ?? []).filter(
+          (st) => !st.isWarmup && !st.isFailed
+        );
+        const target = working.length > 0 ? working : lastMetricBlockOverall.sets ?? [];
+        const blkEx = lastMetricBlockOverall.block.mainExerciseId
+          ? exercisesById.get(lastMetricBlockOverall.block.mainExerciseId)
+          : fallbackEx;
+        if (target.some((st) => Number(st.metricValue) > 0)) {
+          const decoded = resolveSessionBlockMetric(
+            lastMetricBlockOverall.block.notes,
+            target,
+            blkEx?.metricType
+          );
+          const eff =
+            decoded === "REPS" && fallbackMetric && fallbackMetric !== "REPS"
+              ? fallbackMetric
+              : decoded;
+          unit = routineMetricCompactUnit(eff);
+        } else if (lastValuesKind === "REPS" || target.some((st) => Number(st.reps) > 0)) {
+          unit = "reps";
         }
+      } else if (fallbackMetric) {
+        unit =
+          fallbackMetric === "REPS"
+            ? (fallbackEx?.metricType ?? "").toUpperCase() === "REPS"
+              ? "reps"
+              : "kg"
+            : routineMetricCompactUnit(fallbackMetric);
+      } else if (fallbackEx) {
+        switch ((fallbackEx.metricType ?? "").toUpperCase()) {
+          case "CALORIES":
+            unit = "cal";
+            break;
+          case "TIME":
+            unit = "s";
+            break;
+          case "DISTANCE":
+            unit = "m";
+            break;
+          case "REPS":
+            unit = "reps";
+            break;
+          default:
+            unit = "kg";
+            break;
+        }
+      }
 
-        const trackedPrs = item.defaultTrackedPrs.map((slot) => {
-          const exId =
-            slot.movementId > 0
-              ? slot.movementId
-              : exercisesByLowerName.get(slot.movementName.trim().toLowerCase())?.id ??
-                0;
-          const matchedRm = bestByKey.get(`${exId}#${slot.rmReps}`);
-          const rmBw = matchedRm && isKgUnit
-            ? resolveBodyWeightForIsoDate(matchedRm.date, sortedWeights)
-            : null;
+      const isKgUnit = unit === "kg";
+      const byDate = new Map<
+        string,
+        { values: number[]; weightsKg: number[]; volume: number; volumeKg: number }
+      >();
+      for (const m of matchedEntries) {
+        const cur = byDate.get(m.date) ?? {
+          values: [],
+          weightsKg: [],
+          volume: 0,
+          volumeKg: 0,
+        };
+        cur.values.push(...m.values);
+        cur.weightsKg.push(...m.weightsKg);
+        cur.volume = this.round2dp(cur.volume + m.volume);
+        cur.volumeKg = this.round2dp(cur.volumeKg + m.volumeKg);
+        byDate.set(m.date, cur);
+      }
+
+      const chartPoints = Array.from(byDate.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([date, agg]) => {
+          const top = Math.max(...agg.values);
+          const avg = agg.values.reduce((s, v) => s + v, 0) / agg.values.length;
+          const topKg =
+            agg.weightsKg.length > 0 ? this.round2dp(Math.max(...agg.weightsKg)) : 0;
+          const avgKg =
+            agg.weightsKg.length > 0
+              ? this.round2dp(
+                  agg.weightsKg.reduce((s, w) => s + w, 0) / agg.weightsKg.length
+                )
+              : 0;
+          const bw = isKgUnit ? resolveBodyWeightForIsoDate(date, sortedWeights) : null;
           return {
-            movementId: exId,
-            movementName: slot.movementName,
-            rmReps: slot.rmReps,
-            bestWeightKg: matchedRm ? Number(matchedRm.weight) : null,
-            bestPercentBw: matchedRm && rmBw ? computePercentBw(Number(matchedRm.weight), "kg", rmBw.weightKg) : null,
-            bestDate: matchedRm ? matchedRm.date : null,
-            isBodyWeightEstimated: rmBw ? rmBw.isEstimated : false,
+            date,
+            top: this.round2dp(top),
+            average: this.round2dp(avg),
+            volume: agg.volume,
+            topKg,
+            averageKg: avgKg,
+            volumeKg: agg.volumeKg,
+            topPercentBw: bw ? computePercentBw(topKg, "kg", bw.weightKg) : null,
+            averagePercentBw: bw ? computePercentBw(avgKg, "kg", bw.weightKg) : null,
+            volumePercentBw: bw ? computePercentBw(agg.volumeKg, "kg", bw.weightKg) : null,
+            bodyWeightKg: bw ? bw.weightKg : null,
+            bodyWeightDate: bw ? bw.sourceDate : null,
+            isBodyWeightEstimated: bw ? bw.isEstimated : false,
           };
         });
 
-        const recentSessions = [...matchedEntries]
-          .reverse()
-          .slice(0, 10)
-          .map((m) => {
-            const topKg =
-              m.weightsKg.length > 0
-                ? this.round2dp(Math.max(...m.weightsKg))
-                : null;
-            const bw = isKgUnit ? resolveBodyWeightForIsoDate(m.date, sortedWeights) : null;
-            return {
-              sessionId: m.sessionId,
-              date: m.date,
-              sessionTitle: m.sessionTitle,
-              unit,
-              top:
-                m.values.length > 0
-                  ? this.round2dp(Math.max(...m.values))
-                  : null,
-              values: m.values,
-              topKg,
-              weightsKg: m.weightsKg,
-              topPercentBw: bw ? computePercentBw(topKg, "kg", bw.weightKg) : null,
-              bodyWeightKg: bw ? bw.weightKg : null,
-              bodyWeightDate: bw ? bw.sourceDate : null,
-              isBodyWeightEstimated: bw ? bw.isEstimated : false,
-            };
-          });
+      const allTimeTop =
+        chartPoints.length > 0
+          ? this.round2dp(Math.max(...chartPoints.map((c) => c.top)))
+          : null;
+      const latestDay =
+        chartPoints.length > 0 ? chartPoints[chartPoints.length - 1] : null;
+      const prevDay =
+        chartPoints.length > 1 ? chartPoints[chartPoints.length - 2] : null;
+      const topDelta =
+        latestDay && prevDay
+          ? this.round2dp(latestDay.top - prevDay.top)
+          : null;
+      const lastSets = latestDay
+        ? byDate.get(latestDay.date)?.values ?? []
+        : [];
 
-        const exerciseBreakdowns = isComplex
-          ? (() => {
-              const candidateKeys: Array<{
-                key: string;
-                exerciseId: number | null;
-                exerciseName: string;
-              }> = [];
-              const seenKeys = new Set<string>();
-              const addCandidate = (id: number | null | undefined, name: string) => {
-                const cleanName = name.trim();
-                const normId = id && id > 0 ? id : null;
-                const key = normId ? `id:${normId}` : `name:${cleanName.toLowerCase()}`;
-                if ((!normId && !cleanName) || seenKeys.has(key)) return;
-                seenKeys.add(key);
-                candidateKeys.push({
-                  key,
-                  exerciseId: normId,
-                  exerciseName: cleanName || (normId ? exercisesById.get(normId)?.name ?? `Exercise ${normId}` : "Exercise"),
-                });
-              };
-              for (const ex of ab?.exercises ?? []) {
-                addCandidate(ex.id, ex.name);
-              }
-              for (const { entry } of matchedBlockEntries) {
-                const b = entry.block;
-                const exId = b.mainExerciseId;
-                const exName =
-                  (exId ? exercisesById.get(exId)?.name : undefined) ??
-                  (b.mainExerciseName ?? "").trim() ??
-                  b.name;
-                addCandidate(exId, exName || b.name);
-              }
+      const allTimeTopKg = isKgUnit ? allTimeTop : null;
+      const lastTopKg = isKgUnit ? (latestDay?.top ?? null) : null;
+      const lastAverageKg = isKgUnit ? (latestDay?.average ?? null) : null;
+      const lastVolumeKg = isKgUnit ? (latestDay?.volume ?? null) : null;
+      const topDeltaKg = isKgUnit ? topDelta : null;
+      const lastSetsKg = isKgUnit ? lastSets : [];
 
-              return candidateKeys.map((cand) => {
-                const matchingExEntries = matchedBlockEntries.filter(({ entry }) => {
-                  const b = entry.block;
-                  if (cand.exerciseId && b.mainExerciseId) {
-                    return b.mainExerciseId === cand.exerciseId;
-                  }
-                  const bName = (
-                    (b.mainExerciseId ? exercisesById.get(b.mainExerciseId)?.name : undefined) ??
-                    b.mainExerciseName ??
-                    b.name ??
-                    ""
-                  )
-                    .trim()
-                    .toLowerCase();
-                  return bName === cand.exerciseName.trim().toLowerCase();
-                });
+      let allTimeTopPoint = chartPoints[0] ?? null;
+      for (const cp of chartPoints) {
+        if (!allTimeTopPoint || cp.top > allTimeTopPoint.top || (cp.top === allTimeTopPoint.top && cp.date >= allTimeTopPoint.date)) {
+          allTimeTopPoint = cp;
+        }
+      }
+      let peakPoint: (typeof chartPoints)[number] | null = null;
+      if (isKgUnit) {
+        for (const cp of chartPoints) {
+          if (cp.topPercentBw == null) continue;
+          if (
+            !peakPoint ||
+            cp.topPercentBw > (peakPoint.topPercentBw ?? -1) ||
+            (cp.topPercentBw === peakPoint.topPercentBw && cp.date >= peakPoint.date)
+          ) {
+            peakPoint = cp;
+          }
+        }
+      }
+      const allTimeTopPercentBw = isKgUnit ? (allTimeTopPoint?.topPercentBw ?? null) : null;
+      const allTimeTopPercentBwEstimated = isKgUnit
+        ? Boolean(allTimeTopPoint?.isBodyWeightEstimated)
+        : false;
+      const lastTopPercentBw = isKgUnit ? (latestDay?.topPercentBw ?? null) : null;
+      const lastTopPercentBwEstimated = isKgUnit
+        ? Boolean(latestDay?.isBodyWeightEstimated)
+        : false;
+      const lastAveragePercentBw = isKgUnit ? (latestDay?.averagePercentBw ?? null) : null;
+      const lastVolumePercentBw = isKgUnit ? (latestDay?.volumePercentBw ?? null) : null;
+      const topPercentBwDelta = isKgUnit
+        ? computePercentBwDelta(lastTopPercentBw, prevDay?.topPercentBw ?? null)
+        : null;
+      const bodyWeightCoverage = isKgUnit
+        ? `${chartPoints.filter((cp) => cp.topPercentBw != null).length}/${chartPoints.length}`
+        : null;
 
-                let exAnyWeight = false;
-                let exLastMetricBlock: SessionBlockEntryRecord | null = null;
-                let exLastKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
-                const dayTops = new Map<string, number>();
+      const targetExIds = new Set<number>();
+      if (isComplex && ab) {
+        for (const ex of ab.exercises) targetExIds.add(ex.id);
+        for (const p of ab.trackedPrs) {
+          if (p.movementId > 0) targetExIds.add(p.movementId);
+        }
+      } else if (spec.exerciseId && spec.exerciseId > 0) {
+        targetExIds.add(spec.exerciseId);
+      }
 
-                for (const { date, entry } of matchingExEntries) {
-                  const working = (entry.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
-                  const targetSets = working.length > 0 ? working : entry.sets ?? [];
-                  if (targetSets.length === 0) continue;
+      const bestByKey = new Map<string, RepMaxRecord>();
+      for (const rm of activeRms) {
+        if (!targetExIds.has(rm.exerciseId)) continue;
+        const k = `${rm.exerciseId}#${rm.reps}`;
+        const prev = bestByKey.get(k);
+        if (!prev || Number(rm.weight) > Number(prev.weight)) {
+          bestByKey.set(k, rm);
+        }
+      }
 
-                  const hasW = targetSets.some((st) => Number(st.weight) > 0);
-                  const hasM = targetSets.some((st) => Number(st.metricValue) > 0);
-                  const explicitR = decodeLogMetricHeader(entry.block.notes) === "REPS";
-                  const singleBlank =
-                    targetSets.length === 1 && Number(targetSets[0].reps) <= 1 && !explicitR;
-
-                  const vals: number[] = [];
-                  if (hasW) {
-                    exAnyWeight = true;
-                    exLastKind = "WEIGHT";
-                    for (const st of targetSets) {
-                      const w = Number(st.weight);
-                      if (Number.isFinite(w) && w > 0) vals.push(w);
-                    }
-                  } else if (hasM) {
-                    exLastMetricBlock = entry;
-                    exLastKind = "METRIC";
-                    for (const st of targetSets) {
-                      const mv = Number(st.metricValue);
-                      if (Number.isFinite(mv) && mv > 0) vals.push(mv);
-                    }
-                  } else if (!singleBlank) {
-                    exLastMetricBlock = entry;
-                    exLastKind = "REPS";
-                    for (const st of targetSets) {
-                      const r = Math.trunc(Number(st.reps));
-                      if (Number.isFinite(r) && r > 0) vals.push(r);
-                    }
-                  }
-                  if (vals.length > 0) {
-                    const topForBlock = Math.max(...vals);
-                    const prevDayTop = dayTops.get(date);
-                    dayTops.set(date, prevDayTop !== undefined ? Math.max(prevDayTop, topForBlock) : topForBlock);
-                  }
-                }
-
-                const libEx =
-                  (cand.exerciseId ? exercisesById.get(cand.exerciseId) : undefined) ??
-                  exercisesByLowerName.get(cand.exerciseName.trim().toLowerCase());
-                let exUnit: "kg" | "reps" | "cal" | "s" | "m" = "kg";
-                if (exAnyWeight) {
-                  exUnit = "kg";
-                } else if (exLastMetricBlock) {
-                  const w = (exLastMetricBlock.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
-                  const t = w.length > 0 ? w : exLastMetricBlock.sets ?? [];
-                  if (t.some((st) => Number(st.metricValue) > 0)) {
-                    exUnit = routineMetricCompactUnit(
-                      resolveSessionBlockMetric(exLastMetricBlock.block.notes, t, libEx?.metricType)
-                    );
-                  } else if (exLastKind === "REPS") {
-                    exUnit = "reps";
-                  }
-                } else if (libEx) {
-                  switch ((libEx.metricType ?? "").toUpperCase()) {
-                    case "CALORIES":
-                      exUnit = "cal";
-                      break;
-                    case "TIME":
-                      exUnit = "s";
-                      break;
-                    case "DISTANCE":
-                      exUnit = "m";
-                      break;
-                    case "REPS":
-                      exUnit = "reps";
-                      break;
-                    default:
-                      exUnit = "kg";
-                      break;
-                  }
-                }
-
-                const sortedDayEntries = Array.from(dayTops.entries()).sort((a, b) =>
-                  a[0].localeCompare(b[0])
-                );
-                const lastDayEntry =
-                  sortedDayEntries.length > 0 ? sortedDayEntries[sortedDayEntries.length - 1] : null;
-                return {
-                  exerciseId: cand.exerciseId,
-                  exerciseName: cand.exerciseName,
-                  unit: exUnit,
-                  sessionCount: sortedDayEntries.length,
-                  allTimeTop:
-                    sortedDayEntries.length > 0
-                      ? this.round2dp(Math.max(...sortedDayEntries.map((d) => d[1])))
-                      : null,
-                  lastTop: lastDayEntry ? this.round2dp(lastDayEntry[1]) : null,
-                  lastTopDate: lastDayEntry ? lastDayEntry[0] : null,
-                };
-              });
-            })()
-          : undefined;
-
+      const trackedPrs = spec.defaultTrackedPrs.map((slot) => {
+        const exId =
+          slot.movementId > 0
+            ? slot.movementId
+            : exercisesByLowerName.get(slot.movementName.trim().toLowerCase())?.id ??
+              0;
+        const matchedRm = bestByKey.get(`${exId}#${slot.rmReps}`);
+        const rmBw = matchedRm && isKgUnit
+          ? resolveBodyWeightForIsoDate(matchedRm.date, sortedWeights)
+          : null;
         return {
-          itemType: item.itemType,
-          complexId: isComplex ? resolvedComplexId : null,
-          blockId: isComplex ? resolvedComplexId : null,
-          title: itemTitle,
-          subtitle,
-          unit,
-          allTimeTop,
-          lastTop: latestDay?.top ?? null,
-          lastTopDate: latestDay?.date ?? null,
-          lastAverage: latestDay?.average ?? null,
-          lastVolume: latestDay?.volume ?? null,
-          topDelta,
-          lastSets,
-          allTimeTopKg,
-          lastTopKg,
-          lastAverageKg,
-          lastVolumeKg,
-          topDeltaKg,
-          lastSetsKg,
-          allTimeTopPercentBw,
-          allTimeTopPercentBwEstimated,
-          peakTopPercentBw: peakPoint?.topPercentBw ?? null,
-          peakTopPercentBwDate: peakPoint?.date ?? null,
-          peakTopPercentBwRawKg: peakPoint ? peakPoint.topKg : null,
-          lastTopPercentBw,
-          lastTopPercentBwEstimated,
-          lastAveragePercentBw,
-          lastVolumePercentBw,
-          topPercentBwDelta,
-          bodyWeightCoverage,
-          trackedPrs,
-          chartPoints,
-          recentSessions,
-          ...(isComplex ? { exercises: exerciseBreakdowns } : {}),
+          movementId: exId,
+          movementName: slot.movementName,
+          rmReps: slot.rmReps,
+          bestWeightKg: matchedRm ? Number(matchedRm.weight) : null,
+          bestPercentBw: matchedRm && rmBw ? computePercentBw(Number(matchedRm.weight), "kg", rmBw.weightKg) : null,
+          bestDate: matchedRm ? matchedRm.date : null,
+          isBodyWeightEstimated: rmBw ? rmBw.isEstimated : false,
         };
+      });
+
+      const recentSessions = [...matchedEntries]
+        .reverse()
+        .slice(0, 10)
+        .map((m) => {
+          const topKg =
+            m.weightsKg.length > 0
+              ? this.round2dp(Math.max(...m.weightsKg))
+              : null;
+          const bw = isKgUnit ? resolveBodyWeightForIsoDate(m.date, sortedWeights) : null;
+          return {
+            sessionId: m.sessionId,
+            date: m.date,
+            sessionTitle: m.sessionTitle,
+            unit,
+            top:
+              m.values.length > 0
+                ? this.round2dp(Math.max(...m.values))
+                : null,
+            values: m.values,
+            topKg,
+            weightsKg: m.weightsKg,
+            topPercentBw: bw ? computePercentBw(topKg, "kg", bw.weightKg) : null,
+            bodyWeightKg: bw ? bw.weightKg : null,
+            bodyWeightDate: bw ? bw.sourceDate : null,
+            isBodyWeightEstimated: bw ? bw.isEstimated : false,
+          };
+        });
+
+      const exerciseBreakdowns = isComplex
+        ? (() => {
+            const candidateKeys: Array<{
+              key: string;
+              exerciseId: number | null;
+              exerciseName: string;
+            }> = [];
+            const seenKeys = new Set<string>();
+            const addCandidate = (id: number | null | undefined, name: string) => {
+              const cleanName = name.trim();
+              const normId = id && id > 0 ? id : null;
+              const key = normId ? `id:${normId}` : `name:${cleanName.toLowerCase()}`;
+              if ((!normId && !cleanName) || seenKeys.has(key)) return;
+              seenKeys.add(key);
+              candidateKeys.push({
+                key,
+                exerciseId: normId,
+                exerciseName: cleanName || (normId ? exercisesById.get(normId)?.name ?? `Exercise ${normId}` : "Exercise"),
+              });
+            };
+            for (const ex of ab?.exercises ?? []) {
+              addCandidate(ex.id, ex.name);
+            }
+            for (const { entry } of matchedBlockEntries) {
+              const b = entry.block;
+              const exId = b.mainExerciseId;
+              const exName =
+                (exId ? exercisesById.get(exId)?.name : undefined) ??
+                (b.mainExerciseName ?? "").trim() ??
+                b.name;
+              addCandidate(exId, exName || b.name);
+            }
+
+            return candidateKeys.map((cand) => {
+              const matchingExEntries = matchedBlockEntries.filter(({ entry }) => {
+                const b = entry.block;
+                if (cand.exerciseId && b.mainExerciseId) {
+                  return b.mainExerciseId === cand.exerciseId;
+                }
+                const bName = (
+                  (b.mainExerciseId ? exercisesById.get(b.mainExerciseId)?.name : undefined) ??
+                  b.mainExerciseName ??
+                  b.name ??
+                  ""
+                )
+                  .trim()
+                  .toLowerCase();
+                return bName === cand.exerciseName.trim().toLowerCase();
+              });
+
+              let exAnyWeight = false;
+              let exLastMetricBlock: SessionBlockEntryRecord | null = null;
+              let exLastKind: "WEIGHT" | "METRIC" | "REPS" | null = null;
+              const dayTops = new Map<string, number>();
+
+              for (const { date, entry } of matchingExEntries) {
+                const working = (entry.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
+                const targetSets = working.length > 0 ? working : entry.sets ?? [];
+                if (targetSets.length === 0) continue;
+
+                const hasW = targetSets.some((st) => Number(st.weight) > 0);
+                const hasM = targetSets.some((st) => Number(st.metricValue) > 0);
+                const explicitR = decodeLogMetricHeader(entry.block.notes) === "REPS";
+                const singleBlank =
+                  targetSets.length === 1 && Number(targetSets[0].reps) <= 1 && !explicitR;
+
+                const vals: number[] = [];
+                if (hasW) {
+                  exAnyWeight = true;
+                  exLastKind = "WEIGHT";
+                  for (const st of targetSets) {
+                    const w = Number(st.weight);
+                    if (Number.isFinite(w) && w > 0) vals.push(w);
+                  }
+                } else if (hasM) {
+                  exLastMetricBlock = entry;
+                  exLastKind = "METRIC";
+                  for (const st of targetSets) {
+                    const mv = Number(st.metricValue);
+                    if (Number.isFinite(mv) && mv > 0) vals.push(mv);
+                  }
+                } else if (!singleBlank) {
+                  exLastMetricBlock = entry;
+                  exLastKind = "REPS";
+                  for (const st of targetSets) {
+                    const r = Math.trunc(Number(st.reps));
+                    if (Number.isFinite(r) && r > 0) vals.push(r);
+                  }
+                }
+                if (vals.length > 0) {
+                  const topForBlock = Math.max(...vals);
+                  const prevDayTop = dayTops.get(date);
+                  dayTops.set(date, prevDayTop !== undefined ? Math.max(prevDayTop, topForBlock) : topForBlock);
+                }
+              }
+
+              const libEx =
+                (cand.exerciseId ? exercisesById.get(cand.exerciseId) : undefined) ??
+                exercisesByLowerName.get(cand.exerciseName.trim().toLowerCase());
+              let exUnit: "kg" | "reps" | "cal" | "s" | "m" = "kg";
+              if (exAnyWeight) {
+                exUnit = "kg";
+              } else if (exLastMetricBlock) {
+                const w = (exLastMetricBlock.sets ?? []).filter((st) => !st.isWarmup && !st.isFailed);
+                const t = w.length > 0 ? w : exLastMetricBlock.sets ?? [];
+                if (t.some((st) => Number(st.metricValue) > 0)) {
+                  exUnit = routineMetricCompactUnit(
+                    resolveSessionBlockMetric(exLastMetricBlock.block.notes, t, libEx?.metricType)
+                  );
+                } else if (exLastKind === "REPS") {
+                  exUnit = "reps";
+                }
+              } else if (libEx) {
+                switch ((libEx.metricType ?? "").toUpperCase()) {
+                  case "CALORIES":
+                    exUnit = "cal";
+                    break;
+                  case "TIME":
+                    exUnit = "s";
+                    break;
+                  case "DISTANCE":
+                    exUnit = "m";
+                    break;
+                  case "REPS":
+                    exUnit = "reps";
+                    break;
+                  default:
+                    exUnit = "kg";
+                    break;
+                }
+              }
+
+              const sortedDayEntries = Array.from(dayTops.entries()).sort((a, b) =>
+                a[0].localeCompare(b[0])
+              );
+              const lastDayEntry =
+                sortedDayEntries.length > 0 ? sortedDayEntries[sortedDayEntries.length - 1] : null;
+              return {
+                exerciseId: cand.exerciseId,
+                exerciseName: cand.exerciseName,
+                unit: exUnit,
+                sessionCount: sortedDayEntries.length,
+                allTimeTop:
+                  sortedDayEntries.length > 0
+                    ? this.round2dp(Math.max(...sortedDayEntries.map((d) => d[1])))
+                    : null,
+                lastTop: lastDayEntry ? this.round2dp(lastDayEntry[1]) : null,
+                lastTopDate: lastDayEntry ? lastDayEntry[0] : null,
+              };
+            });
+          })()
+        : undefined;
+
+      return {
+        itemType: spec.itemType,
+        complexId: isComplex ? resolvedComplexId : null,
+        blockId: isComplex ? resolvedComplexId : null,
+        title: itemTitle,
+        subtitle,
+        unit,
+        allTimeTop,
+        lastTop: latestDay?.top ?? null,
+        lastTopDate: latestDay?.date ?? null,
+        lastAverage: latestDay?.average ?? null,
+        lastVolume: latestDay?.volume ?? null,
+        topDelta,
+        lastSets,
+        allTimeTopKg,
+        lastTopKg,
+        lastAverageKg,
+        lastVolumeKg,
+        topDeltaKg,
+        lastSetsKg,
+        allTimeTopPercentBw,
+        allTimeTopPercentBwEstimated,
+        peakTopPercentBw: peakPoint?.topPercentBw ?? null,
+        peakTopPercentBwDate: peakPoint?.date ?? null,
+        peakTopPercentBwRawKg: peakPoint ? peakPoint.topKg : null,
+        lastTopPercentBw,
+        lastTopPercentBwEstimated,
+        lastAveragePercentBw,
+        lastVolumePercentBw,
+        topPercentBwDelta,
+        bodyWeightCoverage,
+        trackedPrs,
+        chartPoints,
+        recentSessions,
+        ...(isComplex ? { exercises: exerciseBreakdowns } : {}),
+        ...(alternativeSummaries !== undefined ? { alternativeSummaries } : {}),
+      };
+    };
+
+    const items: DailyRoutineConstituentProgressRecord[] = dailyRoutine.items.map(
+      (item, itemIdx) => {
+        const { occurrenceIndex, totalOccurrences } = slotOccurrences[itemIdx];
+        const altSummaries = item.alternatives.map((alt) =>
+          computeConstituent(
+            {
+              itemType: alt.itemType,
+              complexId: alt.complexId ?? alt.blockId,
+              complexTitle: alt.complexTitle ?? alt.blockTitle,
+              instructions: alt.instructions,
+              exerciseId: alt.exerciseId,
+              exerciseName: alt.exerciseName,
+              note: alt.note,
+              defaultTrackedPrs: alt.defaultTrackedPrs,
+              targetSpec: alt.effectiveTargetSpec,
+              exerciseTargets: alt.exerciseTargets,
+            },
+            0,
+            1
+          )
+        );
+        return computeConstituent(
+          {
+            itemType: item.itemType,
+            complexId: item.complexId ?? item.blockId,
+            complexTitle: item.complexTitle ?? item.blockTitle,
+            instructions: item.instructions,
+            exerciseId: item.exerciseId,
+            exerciseName: item.exerciseName,
+            note: item.note,
+            defaultTrackedPrs: item.defaultTrackedPrs,
+            targetSpec: item.targetSpec,
+            exerciseTargets: item.exerciseTargets,
+          },
+          occurrenceIndex,
+          totalOccurrences,
+          altSummaries
+        );
       }
     );
 

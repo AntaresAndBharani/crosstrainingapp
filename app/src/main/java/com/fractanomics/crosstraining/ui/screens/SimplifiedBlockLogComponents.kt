@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -96,6 +97,8 @@ import com.fractanomics.crosstraining.ui.components.moveListItemByDelta
 import com.fractanomics.crosstraining.ui.components.resolveTransitionAccentColor
 import com.fractanomics.crosstraining.ui.components.resolveTransitionContainerColor
 import com.fractanomics.crosstraining.ui.components.showUndoSnackbar
+import com.fractanomics.crosstraining.ui.theme.OchreContainerDark
+import com.fractanomics.crosstraining.ui.theme.OchreContainerLight
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.data.model.BlockKind
@@ -111,17 +114,20 @@ import com.fractanomics.crosstraining.ui.SetDraft
 import com.fractanomics.crosstraining.ui.draft.ActiveBlockExerciseSnapshot
 import com.fractanomics.crosstraining.ui.draft.ActiveExerciseSectionSnapshot
 import com.fractanomics.crosstraining.ui.draft.ActiveLoadedBlockSnapshot
-import com.fractanomics.crosstraining.ui.draft.ActiveRoutineItemSnapshot
-import com.fractanomics.crosstraining.ui.draft.ActiveRoutineTargetSpecSnapshot
+import com.fractanomics.crosstraining.ui.draft.ActiveSwappedOptionCacheSnapshot
 import com.fractanomics.crosstraining.ui.draft.ActiveTrackedPrSlotSnapshot
+import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
+import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.ui.trimmed
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.DailyRoutineItemType
 import com.fractanomics.crosstraining.util.EvaluatedPrChip
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.HydratedAvailableBlockSeed
@@ -298,25 +304,44 @@ internal class LoadedAvailableBlockExerciseState(
 }
 
 internal class LoadedAvailableBlockState(
-    val block: AvailableBlock,
+    block: AvailableBlock,
     exerciseStates: List<LoadedAvailableBlockExerciseState>,
     initialTrackedPrs: List<TrackedPrSlot>,
     val isEditMode: Boolean = false,
     val editingSessionId: Long? = null,
     initialPersistedRepMaxes: List<RepMax> = emptyList(),
-    val rawFormat: String = "",
-    val rawScheme: String = "",
-    val rawSection: String = "",
-    val rawKind: BlockKind = BlockKind.STRENGTH,
-    val rawIsCompleted: Boolean = true,
+    rawFormat: String = "",
+    rawScheme: String = "",
+    rawSection: String = "",
+    rawKind: BlockKind = BlockKind.STRENGTH,
+    rawIsCompleted: Boolean = true,
     val uiKey: String = UUID.randomUUID().toString(),
-    val itemKind: SessionItemKind = SessionItemKind.BLOCK,
-    val sourceRoutineItem: DailyRoutineItem? = null,
-    val lastSessionDateFormatted: String? = null,
-    val hasPreFilledHistory: Boolean = false,
+    itemKind: SessionItemKind = SessionItemKind.BLOCK,
+    sourceRoutineItem: DailyRoutineItem? = null,
+    lastSessionDateFormatted: String? = null,
+    hasPreFilledHistory: Boolean = false,
     initialSourceDailyRoutineId: Long? = null,
-    initialSourceDailyRoutineTitle: String = ""
+    initialSourceDailyRoutineTitle: String = "",
+    initialActiveSwapOptionKey: String? = null,
+    initialOriginDailyRoutineId: Long? = initialSourceDailyRoutineId,
+    initialOriginDailyRoutineTitle: String = initialSourceDailyRoutineTitle,
+    initialOriginSlotOccurrenceIndex: Int = 0,
+    initialOriginSlotTotalOccurrences: Int = 1,
+    initialSaveAsAlternativeChecked: Boolean = false,
+    initialSwappedFromTitle: String? = null,
+    initialCachedSwapOptions: Map<String, ActiveSwappedOptionCacheSnapshot> = emptyMap()
 ) {
+    var block by mutableStateOf(block)
+    var rawFormat by mutableStateOf(rawFormat)
+    var rawScheme by mutableStateOf(rawScheme)
+    var rawSection by mutableStateOf(rawSection)
+    var rawKind by mutableStateOf(rawKind)
+    var rawIsCompleted by mutableStateOf(rawIsCompleted)
+    var itemKind by mutableStateOf(itemKind)
+    var sourceRoutineItem by mutableStateOf(sourceRoutineItem)
+    var lastSessionDateFormatted by mutableStateOf(lastSessionDateFormatted)
+    var hasPreFilledHistory by mutableStateOf(hasPreFilledHistory)
+
     val exerciseSections: SnapshotStateList<LoadedAvailableBlockExerciseState> = exerciseStates.toMutableStateList()
     val trackedPrSlots: SnapshotStateList<TrackedPrSlot> = initialTrackedPrs.toMutableStateList()
     val prWeightOverrides: SnapshotStateMap<String, String> = mutableStateMapOf()
@@ -326,6 +351,26 @@ internal class LoadedAvailableBlockState(
     var mutationCount by mutableIntStateOf(0)
     var sourceDailyRoutineId by mutableStateOf<Long?>(initialSourceDailyRoutineId)
     var sourceDailyRoutineTitle by mutableStateOf(initialSourceDailyRoutineTitle)
+    var activeSwapOptionKey by mutableStateOf(initialActiveSwapOptionKey)
+    var originDailyRoutineId by mutableStateOf(initialOriginDailyRoutineId)
+    var originDailyRoutineTitle by mutableStateOf(initialOriginDailyRoutineTitle)
+    var originSlotOccurrenceIndex by mutableIntStateOf(initialOriginSlotOccurrenceIndex)
+    var originSlotTotalOccurrences by mutableIntStateOf(initialOriginSlotTotalOccurrences)
+    var saveAsAlternativeChecked by mutableStateOf(initialSaveAsAlternativeChecked)
+    var swappedFromTitle by mutableStateOf(initialSwappedFromTitle)
+    val cachedSwapOptions: MutableMap<String, ActiveSwappedOptionCacheSnapshot> =
+        initialCachedSwapOptions.toMutableMap()
+
+    val configuredAlternativeCount: Int
+        get() = sourceRoutineItem?.alternatives?.size ?: 0
+
+    val isSwappedFromRoutineOrOriginal: Boolean
+        get() = activeSwapOptionKey != null
+
+    val isOneOffAdHocSwap: Boolean
+        get() = activeSwapOptionKey?.startsWith("adhoc:") == true &&
+            !saveAsAlternativeChecked &&
+            originDailyRoutineId != null
 
     val isCompactComplex: Boolean
         get() = itemKind == SessionItemKind.BLOCK && exerciseSections.size >= 2
@@ -949,7 +994,8 @@ internal class LoadedAvailableBlockState(
                     subBlock = if (isStandaloneEx) "" else block.title,
                     isCompleted = rawIsCompleted,
                     newRepMaxes = activeSessionPrs.map { RepMaxDraft(it.movementId, it.rmReps, it.candidateWeight) },
-                    dailyRoutineId = sourceDailyRoutineId
+                    dailyRoutineId = sourceDailyRoutineId,
+                    isolateFromRoutineTemplateSync = isOneOffAdHocSwap
                 )
             )
         }
@@ -1061,7 +1107,8 @@ internal class LoadedAvailableBlockState(
                 isCompleted = exState.rawIsCompleted,
                 newRepMaxes = prsForThis.map { RepMaxDraft(it.movementId, it.rmReps, it.candidateWeight) },
                 notes = encodedNotes,
-                dailyRoutineId = sourceDailyRoutineId
+                dailyRoutineId = sourceDailyRoutineId,
+                isolateFromRoutineTemplateSync = isOneOffAdHocSwap
             )
         }
     }
@@ -1397,7 +1444,9 @@ internal fun buildLoadedAvailableBlockState(
             lastSessionDateFormatted = if (showPreFill) lastSession?.dateFormatted else null,
             hasPreFilledHistory = showPreFill,
             initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
-            initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
+            initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty(),
+            initialOriginSlotOccurrenceIndex = occurrenceIndex,
+            initialOriginSlotTotalOccurrences = totalOccurrences
         )
     }
 
@@ -1655,7 +1704,9 @@ internal fun buildLoadedAvailableBlockState(
         lastSessionDateFormatted = if (showPreFill) lastSession?.dateFormatted else null,
         hasPreFilledHistory = showPreFill,
         initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
-        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
+        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty(),
+        initialOriginSlotOccurrenceIndex = occurrenceIndex,
+        initialOriginSlotTotalOccurrences = totalOccurrences
     )
 }
 
@@ -1735,7 +1786,8 @@ internal fun buildHydratedBlockState(
     exercises: List<Exercise>,
     editingSessionId: Long?,
     isEditMode: Boolean = true,
-    dailyRoutines: List<DailyRoutine> = emptyList()
+    dailyRoutines: List<DailyRoutine> = emptyList(),
+    claimedRoutineSlotIndices: MutableSet<Int>? = null
 ): LoadedAvailableBlockState {
     val byId = exercises.associateBy { it.id }
     val byLowerName = exercises.associateBy { it.name.trim().lowercase() }
@@ -1913,9 +1965,48 @@ internal fun buildHydratedBlockState(
         }
     )
 
-    val hydratedDailyRoutineTitle = seed.sourceDailyRoutineId?.let { drId ->
-        dailyRoutines.firstOrNull { it.id == drId }?.title
-    }.orEmpty()
+    val hydratedDailyRoutine = seed.sourceDailyRoutineId?.let { drId ->
+        dailyRoutines.firstOrNull { it.id == drId }
+    }
+    val hydratedDailyRoutineTitle = hydratedDailyRoutine?.title.orEmpty()
+    val slotCandidateBlock = if (seed.isStandaloneExercise && exStates.isNotEmpty() && effectiveBlock.exercises.isEmpty()) {
+        effectiveBlock.copy(
+            exercises = listOf(
+                AvailableBlockExercise(
+                    id = exStates.first().exerciseId,
+                    name = exStates.first().exerciseName,
+                    tracksRepMax = true
+                )
+            )
+        )
+    } else {
+        effectiveBlock
+    }
+    val slotMatch = hydratedDailyRoutine?.let { routine ->
+        DailyRoutineCodec.resolveMatchingRoutineSlotForHydratedBlock(
+            routine = routine,
+            isStandaloneExercise = seed.isStandaloneExercise,
+            block = slotCandidateBlock,
+            claimedSlotIndices = claimedRoutineSlotIndices ?: emptySet()
+        )
+    }
+    if (slotMatch != null) {
+        claimedRoutineSlotIndices?.add(slotMatch.slotIndex)
+    }
+    val slotOccurrences = hydratedDailyRoutine?.let { DailyRoutineCodec.computeItemSlotOccurrences(it.items) }
+    val (slotOccIndex, slotTotalOcc) = if (slotMatch != null && slotOccurrences != null) {
+        slotOccurrences[slotMatch.slotIndex]
+    } else {
+        0 to 1
+    }
+    val swappedFromPrimary = if (slotMatch?.activeSwapOptionKey != null) {
+        when (val p = slotMatch.item) {
+            is DailyRoutineItem.BlockRef -> p.blockTitle
+            is DailyRoutineItem.StandaloneExercise -> p.exerciseName
+        }
+    } else {
+        null
+    }
 
     return LoadedAvailableBlockState(
         block = effectiveBlock,
@@ -1930,8 +2021,15 @@ internal fun buildHydratedBlockState(
         rawKind = seed.rawKind,
         rawIsCompleted = seed.rawIsCompleted,
         itemKind = if (seed.isStandaloneExercise) SessionItemKind.EXERCISE else SessionItemKind.BLOCK,
+        sourceRoutineItem = slotMatch?.item,
         initialSourceDailyRoutineId = seed.sourceDailyRoutineId,
-        initialSourceDailyRoutineTitle = hydratedDailyRoutineTitle
+        initialSourceDailyRoutineTitle = hydratedDailyRoutineTitle,
+        initialActiveSwapOptionKey = slotMatch?.activeSwapOptionKey,
+        initialOriginDailyRoutineId = hydratedDailyRoutine?.id ?: seed.sourceDailyRoutineId,
+        initialOriginDailyRoutineTitle = hydratedDailyRoutineTitle,
+        initialOriginSlotOccurrenceIndex = slotOccIndex,
+        initialOriginSlotTotalOccurrences = slotTotalOcc,
+        initialSwappedFromTitle = swappedFromPrimary
     )
 }
 
@@ -2016,158 +2114,34 @@ internal fun buildLoadedStandaloneExerciseState(
         lastSessionDateFormatted = if (showPreFill) meaningfulLast?.dateFormatted else null,
         hasPreFilledHistory = showPreFill,
         initialSourceDailyRoutineId = routineFilter?.id?.takeIf { it > 0L },
-        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty()
+        initialSourceDailyRoutineTitle = routineFilter?.title.orEmpty(),
+        initialOriginSlotOccurrenceIndex = occurrenceIndex,
+        initialOriginSlotTotalOccurrences = totalOccurrences
     )
 }
 
-private fun RoutineExerciseTargetSpec.toDraftSnapshot(): ActiveRoutineTargetSpecSnapshot =
-    ActiveRoutineTargetSpecSnapshot(
-        metric = metric.name,
-        mode = mode.name,
-        fixedValue = fixedValue,
-        perSetValues = perSetValues.toList()
-    )
+internal data class LoadedBlockUndoSwapSnapshot(
+    val activeOption: ActiveSwappedOptionCacheSnapshot,
+    val persistedSessionPrKeys: Map<String, Boolean>,
+    val activeSwapOptionKey: String?,
+    val sourceDailyRoutineId: Long?,
+    val sourceDailyRoutineTitle: String,
+    val originDailyRoutineId: Long?,
+    val originDailyRoutineTitle: String,
+    val originSlotOccurrenceIndex: Int,
+    val originSlotTotalOccurrences: Int,
+    val saveAsAlternativeChecked: Boolean,
+    val swappedFromTitle: String?,
+    val cachedSwapOptions: Map<String, ActiveSwappedOptionCacheSnapshot>
+)
 
-private fun ActiveRoutineTargetSpecSnapshot.toDomain(): RoutineExerciseTargetSpec =
-    RoutineExerciseTargetSpec(
-        metric = runCatching { ExerciseTargetMetric.valueOf(metric) }.getOrDefault(ExerciseTargetMetric.REPS),
-        mode = runCatching { com.fractanomics.crosstraining.util.TargetMode.valueOf(mode) }
-            .getOrDefault(com.fractanomics.crosstraining.util.TargetMode.FIXED),
-        fixedValue = fixedValue,
-        perSetValues = perSetValues.toList()
-    )
-
-internal fun LoadedAvailableBlockState.toActiveLoadedBlockSnapshot(): ActiveLoadedBlockSnapshot {
-    val routineItemSnap = when (val src = sourceRoutineItem) {
-        is DailyRoutineItem.BlockRef -> ActiveRoutineItemSnapshot(
-            kind = "BLOCK",
-            blockId = src.blockId,
-            blockTitle = src.blockTitle,
-            targetSetsCount = src.targetSetsCount,
-            exerciseTargets = src.exerciseTargets.mapValues { it.value.toDraftSnapshot() },
-            exerciseTargetsByName = src.exerciseTargetsByName.mapValues { it.value.toDraftSnapshot() }
-        )
-        is DailyRoutineItem.StandaloneExercise -> ActiveRoutineItemSnapshot(
-            kind = "EXERCISE",
-            exerciseId = src.exerciseId,
-            exerciseName = src.exerciseName,
-            note = src.note,
-            defaultTrackedPrs = src.defaultTrackedPrs.map {
-                ActiveTrackedPrSlotSnapshot(it.movementId, it.movementName, it.rmReps)
-            },
-            targetSetsCount = src.targetSetsCount,
-            targetSpec = src.targetSpec?.toDraftSnapshot()
-        )
-        null -> null
-    }
-    return ActiveLoadedBlockSnapshot(
-        uiKey = uiKey,
-        itemKind = itemKind.name,
-        blockId = block.id,
-        blockTitle = block.title,
-        blockInstructions = block.instructions,
-        blockExercises = block.exercises.map {
-            ActiveBlockExerciseSnapshot(id = it.id, name = it.name, tracksRepMax = it.tracksRepMax)
-        },
-        rawFormat = rawFormat,
-        rawScheme = rawScheme,
-        rawSection = rawSection,
-        rawKind = rawKind.name,
-        rawIsCompleted = rawIsCompleted,
-        lastSessionDateFormatted = lastSessionDateFormatted,
-        hasPreFilledHistory = hasPreFilledHistory,
-        trackedPrSlots = trackedPrSlots.map {
-            ActiveTrackedPrSlotSnapshot(it.movementId, it.movementName, it.rmReps)
-        },
-        prWeightOverrides = prWeightOverrides.toMap(),
-        customWeightOverrideFlags = customWeightOverrideFlags.toMap(),
-        explicitlyAppliedPrKeys = explicitlyAppliedPrKeys.toMap(),
-        sourceRoutineItem = routineItemSnap,
-        exerciseSections = exerciseSections.map { sec ->
-            ActiveExerciseSectionSnapshot(
-                exerciseId = sec.exerciseId,
-                exerciseName = sec.exerciseName,
-                lastSessionDateLabel = sec.lastSessionDateLabel,
-                activeMetric = sec.activeMetric.name,
-                weights = sec.weights.toList(),
-                perSetReps = sec.perSetReps.toList(),
-                repsInputs = sec.repsInputs.toList(),
-                metricInputs = sec.metricInputs.toList(),
-                groupIndices = sec.groupIndices.toList(),
-                skippedFlags = sec.skippedFlags.toList(),
-                defaultReps = sec.defaultReps,
-                sourceBlockId = sec.sourceBlockId,
-                rawFormat = sec.rawFormat,
-                rawScheme = sec.rawScheme,
-                rawSection = sec.rawSection,
-                rawKind = sec.rawKind.name,
-                rawIsCompleted = sec.rawIsCompleted,
-                subBlockTitle = sec.subBlockTitle,
-                targetBanner = sec.targetBanner,
-                rawNotes = sec.rawNotes,
-                libraryMetricType = sec.libraryMetricType.name
-            )
-        },
-        sourceDailyRoutineId = sourceDailyRoutineId,
-        sourceDailyRoutineTitle = sourceDailyRoutineTitle
-    )
-}
-
-internal fun restoreLoadedAvailableBlockState(
-    snap: ActiveLoadedBlockSnapshot,
-    exercises: List<Exercise>,
-    availableBlocks: List<AvailableBlock>
-): LoadedAvailableBlockState {
+private fun buildRestoredExerciseSections(
+    sectionSnaps: List<ActiveExerciseSectionSnapshot>,
+    exercises: List<Exercise>
+): List<LoadedAvailableBlockExerciseState> {
     val exById = exercises.associateBy { it.id }
     val exByLowerName = exercises.associateBy { it.name.trim().lowercase() }
-    val restoredBlockExercises = snap.blockExercises.map { exSnap ->
-        AvailableBlockExercise(id = exSnap.id, name = exSnap.name, tracksRepMax = exSnap.tracksRepMax)
-    }
-    val restoredSlots = snap.trackedPrSlots.map {
-        TrackedPrSlot(movementId = it.movementId, movementName = it.movementName, rmReps = it.rmReps)
-    }
-    val matchedAvailableBlock = snap.blockId.takeIf { it > 0L }?.let { id ->
-        availableBlocks.firstOrNull { it.id == id }
-    }
-    val backingBlock = AvailableBlock(
-        id = snap.blockId,
-        title = snap.blockTitle,
-        instructions = snap.blockInstructions,
-        exercises = restoredBlockExercises,
-        trackedPrs = restoredSlots,
-        rawRoutine = matchedAvailableBlock?.rawRoutine
-    )
-    val restoredRoutineItem: DailyRoutineItem? = when (val itemSnap = snap.sourceRoutineItem) {
-        null -> null
-        else -> if (itemSnap.kind == "EXERCISE") {
-            val resolvedEx = itemSnap.exerciseId.takeIf { it > 0L }?.let { exById[it] }
-                ?: exByLowerName[itemSnap.exerciseName.trim().lowercase()]
-            DailyRoutineItem.StandaloneExercise(
-                exerciseId = itemSnap.exerciseId,
-                exerciseName = itemSnap.exerciseName,
-                note = itemSnap.note,
-                defaultTrackedPrs = itemSnap.defaultTrackedPrs.map {
-                    TrackedPrSlot(it.movementId, it.movementName, it.rmReps)
-                },
-                resolvedExercise = resolvedEx,
-                targetSetsCount = itemSnap.targetSetsCount,
-                targetSpec = itemSnap.targetSpec?.toDomain()
-            )
-        } else {
-            val resolvedBlk = itemSnap.blockId.takeIf { it > 0L }?.let { id ->
-                availableBlocks.firstOrNull { it.id == id }
-            } ?: backingBlock.takeIf { it.id > 0L }
-            DailyRoutineItem.BlockRef(
-                blockId = itemSnap.blockId,
-                blockTitle = itemSnap.blockTitle,
-                resolvedBlock = resolvedBlk,
-                targetSetsCount = itemSnap.targetSetsCount,
-                exerciseTargets = itemSnap.exerciseTargets.mapValues { it.value.toDomain() },
-                exerciseTargetsByName = itemSnap.exerciseTargetsByName.mapValues { it.value.toDomain() }
-            )
-        }
-    }
-    val restoredSections = snap.exerciseSections.map { sec ->
+    return sectionSnaps.map { sec ->
         val exObj = sec.exerciseId.takeIf { it > 0L }?.let { exById[it] }
             ?: exByLowerName[sec.exerciseName.trim().lowercase()]
         val metric = runCatching { ExerciseTargetMetric.valueOf(sec.activeMetric) }
@@ -2198,6 +2172,479 @@ internal fun restoreLoadedAvailableBlockState(
             initialSkippedFlags = sec.skippedFlags
         )
     }
+}
+
+internal fun LoadedAvailableBlockState.toOptionCacheSnapshot(): ActiveSwappedOptionCacheSnapshot =
+    ActiveSwappedOptionCacheSnapshot(
+        itemKind = itemKind.name,
+        blockId = block.id,
+        blockTitle = block.title,
+        blockInstructions = block.instructions,
+        blockExercises = block.exercises.map {
+            ActiveBlockExerciseSnapshot(id = it.id, name = it.name, tracksRepMax = it.tracksRepMax)
+        },
+        rawFormat = rawFormat,
+        rawScheme = rawScheme,
+        rawSection = rawSection,
+        rawKind = rawKind.name,
+        rawIsCompleted = rawIsCompleted,
+        lastSessionDateFormatted = lastSessionDateFormatted,
+        hasPreFilledHistory = hasPreFilledHistory,
+        trackedPrSlots = trackedPrSlots.map {
+            ActiveTrackedPrSlotSnapshot(it.movementId, it.movementName, it.rmReps)
+        },
+        prWeightOverrides = prWeightOverrides.toMap(),
+        customWeightOverrideFlags = customWeightOverrideFlags.toMap(),
+        explicitlyAppliedPrKeys = explicitlyAppliedPrKeys.toMap(),
+        persistedSessionPrKeys = persistedSessionPrKeys.toMap(),
+        exerciseSections = exerciseSections.map { sec ->
+            ActiveExerciseSectionSnapshot(
+                exerciseId = sec.exerciseId,
+                exerciseName = sec.exerciseName,
+                lastSessionDateLabel = sec.lastSessionDateLabel,
+                activeMetric = sec.activeMetric.name,
+                weights = sec.weights.toList(),
+                perSetReps = sec.perSetReps.toList(),
+                repsInputs = sec.repsInputs.toList(),
+                metricInputs = sec.metricInputs.toList(),
+                groupIndices = sec.groupIndices.toList(),
+                skippedFlags = sec.skippedFlags.toList(),
+                defaultReps = sec.defaultReps,
+                sourceBlockId = sec.sourceBlockId,
+                rawFormat = sec.rawFormat,
+                rawScheme = sec.rawScheme,
+                rawSection = sec.rawSection,
+                rawKind = sec.rawKind.name,
+                rawIsCompleted = sec.rawIsCompleted,
+                subBlockTitle = sec.subBlockTitle,
+                targetBanner = sec.targetBanner,
+                rawNotes = sec.rawNotes,
+                libraryMetricType = sec.libraryMetricType.name
+            )
+        }
+    )
+
+internal fun LoadedAvailableBlockState.captureFullSwapUndoSnapshot(): LoadedBlockUndoSwapSnapshot =
+    LoadedBlockUndoSwapSnapshot(
+        activeOption = toOptionCacheSnapshot(),
+        persistedSessionPrKeys = persistedSessionPrKeys.toMap(),
+        activeSwapOptionKey = activeSwapOptionKey,
+        sourceDailyRoutineId = sourceDailyRoutineId,
+        sourceDailyRoutineTitle = sourceDailyRoutineTitle,
+        originDailyRoutineId = originDailyRoutineId,
+        originDailyRoutineTitle = originDailyRoutineTitle,
+        originSlotOccurrenceIndex = originSlotOccurrenceIndex,
+        originSlotTotalOccurrences = originSlotTotalOccurrences,
+        saveAsAlternativeChecked = saveAsAlternativeChecked,
+        swappedFromTitle = swappedFromTitle,
+        cachedSwapOptions = cachedSwapOptions.toMap()
+    )
+
+internal fun LoadedAvailableBlockState.applyOptionCacheSnapshot(
+    optSnap: ActiveSwappedOptionCacheSnapshot,
+    exercises: List<Exercise>,
+    availableBlocks: List<AvailableBlock>,
+    persistedKeysOverride: Map<String, Boolean>? = null
+) {
+    val restoredBlockExercises = optSnap.blockExercises.map { exSnap ->
+        AvailableBlockExercise(id = exSnap.id, name = exSnap.name, tracksRepMax = exSnap.tracksRepMax)
+    }
+    val restoredSlots = optSnap.trackedPrSlots.map {
+        TrackedPrSlot(movementId = it.movementId, movementName = it.movementName, rmReps = it.rmReps)
+    }
+    val matchedAvailableBlock = optSnap.blockId.takeIf { it > 0L }?.let { id ->
+        availableBlocks.firstOrNull { it.id == id }
+    }
+    val nextBlock = AvailableBlock(
+        id = optSnap.blockId,
+        title = optSnap.blockTitle,
+        instructions = optSnap.blockInstructions,
+        exercises = restoredBlockExercises,
+        trackedPrs = restoredSlots,
+        rawRoutine = matchedAvailableBlock?.rawRoutine
+    )
+    itemKind = runCatching { SessionItemKind.valueOf(optSnap.itemKind) }.getOrDefault(SessionItemKind.BLOCK)
+    block = nextBlock
+    rawFormat = optSnap.rawFormat
+    rawScheme = optSnap.rawScheme
+    rawSection = optSnap.rawSection
+    rawKind = runCatching { BlockKind.valueOf(optSnap.rawKind) }.getOrDefault(BlockKind.STRENGTH)
+    rawIsCompleted = optSnap.rawIsCompleted
+    lastSessionDateFormatted = optSnap.lastSessionDateFormatted
+    hasPreFilledHistory = optSnap.hasPreFilledHistory
+
+    trackedPrSlots.clear()
+    trackedPrSlots.addAll(restoredSlots)
+    prWeightOverrides.clear()
+    prWeightOverrides.putAll(optSnap.prWeightOverrides)
+    customWeightOverrideFlags.clear()
+    customWeightOverrideFlags.putAll(optSnap.customWeightOverrideFlags)
+    explicitlyAppliedPrKeys.clear()
+    explicitlyAppliedPrKeys.putAll(optSnap.explicitlyAppliedPrKeys)
+    persistedSessionPrKeys.clear()
+    persistedSessionPrKeys.putAll(persistedKeysOverride ?: optSnap.persistedSessionPrKeys)
+
+    exerciseSections.clear()
+    exerciseSections.addAll(buildRestoredExerciseSections(optSnap.exerciseSections, exercises))
+}
+
+internal fun LoadedAvailableBlockState.restoreFromFullSwapUndoSnapshot(
+    undo: LoadedBlockUndoSwapSnapshot,
+    exercises: List<Exercise>,
+    availableBlocks: List<AvailableBlock>
+) {
+    applyOptionCacheSnapshot(
+        optSnap = undo.activeOption,
+        exercises = exercises,
+        availableBlocks = availableBlocks,
+        persistedKeysOverride = undo.persistedSessionPrKeys
+    )
+    activeSwapOptionKey = undo.activeSwapOptionKey
+    sourceDailyRoutineId = undo.sourceDailyRoutineId
+    sourceDailyRoutineTitle = undo.sourceDailyRoutineTitle
+    originDailyRoutineId = undo.originDailyRoutineId
+    originDailyRoutineTitle = undo.originDailyRoutineTitle
+    originSlotOccurrenceIndex = undo.originSlotOccurrenceIndex
+    originSlotTotalOccurrences = undo.originSlotTotalOccurrences
+    saveAsAlternativeChecked = undo.saveAsAlternativeChecked
+    swappedFromTitle = undo.swappedFromTitle
+    cachedSwapOptions.clear()
+    cachedSwapOptions.putAll(undo.cachedSwapOptions)
+    mutationCount += 1
+}
+
+internal fun LoadedAvailableBlockState.setAdHocSaveAsAlternative(
+    checked: Boolean,
+    originRoutine: DailyRoutine? = null
+) {
+    val effectiveOriginId = originDailyRoutineId ?: originRoutine?.id?.takeIf { it > 0L }
+    if (effectiveOriginId == null || activeSwapOptionKey?.startsWith("adhoc:") != true) return
+    val effectiveOriginTitle = originDailyRoutineTitle.ifBlank { originRoutine?.title.orEmpty() }
+    saveAsAlternativeChecked = checked
+    sourceDailyRoutineId = if (checked) effectiveOriginId else null
+    sourceDailyRoutineTitle = if (checked) effectiveOriginTitle else ""
+    mutationCount += 1
+}
+
+internal fun swapLoadedBlockInPlace(
+    blockState: LoadedAvailableBlockState,
+    selection: SwapOptionSelection,
+    originRoutine: DailyRoutine?,
+    availableBlocks: List<AvailableBlock>,
+    exercises: List<Exercise>,
+    sessions: List<SessionWithBlocks>,
+    repMaxes: List<RepMax>,
+    weightUnit: String,
+    editingSessionId: Long?
+): LoadedBlockUndoSwapSnapshot? {
+    val undoSnapshot = blockState.captureFullSwapUndoSnapshot()
+    val outgoingCacheKey = blockState.activeSwapOptionKey ?: "primary"
+    val primaryTitle = when (val src = blockState.sourceRoutineItem) {
+        is DailyRoutineItem.BlockRef -> src.blockTitle
+        is DailyRoutineItem.StandaloneExercise -> src.exerciseName
+        null -> blockState.swappedFromTitle ?: blockState.block.title.ifBlank {
+            blockState.exerciseSections.firstOrNull()?.exerciseName.orEmpty()
+        }
+    }
+    val effectiveOriginId = blockState.originDailyRoutineId ?: originRoutine?.id?.takeIf { it > 0L }
+    val effectiveOriginTitle = blockState.originDailyRoutineTitle.ifBlank { originRoutine?.title.orEmpty() }
+    val effectiveOriginRoutine = originRoutine?.takeIf { it.id == effectiveOriginId }
+
+    when (selection) {
+        SwapOptionSelection.RevertToPrimary -> {
+            if (blockState.activeSwapOptionKey == null) return null
+            blockState.cachedSwapOptions[outgoingCacheKey] = blockState.toOptionCacheSnapshot()
+            val cachedPrimary = blockState.cachedSwapOptions["primary"]
+            if (cachedPrimary != null) {
+                blockState.applyOptionCacheSnapshot(cachedPrimary, exercises, availableBlocks)
+            } else {
+                val src = blockState.sourceRoutineItem ?: return null
+                val builtPrimary = when (src) {
+                    is DailyRoutineItem.BlockRef -> {
+                        val blk = src.resolvedBlock
+                            ?: availableBlocks.firstOrNull { it.id == src.blockId && src.blockId > 0L }
+                            ?: availableBlocks.firstOrNull { it.title.equals(src.blockTitle, ignoreCase = true) }
+                        if (blk != null) {
+                            buildLoadedAvailableBlockState(
+                                block = blk,
+                                sessions = sessions,
+                                exercises = exercises,
+                                weightUnit = weightUnit,
+                                isEditMode = false,
+                                editingSessionId = editingSessionId,
+                                routineTargetSetsCount = src.targetSetsCount,
+                                routineExerciseTargets = src.exerciseTargets,
+                                routineExerciseTargetsByName = src.exerciseTargetsByName,
+                                sourceRoutineItem = src,
+                                routineFilter = effectiveOriginRoutine,
+                                occurrenceIndex = blockState.originSlotOccurrenceIndex,
+                                totalOccurrences = blockState.originSlotTotalOccurrences
+                            )
+                        } else {
+                            LoadedAvailableBlockState(
+                                block = AvailableBlock(src.blockId, src.blockTitle, "", emptyList(), emptyList()),
+                                exerciseStates = emptyList(),
+                                initialTrackedPrs = emptyList(),
+                                itemKind = SessionItemKind.BLOCK,
+                                sourceRoutineItem = src
+                            )
+                        }
+                    }
+
+                    is DailyRoutineItem.StandaloneExercise -> {
+                        val ex = src.resolvedExercise
+                            ?: exercises.firstOrNull { it.id == src.exerciseId && src.exerciseId > 0L }
+                            ?: exercises.firstOrNull { it.name.equals(src.exerciseName, ignoreCase = true) }
+                            ?: Exercise(id = src.exerciseId, name = src.exerciseName)
+                        buildLoadedStandaloneExerciseState(
+                            exercise = ex,
+                            note = src.note,
+                            defaultTrackedPrs = src.defaultTrackedPrs,
+                            sessions = sessions,
+                            repMaxes = repMaxes,
+                            weightUnit = weightUnit,
+                            isEditMode = false,
+                            editingSessionId = editingSessionId,
+                            targetSetsCount = src.targetSetsCount,
+                            targetSpec = src.targetSpec,
+                            sourceRoutineItem = src,
+                            routineFilter = effectiveOriginRoutine,
+                            occurrenceIndex = blockState.originSlotOccurrenceIndex,
+                            totalOccurrences = blockState.originSlotTotalOccurrences
+                        )
+                    }
+                }
+                blockState.applyOptionCacheSnapshot(builtPrimary.toOptionCacheSnapshot(), exercises, availableBlocks)
+            }
+            blockState.activeSwapOptionKey = null
+            blockState.saveAsAlternativeChecked = false
+            blockState.swappedFromTitle = null
+            blockState.sourceDailyRoutineId = effectiveOriginId
+            blockState.sourceDailyRoutineTitle = effectiveOriginTitle
+            blockState.mutationCount += 1
+        }
+
+        is SwapOptionSelection.ConfiguredAlternative -> {
+            val alt = selection.alternative
+            val incomingKey = "alt:${DailyRoutineCodec.alternativeIdentityKey(alt)}"
+            if (blockState.activeSwapOptionKey == incomingKey) return null
+            blockState.cachedSwapOptions[outgoingCacheKey] = blockState.toOptionCacheSnapshot()
+            val cachedAlt = blockState.cachedSwapOptions[incomingKey]
+            if (cachedAlt != null) {
+                blockState.applyOptionCacheSnapshot(cachedAlt, exercises, availableBlocks)
+            } else {
+                val builtAlt = when (alt) {
+                    is DailyRoutineAlternative.BlockRef -> {
+                        val blk = alt.resolvedBlock
+                            ?: availableBlocks.firstOrNull { it.id == alt.blockId && alt.blockId > 0L }
+                            ?: availableBlocks.firstOrNull { it.title.equals(alt.blockTitle, ignoreCase = true) }
+                        if (blk != null) {
+                            buildLoadedAvailableBlockState(
+                                block = blk,
+                                sessions = sessions,
+                                exercises = exercises,
+                                weightUnit = weightUnit,
+                                isEditMode = false,
+                                editingSessionId = editingSessionId,
+                                routineTargetSetsCount = alt.targetSetsCount,
+                                routineExerciseTargets = alt.exerciseTargets,
+                                routineExerciseTargetsByName = alt.exerciseTargetsByName,
+                                sourceRoutineItem = blockState.sourceRoutineItem,
+                                routineFilter = effectiveOriginRoutine,
+                                occurrenceIndex = blockState.originSlotOccurrenceIndex,
+                                totalOccurrences = blockState.originSlotTotalOccurrences
+                            )
+                        } else {
+                            LoadedAvailableBlockState(
+                                block = AvailableBlock(alt.blockId, alt.blockTitle, "", emptyList(), emptyList()),
+                                exerciseStates = emptyList(),
+                                initialTrackedPrs = emptyList(),
+                                itemKind = SessionItemKind.BLOCK,
+                                sourceRoutineItem = blockState.sourceRoutineItem
+                            )
+                        }
+                    }
+
+                    is DailyRoutineAlternative.StandaloneExercise -> {
+                        val ex = alt.resolvedExercise
+                            ?: exercises.firstOrNull { it.id == alt.exerciseId && alt.exerciseId > 0L }
+                            ?: exercises.firstOrNull { it.name.equals(alt.exerciseName, ignoreCase = true) }
+                            ?: Exercise(id = alt.exerciseId, name = alt.exerciseName)
+                        val effTarget = blockState.sourceRoutineItem?.let { src ->
+                            DailyRoutineCodec.resolveEffectiveExerciseAlternativeTarget(
+                                primary = src,
+                                alt = alt.copy(resolvedExercise = ex)
+                            )
+                        }
+                        buildLoadedStandaloneExerciseState(
+                            exercise = ex,
+                            note = alt.note,
+                            defaultTrackedPrs = alt.defaultTrackedPrs,
+                            sessions = sessions,
+                            repMaxes = repMaxes,
+                            weightUnit = weightUnit,
+                            isEditMode = false,
+                            editingSessionId = editingSessionId,
+                            targetSetsCount = effTarget?.setsCount ?: alt.targetSetsCount,
+                            targetSpec = effTarget?.targetSpec ?: alt.targetSpec,
+                            sourceRoutineItem = blockState.sourceRoutineItem,
+                            routineFilter = effectiveOriginRoutine,
+                            occurrenceIndex = blockState.originSlotOccurrenceIndex,
+                            totalOccurrences = blockState.originSlotTotalOccurrences
+                        )
+                    }
+                }
+                blockState.applyOptionCacheSnapshot(builtAlt.toOptionCacheSnapshot(), exercises, availableBlocks)
+            }
+            blockState.activeSwapOptionKey = incomingKey
+            blockState.saveAsAlternativeChecked = false
+            blockState.swappedFromTitle = primaryTitle
+            blockState.sourceDailyRoutineId = effectiveOriginId
+            blockState.sourceDailyRoutineTitle = effectiveOriginTitle
+            blockState.mutationCount += 1
+        }
+
+        is SwapOptionSelection.AdHocExercise -> {
+            val ex = selection.exercise
+            val incomingKey = "adhoc:${
+                DailyRoutineCodec.slotOptionIdentityKey(DailyRoutineItemType.EXERCISE, ex.id, ex.name)
+            }"
+            if (blockState.activeSwapOptionKey == incomingKey &&
+                blockState.saveAsAlternativeChecked == (selection.saveAsAlternative && effectiveOriginId != null)
+            ) {
+                return null
+            }
+            blockState.cachedSwapOptions[outgoingCacheKey] = blockState.toOptionCacheSnapshot()
+            val shouldSaveAlt = selection.saveAsAlternative && effectiveOriginId != null
+            val cachedAdHoc = blockState.cachedSwapOptions[incomingKey]
+            if (cachedAdHoc != null) {
+                blockState.applyOptionCacheSnapshot(cachedAdHoc, exercises, availableBlocks)
+                if (selection.note.isNotBlank() && blockState.block.instructions != selection.note.trim()) {
+                    blockState.block = blockState.block.copy(instructions = selection.note.trim())
+                }
+            } else {
+                val built = buildLoadedStandaloneExerciseState(
+                    exercise = ex,
+                    note = selection.note,
+                    defaultTrackedPrs = emptyList(),
+                    sessions = sessions,
+                    repMaxes = repMaxes,
+                    weightUnit = weightUnit,
+                    isEditMode = false,
+                    editingSessionId = editingSessionId,
+                    routineFilter = if (shouldSaveAlt) effectiveOriginRoutine else null,
+                    occurrenceIndex = if (shouldSaveAlt) blockState.originSlotOccurrenceIndex else 0,
+                    totalOccurrences = if (shouldSaveAlt) blockState.originSlotTotalOccurrences else 1
+                )
+                blockState.applyOptionCacheSnapshot(built.toOptionCacheSnapshot(), exercises, availableBlocks)
+            }
+            blockState.activeSwapOptionKey = incomingKey
+            blockState.saveAsAlternativeChecked = shouldSaveAlt
+            blockState.swappedFromTitle = primaryTitle
+            blockState.sourceDailyRoutineId = if (shouldSaveAlt) effectiveOriginId else null
+            blockState.sourceDailyRoutineTitle = if (shouldSaveAlt) effectiveOriginTitle else ""
+            blockState.mutationCount += 1
+        }
+
+        is SwapOptionSelection.AdHocBlock -> {
+            val blk = selection.block
+            val incomingKey = "adhoc:${
+                DailyRoutineCodec.slotOptionIdentityKey(DailyRoutineItemType.BLOCK, blk.id, blk.title)
+            }"
+            if (blockState.activeSwapOptionKey == incomingKey &&
+                blockState.saveAsAlternativeChecked == (selection.saveAsAlternative && effectiveOriginId != null)
+            ) {
+                return null
+            }
+            blockState.cachedSwapOptions[outgoingCacheKey] = blockState.toOptionCacheSnapshot()
+            val shouldSaveAlt = selection.saveAsAlternative && effectiveOriginId != null
+            val cachedAdHoc = blockState.cachedSwapOptions[incomingKey]
+            if (cachedAdHoc != null) {
+                blockState.applyOptionCacheSnapshot(cachedAdHoc, exercises, availableBlocks)
+            } else {
+                val built = buildLoadedAvailableBlockState(
+                    block = blk,
+                    sessions = sessions,
+                    exercises = exercises,
+                    weightUnit = weightUnit,
+                    isEditMode = false,
+                    editingSessionId = editingSessionId,
+                    routineFilter = if (shouldSaveAlt) effectiveOriginRoutine else null,
+                    occurrenceIndex = if (shouldSaveAlt) blockState.originSlotOccurrenceIndex else 0,
+                    totalOccurrences = if (shouldSaveAlt) blockState.originSlotTotalOccurrences else 1
+                )
+                blockState.applyOptionCacheSnapshot(built.toOptionCacheSnapshot(), exercises, availableBlocks)
+            }
+            blockState.activeSwapOptionKey = incomingKey
+            blockState.saveAsAlternativeChecked = shouldSaveAlt
+            blockState.swappedFromTitle = primaryTitle
+            blockState.sourceDailyRoutineId = if (shouldSaveAlt) effectiveOriginId else null
+            blockState.sourceDailyRoutineTitle = if (shouldSaveAlt) effectiveOriginTitle else ""
+            blockState.mutationCount += 1
+        }
+    }
+    return undoSnapshot
+}
+
+internal fun LoadedAvailableBlockState.toActiveLoadedBlockSnapshot(): ActiveLoadedBlockSnapshot {
+    val activeOpt = toOptionCacheSnapshot()
+    return ActiveLoadedBlockSnapshot(
+        uiKey = uiKey,
+        itemKind = activeOpt.itemKind,
+        blockId = activeOpt.blockId,
+        blockTitle = activeOpt.blockTitle,
+        blockInstructions = activeOpt.blockInstructions,
+        blockExercises = activeOpt.blockExercises,
+        rawFormat = activeOpt.rawFormat,
+        rawScheme = activeOpt.rawScheme,
+        rawSection = activeOpt.rawSection,
+        rawKind = activeOpt.rawKind,
+        rawIsCompleted = activeOpt.rawIsCompleted,
+        lastSessionDateFormatted = activeOpt.lastSessionDateFormatted,
+        hasPreFilledHistory = activeOpt.hasPreFilledHistory,
+        trackedPrSlots = activeOpt.trackedPrSlots,
+        prWeightOverrides = activeOpt.prWeightOverrides,
+        customWeightOverrideFlags = activeOpt.customWeightOverrideFlags,
+        explicitlyAppliedPrKeys = activeOpt.explicitlyAppliedPrKeys,
+        sourceRoutineItem = sourceRoutineItem?.toActiveSnapshot(),
+        exerciseSections = activeOpt.exerciseSections,
+        sourceDailyRoutineId = sourceDailyRoutineId,
+        sourceDailyRoutineTitle = sourceDailyRoutineTitle,
+        activeSwapOptionKey = activeSwapOptionKey,
+        originDailyRoutineId = originDailyRoutineId,
+        originDailyRoutineTitle = originDailyRoutineTitle,
+        originSlotOccurrenceIndex = originSlotOccurrenceIndex,
+        originSlotTotalOccurrences = originSlotTotalOccurrences,
+        saveAsAlternativeChecked = saveAsAlternativeChecked,
+        swappedFromTitle = swappedFromTitle,
+        cachedSwapOptions = cachedSwapOptions.toMap()
+    )
+}
+
+internal fun restoreLoadedAvailableBlockState(
+    snap: ActiveLoadedBlockSnapshot,
+    exercises: List<Exercise>,
+    availableBlocks: List<AvailableBlock>
+): LoadedAvailableBlockState {
+    val restoredBlockExercises = snap.blockExercises.map { exSnap ->
+        AvailableBlockExercise(id = exSnap.id, name = exSnap.name, tracksRepMax = exSnap.tracksRepMax)
+    }
+    val restoredSlots = snap.trackedPrSlots.map {
+        TrackedPrSlot(movementId = it.movementId, movementName = it.movementName, rmReps = it.rmReps)
+    }
+    val matchedAvailableBlock = snap.blockId.takeIf { it > 0L }?.let { id ->
+        availableBlocks.firstOrNull { it.id == id }
+    }
+    val backingBlock = AvailableBlock(
+        id = snap.blockId,
+        title = snap.blockTitle,
+        instructions = snap.blockInstructions,
+        exercises = restoredBlockExercises,
+        trackedPrs = restoredSlots,
+        rawRoutine = matchedAvailableBlock?.rawRoutine
+    )
+    val restoredRoutineItem = snap.sourceRoutineItem?.toDailyRoutineItem(availableBlocks, exercises)
+    val restoredSections = buildRestoredExerciseSections(snap.exerciseSections, exercises)
     return LoadedAvailableBlockState(
         block = backingBlock,
         exerciseStates = restoredSections,
@@ -2215,7 +2662,15 @@ internal fun restoreLoadedAvailableBlockState(
         lastSessionDateFormatted = snap.lastSessionDateFormatted,
         hasPreFilledHistory = snap.hasPreFilledHistory,
         initialSourceDailyRoutineId = snap.sourceDailyRoutineId,
-        initialSourceDailyRoutineTitle = snap.sourceDailyRoutineTitle
+        initialSourceDailyRoutineTitle = snap.sourceDailyRoutineTitle,
+        initialActiveSwapOptionKey = snap.activeSwapOptionKey,
+        initialOriginDailyRoutineId = snap.originDailyRoutineId ?: snap.sourceDailyRoutineId,
+        initialOriginDailyRoutineTitle = snap.originDailyRoutineTitle.ifBlank { snap.sourceDailyRoutineTitle },
+        initialOriginSlotOccurrenceIndex = snap.originSlotOccurrenceIndex,
+        initialOriginSlotTotalOccurrences = snap.originSlotTotalOccurrences,
+        initialSaveAsAlternativeChecked = snap.saveAsAlternativeChecked,
+        initialSwappedFromTitle = snap.swappedFromTitle,
+        initialCachedSwapOptions = snap.cachedSwapOptions
     ).apply {
         prWeightOverrides.putAll(snap.prWeightOverrides)
         customWeightOverrideFlags.putAll(snap.customWeightOverrideFlags)
@@ -2243,6 +2698,8 @@ internal fun SimplifiedBlockLogCard(
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
+    onOpenSwap: (() -> Unit)? = null,
+    onRevertToPrimary: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (blockState.isCompactComplex) {
@@ -2264,6 +2721,8 @@ internal fun SimplifiedBlockLogCard(
             onMoveUp = onMoveUp,
             onMoveDown = onMoveDown,
             onShowUndoSnackbar = onShowUndoSnackbar,
+            onOpenSwap = onOpenSwap,
+            onRevertToPrimary = onRevertToPrimary,
             modifier = modifier
         )
         return
@@ -2277,6 +2736,7 @@ internal fun SimplifiedBlockLogCard(
         if (itemNumber != null) append("$itemNumber  ")
         append("COMPLEX: $blockTitle")
     }
+    val showSwapStrip = blockState.configuredAlternativeCount > 0 || blockState.isSwappedFromRoutineOrOriginal
     val cardShape = RoundedCornerShape(16.dp)
     val timerBorder = timerHighlightBorderOrNull(isTimerActive = isTimerActive, isTimerUpNext = isTimerUpNext)
 
@@ -2313,8 +2773,18 @@ internal fun SimplifiedBlockLogCard(
                 moveUpContentDesc = "Move complex $blockTitle up",
                 moveDownContentDesc = "Move complex $blockTitle down",
                 onMoveUp = onMoveUp,
-                onMoveDown = onMoveDown
+                onMoveDown = onMoveDown,
+                onSwap = if (!showSwapStrip) onOpenSwap else null,
+                swapContentDesc = "Swap complex $blockTitle"
             )
+
+            if (showSwapStrip && onOpenSwap != null && onRevertToPrimary != null) {
+                WorkoutCardSwapStrip(
+                    blockState = blockState,
+                    onOpenSwap = onOpenSwap,
+                    onRevertToPrimary = onRevertToPrimary
+                )
+            }
 
             // Prescription Banner
             if (blockState.block.instructions.isNotBlank()) {
@@ -2374,6 +2844,8 @@ internal fun SimplifiedExerciseLogCard(
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> },
+    onOpenSwap: (() -> Unit)? = null,
+    onRevertToPrimary: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val evaluatedChips = blockState.evaluatePrChips(exercises, repMaxes)
@@ -2386,6 +2858,7 @@ internal fun SimplifiedExerciseLogCard(
         if (itemNumber != null) append("$itemNumber  ")
         append("EXERCISE: $exerciseTitle")
     }
+    val showSwapStrip = blockState.configuredAlternativeCount > 0 || blockState.isSwappedFromRoutineOrOriginal
     val cardShape = RoundedCornerShape(16.dp)
     val timerBorder = timerHighlightBorderOrNull(isTimerActive = isTimerActive, isTimerUpNext = isTimerUpNext)
 
@@ -2422,8 +2895,18 @@ internal fun SimplifiedExerciseLogCard(
                 moveUpContentDesc = "Move exercise $exerciseTitle up",
                 moveDownContentDesc = "Move exercise $exerciseTitle down",
                 onMoveUp = onMoveUp,
-                onMoveDown = onMoveDown
+                onMoveDown = onMoveDown,
+                onSwap = if (!showSwapStrip) onOpenSwap else null,
+                swapContentDesc = "Swap exercise $exerciseTitle"
             )
+
+            if (showSwapStrip && onOpenSwap != null && onRevertToPrimary != null) {
+                WorkoutCardSwapStrip(
+                    blockState = blockState,
+                    onOpenSwap = onOpenSwap,
+                    onRevertToPrimary = onRevertToPrimary
+                )
+            }
 
             // Optional Routine Note banner
             if (blockState.block.instructions.isNotBlank()) {
@@ -2532,7 +3015,9 @@ internal fun SessionItemHeaderRow(
     moveUpContentDesc: String = "Move up",
     moveDownContentDesc: String = "Move down",
     onMoveUp: () -> Unit = {},
-    onMoveDown: () -> Unit = {}
+    onMoveDown: () -> Unit = {},
+    onSwap: (() -> Unit)? = null,
+    swapContentDesc: String = "Swap movement"
 ) {
     if (showReorderControls) {
         Column(
@@ -2581,9 +3066,22 @@ internal fun SessionItemHeaderRow(
                     }
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onSwap != null) {
+                        IconButton(
+                            onClick = onSwap,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                Icons.Filled.SwapHoriz,
+                                contentDescription = swapContentDesc,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onLaunchTimer,
                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -2627,9 +3125,22 @@ internal fun SessionItemHeaderRow(
                     .padding(end = 8.dp)
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (onSwap != null) {
+                    IconButton(
+                        onClick = onSwap,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Filled.SwapHoriz,
+                            contentDescription = swapContentDesc,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onLaunchTimer,
                     modifier = Modifier.minimumInteractiveComponentSize()
@@ -2653,6 +3164,110 @@ internal fun SessionItemHeaderRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WorkoutCardSwapStrip(
+    blockState: LoadedAvailableBlockState,
+    onOpenSwap: () -> Unit,
+    onRevertToPrimary: () -> Unit
+) {
+    val altCount = blockState.configuredAlternativeCount
+    val isSwapped = blockState.isSwappedFromRoutineOrOriginal
+    if (altCount <= 0 && !isSwapped) return
+
+    val primaryTitle = when (val src = blockState.sourceRoutineItem) {
+        is DailyRoutineItem.BlockRef -> src.blockTitle
+        is DailyRoutineItem.StandaloneExercise -> src.exerciseName
+        null -> blockState.swappedFromTitle.orEmpty()
+    }.ifBlank { "Primary" }
+
+    if (!isSwapped) {
+        Surface(
+            onClick = onOpenSwap,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SwapHoriz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Swap ($altCount)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        return
+    }
+
+    val isDark = isAppDarkTheme()
+    val ochreBg = if (isDark) OchreContainerDark else OchreContainerLight
+    val ochreFg = if (isDark) OchreOnContainerDark else OchreOnContainerLight
+    val activeKey = blockState.activeSwapOptionKey
+    val badgeLabel = when {
+        activeKey?.startsWith("alt:") == true -> "Alt · from $primaryTitle"
+        blockState.saveAsAlternativeChecked -> "Ad-hoc (saving alt) · from $primaryTitle"
+        blockState.originDailyRoutineId != null -> "Ad-hoc · from $primaryTitle"
+        else -> "Swapped from $primaryTitle"
+    }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            color = ochreBg,
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = ochreFg,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+        OutlinedButton(
+            onClick = onOpenSwap,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.SwapHoriz,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Swap", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        }
+        TextButton(
+            onClick = onRevertToPrimary,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text("Revert", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
         }
     }
 }

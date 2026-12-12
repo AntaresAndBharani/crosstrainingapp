@@ -80,6 +80,41 @@ object ActiveWorkoutDraftCodec {
         sb.append('}')
     }
 
+    private fun writeSwappedOptionCache(sb: StringBuilder, c: ActiveSwappedOptionCacheSnapshot) {
+        sb.append('{')
+        writeKV(sb, "itemKind", c.itemKind, first = true)
+        writeKVLong(sb, "blockId", c.blockId)
+        writeKV(sb, "blockTitle", c.blockTitle)
+        writeKV(sb, "blockInstructions", c.blockInstructions)
+        writeKVRaw(sb, "blockExercises") {
+            writeArray(sb, c.blockExercises) { ex ->
+                sb.append('{')
+                writeKVLong(sb, "id", ex.id, first = true)
+                writeKV(sb, "name", ex.name)
+                writeKVBool(sb, "tracksRepMax", ex.tracksRepMax)
+                sb.append('}')
+            }
+        }
+        writeKV(sb, "rawFormat", c.rawFormat)
+        writeKV(sb, "rawScheme", c.rawScheme)
+        writeKV(sb, "rawSection", c.rawSection)
+        writeKV(sb, "rawKind", c.rawKind)
+        writeKVBool(sb, "rawIsCompleted", c.rawIsCompleted)
+        writeKVNullableString(sb, "lastSessionDateFormatted", c.lastSessionDateFormatted)
+        writeKVBool(sb, "hasPreFilledHistory", c.hasPreFilledHistory)
+        writeKVRaw(sb, "trackedPrSlots") {
+            writeArray(sb, c.trackedPrSlots) { writePrSlot(sb, it) }
+        }
+        writeKVRaw(sb, "prWeightOverrides") { writeStringMap(sb, c.prWeightOverrides) }
+        writeKVRaw(sb, "customWeightOverrideFlags") { writeBooleanMap(sb, c.customWeightOverrideFlags) }
+        writeKVRaw(sb, "explicitlyAppliedPrKeys") { writeBooleanMap(sb, c.explicitlyAppliedPrKeys) }
+        writeKVRaw(sb, "persistedSessionPrKeys") { writeBooleanMap(sb, c.persistedSessionPrKeys) }
+        writeKVRaw(sb, "exerciseSections") {
+            writeArray(sb, c.exerciseSections) { writeExerciseSection(sb, it) }
+        }
+        sb.append('}')
+    }
+
     private fun writeLoadedBlock(sb: StringBuilder, b: ActiveLoadedBlockSnapshot) {
         sb.append('{')
         writeKV(sb, "uiKey", b.uiKey, first = true)
@@ -117,6 +152,27 @@ object ActiveWorkoutDraftCodec {
         }
         writeKVRaw(sb, "sourceDailyRoutineId") { writeNullableLong(sb, b.sourceDailyRoutineId) }
         writeKV(sb, "sourceDailyRoutineTitle", b.sourceDailyRoutineTitle)
+        writeKVNullableString(sb, "activeSwapOptionKey", b.activeSwapOptionKey)
+        writeKVRaw(sb, "originDailyRoutineId") { writeNullableLong(sb, b.originDailyRoutineId) }
+        writeKV(sb, "originDailyRoutineTitle", b.originDailyRoutineTitle)
+        writeKVInt(sb, "originSlotOccurrenceIndex", b.originSlotOccurrenceIndex)
+        writeKVInt(sb, "originSlotTotalOccurrences", b.originSlotTotalOccurrences)
+        writeKVBool(sb, "saveAsAlternativeChecked", b.saveAsAlternativeChecked)
+        writeKVNullableString(sb, "swappedFromTitle", b.swappedFromTitle)
+        if (b.cachedSwapOptions.isNotEmpty()) {
+            writeKVRaw(sb, "cachedSwapOptions") {
+                sb.append('{')
+                var first = true
+                b.cachedSwapOptions.forEach { (k, v) ->
+                    if (!first) sb.append(',')
+                    first = false
+                    writeString(sb, k)
+                    sb.append(':')
+                    writeSwappedOptionCache(sb, v)
+                }
+                sb.append('}')
+            }
+        }
         sb.append('}')
     }
 
@@ -135,6 +191,50 @@ object ActiveWorkoutDraftCodec {
         writeKVInt(sb, "fixedValue", spec.fixedValue)
         writeKVRaw(sb, "perSetValues") {
             writeArray(sb, spec.perSetValues) { sb.append(it) }
+        }
+        sb.append('}')
+    }
+
+    internal fun writeRoutineAlternative(sb: StringBuilder, alt: ActiveRoutineAlternativeSnapshot) {
+        sb.append('{')
+        writeKV(sb, "kind", alt.kind, first = true)
+        writeKVLong(sb, "blockId", alt.blockId)
+        writeKV(sb, "blockTitle", alt.blockTitle)
+        writeKVLong(sb, "exerciseId", alt.exerciseId)
+        writeKV(sb, "exerciseName", alt.exerciseName)
+        writeKV(sb, "note", alt.note)
+        writeKVRaw(sb, "defaultTrackedPrs") {
+            writeArray(sb, alt.defaultTrackedPrs) { writePrSlot(sb, it) }
+        }
+        writeKVRaw(sb, "targetSetsCount") {
+            if (alt.targetSetsCount == null) sb.append("null") else sb.append(alt.targetSetsCount)
+        }
+        writeKVRaw(sb, "targetSpec") {
+            if (alt.targetSpec == null) sb.append("null") else writeRoutineTargetSpec(sb, alt.targetSpec)
+        }
+        writeKVRaw(sb, "exerciseTargets") {
+            sb.append('{')
+            var first = true
+            alt.exerciseTargets.forEach { (k, v) ->
+                if (!first) sb.append(',')
+                first = false
+                writeString(sb, k.toString())
+                sb.append(':')
+                writeRoutineTargetSpec(sb, v)
+            }
+            sb.append('}')
+        }
+        writeKVRaw(sb, "exerciseTargetsByName") {
+            sb.append('{')
+            var first = true
+            alt.exerciseTargetsByName.forEach { (k, v) ->
+                if (!first) sb.append(',')
+                first = false
+                writeString(sb, k)
+                sb.append(':')
+                writeRoutineTargetSpec(sb, v)
+            }
+            sb.append('}')
         }
         sb.append('}')
     }
@@ -179,6 +279,11 @@ object ActiveWorkoutDraftCodec {
                 writeRoutineTargetSpec(sb, v)
             }
             sb.append('}')
+        }
+        if (item.alternatives.isNotEmpty()) {
+            writeKVRaw(sb, "alternatives") {
+                writeArray(sb, item.alternatives) { writeRoutineAlternative(sb, it) }
+            }
         }
         sb.append('}')
     }
@@ -392,6 +497,47 @@ object ActiveWorkoutDraftCodec {
         )
     }
 
+    private fun readSwappedOptionCache(m: Map<*, *>): ActiveSwappedOptionCacheSnapshot {
+        val blockExercises = (m["blockExercises"] as? List<*>)?.mapNotNull { raw ->
+            val em = raw as? Map<*, *> ?: return@mapNotNull null
+            ActiveBlockExerciseSnapshot(
+                id = (em["id"] as? Number)?.toLong() ?: 0L,
+                name = em["name"] as? String ?: "",
+                tracksRepMax = em["tracksRepMax"] as? Boolean ?: false
+            )
+        }.orEmpty()
+        val trackedSlots = (m["trackedPrSlots"] as? List<*>)?.mapNotNull { raw ->
+            (raw as? Map<*, *>)?.let(::readPrSlot)
+        }.orEmpty()
+        val prOverrides = readStringMap(m["prWeightOverrides"] as? Map<*, *>)
+        val customFlags = readBooleanMap(m["customWeightOverrideFlags"] as? Map<*, *>)
+        val explicitFlags = readBooleanMap(m["explicitlyAppliedPrKeys"] as? Map<*, *>)
+        val persistedFlags = readBooleanMap(m["persistedSessionPrKeys"] as? Map<*, *>)
+        val sections = (m["exerciseSections"] as? List<*>)?.mapNotNull { raw ->
+            (raw as? Map<*, *>)?.let(::readExerciseSection)
+        }.orEmpty()
+        return ActiveSwappedOptionCacheSnapshot(
+            itemKind = m["itemKind"] as? String ?: "BLOCK",
+            blockId = (m["blockId"] as? Number)?.toLong() ?: 0L,
+            blockTitle = m["blockTitle"] as? String ?: "",
+            blockInstructions = m["blockInstructions"] as? String ?: "",
+            blockExercises = blockExercises,
+            rawFormat = m["rawFormat"] as? String ?: "",
+            rawScheme = m["rawScheme"] as? String ?: "",
+            rawSection = m["rawSection"] as? String ?: "",
+            rawKind = m["rawKind"] as? String ?: "STRENGTH",
+            rawIsCompleted = m["rawIsCompleted"] as? Boolean ?: true,
+            lastSessionDateFormatted = m["lastSessionDateFormatted"] as? String,
+            hasPreFilledHistory = m["hasPreFilledHistory"] as? Boolean ?: false,
+            trackedPrSlots = trackedSlots,
+            prWeightOverrides = prOverrides,
+            customWeightOverrideFlags = customFlags,
+            explicitlyAppliedPrKeys = explicitFlags,
+            persistedSessionPrKeys = persistedFlags,
+            exerciseSections = sections
+        )
+    }
+
     private fun readLoadedBlock(m: Map<*, *>): ActiveLoadedBlockSnapshot {
         val uiKey = (m["uiKey"] as? String).orEmpty()
         require(uiKey.isNotBlank())
@@ -413,6 +559,12 @@ object ActiveWorkoutDraftCodec {
         val sections = (m["exerciseSections"] as? List<*>)?.mapNotNull { raw ->
             (raw as? Map<*, *>)?.let(::readExerciseSection)
         }.orEmpty()
+        val cachedSwapOptions = linkedMapOf<String, ActiveSwappedOptionCacheSnapshot>()
+        (m["cachedSwapOptions"] as? Map<*, *>)?.forEach { (k, v) ->
+            val key = k as? String ?: return@forEach
+            val cacheMap = v as? Map<*, *> ?: return@forEach
+            cachedSwapOptions[key] = readSwappedOptionCache(cacheMap)
+        }
 
         return ActiveLoadedBlockSnapshot(
             uiKey = uiKey,
@@ -435,7 +587,15 @@ object ActiveWorkoutDraftCodec {
             sourceRoutineItem = routineItem,
             exerciseSections = sections,
             sourceDailyRoutineId = (m["sourceDailyRoutineId"] as? Number)?.toLong(),
-            sourceDailyRoutineTitle = m["sourceDailyRoutineTitle"] as? String ?: ""
+            sourceDailyRoutineTitle = m["sourceDailyRoutineTitle"] as? String ?: "",
+            activeSwapOptionKey = m["activeSwapOptionKey"] as? String,
+            originDailyRoutineId = (m["originDailyRoutineId"] as? Number)?.toLong(),
+            originDailyRoutineTitle = m["originDailyRoutineTitle"] as? String ?: "",
+            originSlotOccurrenceIndex = ((m["originSlotOccurrenceIndex"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            originSlotTotalOccurrences = ((m["originSlotTotalOccurrences"] as? Number)?.toInt() ?: 1).coerceAtLeast(1),
+            saveAsAlternativeChecked = m["saveAsAlternativeChecked"] as? Boolean ?: false,
+            swappedFromTitle = m["swappedFromTitle"] as? String,
+            cachedSwapOptions = cachedSwapOptions
         )
     }
 
@@ -454,6 +614,38 @@ object ActiveWorkoutDraftCodec {
             perSetValues = (m["perSetValues"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
         )
 
+    internal fun readRoutineAlternative(m: Map<*, *>): ActiveRoutineAlternativeSnapshot {
+        val defaultPrs = (m["defaultTrackedPrs"] as? List<*>)?.mapNotNull {
+            (it as? Map<*, *>)?.let(::readPrSlot)
+        }.orEmpty()
+        val targetSpec = (m["targetSpec"] as? Map<*, *>)?.let(::readRoutineTargetSpec)
+        val targetsById = linkedMapOf<Long, ActiveRoutineTargetSpecSnapshot>()
+        (m["exerciseTargets"] as? Map<*, *>)?.forEach { (k, v) ->
+            val id = (k as? String)?.toLongOrNull() ?: return@forEach
+            val specMap = v as? Map<*, *> ?: return@forEach
+            targetsById[id] = readRoutineTargetSpec(specMap)
+        }
+        val targetsByName = linkedMapOf<String, ActiveRoutineTargetSpecSnapshot>()
+        (m["exerciseTargetsByName"] as? Map<*, *>)?.forEach { (k, v) ->
+            val key = k as? String ?: return@forEach
+            val specMap = v as? Map<*, *> ?: return@forEach
+            targetsByName[key] = readRoutineTargetSpec(specMap)
+        }
+        return ActiveRoutineAlternativeSnapshot(
+            kind = m["kind"] as? String ?: "BLOCK",
+            blockId = (m["blockId"] as? Number)?.toLong() ?: 0L,
+            blockTitle = m["blockTitle"] as? String ?: "",
+            exerciseId = (m["exerciseId"] as? Number)?.toLong() ?: 0L,
+            exerciseName = m["exerciseName"] as? String ?: "",
+            note = m["note"] as? String ?: "",
+            defaultTrackedPrs = defaultPrs,
+            targetSetsCount = (m["targetSetsCount"] as? Number)?.toInt(),
+            targetSpec = targetSpec,
+            exerciseTargets = targetsById,
+            exerciseTargetsByName = targetsByName
+        )
+    }
+
     internal fun readRoutineItem(m: Map<*, *>): ActiveRoutineItemSnapshot {
         val defaultPrs = (m["defaultTrackedPrs"] as? List<*>)?.mapNotNull {
             (it as? Map<*, *>)?.let(::readPrSlot)
@@ -471,6 +663,9 @@ object ActiveWorkoutDraftCodec {
             val specMap = v as? Map<*, *> ?: return@forEach
             targetsByName[key] = readRoutineTargetSpec(specMap)
         }
+        val alternatives = (m["alternatives"] as? List<*>)?.mapNotNull {
+            (it as? Map<*, *>)?.let(::readRoutineAlternative)
+        }.orEmpty()
         return ActiveRoutineItemSnapshot(
             kind = m["kind"] as? String ?: "BLOCK",
             blockId = (m["blockId"] as? Number)?.toLong() ?: 0L,
@@ -482,7 +677,8 @@ object ActiveWorkoutDraftCodec {
             targetSetsCount = (m["targetSetsCount"] as? Number)?.toInt(),
             targetSpec = targetSpec,
             exerciseTargets = targetsById,
-            exerciseTargetsByName = targetsByName
+            exerciseTargetsByName = targetsByName,
+            alternatives = alternatives
         )
     }
 

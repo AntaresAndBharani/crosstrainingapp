@@ -412,4 +412,84 @@ class ActiveWorkoutDraftCodecTest {
         assertEquals(88L, decoded.legacyBlocks[0].dailyRoutineId)
         assertNull(decoded.legacyBlocks[1].dailyRoutineId)
     }
+
+    @Test
+    fun `active swap tracking and cachedSwapOptions round-trip cleanly and legacy v1 drafts without swap fields decode safely`() {
+        val today = LocalDate.of(2026, 12, 8)
+        val draft = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = today.toEpochDay(),
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Strength",
+            loadedBlocks = listOf(
+                ActiveLoadedBlockSnapshot(
+                    uiKey = "slot-1",
+                    itemKind = "EXERCISE",
+                    blockId = 0L,
+                    blockTitle = "Leg Press",
+                    sourceDailyRoutineId = null,
+                    sourceDailyRoutineTitle = "",
+                    activeSwapOptionKey = "adhoc:E:name:leg press",
+                    originDailyRoutineId = 50L,
+                    originDailyRoutineTitle = "Lower Strength",
+                    originSlotOccurrenceIndex = 1,
+                    originSlotTotalOccurrences = 2,
+                    saveAsAlternativeChecked = true,
+                    swappedFromTitle = "Back Squat",
+                    cachedSwapOptions = mapOf(
+                        "primary" to ActiveSwappedOptionCacheSnapshot(
+                            itemKind = "EXERCISE",
+                            blockId = 0L,
+                            blockTitle = "Back Squat",
+                            blockInstructions = "Pause bottom",
+                            persistedSessionPrKeys = mapOf("id:1:3" to true),
+                            exerciseSections = listOf(
+                                ActiveExerciseSectionSnapshot(
+                                    exerciseId = 1L,
+                                    exerciseName = "Back Squat",
+                                    weights = listOf("120", "125"),
+                                    repsInputs = listOf("5", "5"),
+                                    metricInputs = listOf("", ""),
+                                    skippedFlags = listOf(false, false)
+                                )
+                            )
+                        )
+                    ),
+                    sourceRoutineItem = ActiveRoutineItemSnapshot(
+                        kind = "EXERCISE",
+                        exerciseId = 1L,
+                        exerciseName = "Back Squat",
+                        alternatives = listOf(
+                            ActiveRoutineAlternativeSnapshot(
+                                kind = "EXERCISE",
+                                exerciseId = 2L,
+                                exerciseName = "Front Squat"
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val encoded = ActiveWorkoutDraftCodec.encode(draft)
+        val decoded = ActiveWorkoutDraftCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals(draft, decoded)
+        val blk = decoded!!.loadedBlocks.single()
+        assertEquals("adhoc:E:name:leg press", blk.activeSwapOptionKey)
+        assertEquals(50L, blk.originDailyRoutineId)
+        assertEquals(1, blk.originSlotOccurrenceIndex)
+        assertEquals(2, blk.originSlotTotalOccurrences)
+        assertTrue(blk.saveAsAlternativeChecked)
+        assertEquals("Back Squat", blk.swappedFromTitle)
+        assertEquals(listOf("120", "125"), blk.cachedSwapOptions["primary"]!!.exerciseSections.single().weights)
+        assertEquals(mapOf("id:1:3" to true), blk.cachedSwapOptions["primary"]!!.persistedSessionPrKeys)
+
+        // Legacy v1 JSON lacking swap & cachedSwapOptions keys decodes with safe defaults
+        val legacyV1 = """{"schemaVersion":1,"dateEpochDay":${today.toEpochDay()},"title":"Leg Day","loadedBlocks":[{"uiKey":"u1","itemKind":"EXERCISE","blockId":0,"blockTitle":"Back Squat","blockExercises":[],"trackedPrSlots":[],"prWeightOverrides":{},"customWeightOverrideFlags":{},"explicitlyAppliedPrKeys":{},"exerciseSections":[]}],"legacyBlocks":[]}"""
+        val legacyDecoded = ActiveWorkoutDraftCodec.decode(legacyV1)!!
+        val legacyBlk = legacyDecoded.loadedBlocks.single()
+        assertNull(legacyBlk.activeSwapOptionKey)
+        assertNull(legacyBlk.originDailyRoutineId)
+        assertFalse(legacyBlk.saveAsAlternativeChecked)
+        assertTrue(legacyBlk.cachedSwapOptions.isEmpty())
+    }
 }
