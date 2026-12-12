@@ -1229,8 +1229,10 @@ object UserCloudSyncManager {
                             val rawNotes = bMap["notes"] as? String ?: ""
                             val setsCount = (bMap["setsCount"] as? Number)?.toInt() ?: 1
                             val noteRemappedIds = repo.provisionExercisesFromRoutineNotes(rawNotes, setsCount)
+                            // Authoritative `exercises` collection mappings (step 1) win over ids
+                            // embedded in routine note headers, which can be stale after a rename.
                             noteRemappedIds.forEach { (remoteId, localId) ->
-                                remoteExerciseIdToLocalId[remoteId] = localId
+                                remoteExerciseIdToLocalId.putIfAbsent(remoteId, localId)
                             }
                             val preserveSeq = com.fractanomics.crosstraining.util.RoutineTargetCodec.hasStructuredHeader(rawNotes)
                             val resolvedCsv = resolveExerciseCsv(

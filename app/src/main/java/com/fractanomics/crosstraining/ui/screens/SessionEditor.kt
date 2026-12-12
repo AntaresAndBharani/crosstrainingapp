@@ -517,11 +517,18 @@ internal fun resolveSessionSaveAttribution(
                 bd
             }
         }
-        return ResolvedSessionSaveAttribution(
-            sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
-            sessionTitle = trimmedTitle,
-            blocks = promotedBlocks
-        )
+        // When every remaining block is an isolated one-off ad-hoc swap, no block carries an explicit
+        // routine id; keeping the session-level link would let `blockBelongsToDailyRoutine` fall back
+        // to it (or to a matching title) and leak the isolated blocks into routine progress/pre-fill.
+        // Fall through to the dropped-link guard below instead.
+        val anyPromotedBlockLinked = promotedBlocks.any { it.dailyRoutineId != null }
+        if (promotedBlocks.isEmpty() || anyPromotedBlockLinked) {
+            return ResolvedSessionSaveAttribution(
+                sessionDailyRoutineId = loadedRoutineId ?: syncTemplateId,
+                sessionTitle = trimmedTitle,
+                blocks = promotedBlocks
+            )
+        }
     }
     if (loadedRoutineId != null) {
         val anyBlockMatchesLoadedRoutine = blockDrafts.any { it.dailyRoutineId == loadedRoutineId }

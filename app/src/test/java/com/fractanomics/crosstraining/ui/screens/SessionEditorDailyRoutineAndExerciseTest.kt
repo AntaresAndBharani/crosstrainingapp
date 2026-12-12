@@ -986,6 +986,31 @@ class SessionEditorDailyRoutineAndExerciseTest {
         )
         assertEquals(50L, promoted.sessionDailyRoutineId)
         assertEquals(listOf(50L, 50L), promoted.blocks.map { it.dailyRoutineId })
+
+        // Case 4: Template sync checked but every remaining block is an isolated one-off ad-hoc swap ->
+        // session link is dropped and the auto-filled routine title reset so no legacy fallback can leak.
+        val isolatedSwap = adHocBlock.copy(isolateFromRoutineTemplateSync = true)
+        val isolatedOnlyWithSync = resolveSessionSaveAttribution(
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Day",
+            rawTitle = "Lower Day",
+            blockDrafts = listOf(isolatedSwap),
+            syncTemplateId = 50L
+        )
+        assertNull(isolatedOnlyWithSync.sessionDailyRoutineId)
+        assertEquals("Pull-ups", isolatedOnlyWithSync.sessionTitle)
+        assertNull(isolatedOnlyWithSync.blocks.single().dailyRoutineId)
+
+        // Case 5: Template sync with a routine block plus an isolated swap -> session link kept, swap stays isolated
+        val mixedWithSync = resolveSessionSaveAttribution(
+            loadedRoutineId = 50L,
+            loadedRoutineTitle = "Lower Day",
+            rawTitle = "Lower Day",
+            blockDrafts = listOf(routineBlock, isolatedSwap),
+            syncTemplateId = 50L
+        )
+        assertEquals(50L, mixedWithSync.sessionDailyRoutineId)
+        assertEquals(listOf(50L, null), mixedWithSync.blocks.map { it.dailyRoutineId })
     }
 
     @Test

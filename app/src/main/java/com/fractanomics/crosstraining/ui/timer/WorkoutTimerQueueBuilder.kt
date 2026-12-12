@@ -301,6 +301,11 @@ object WorkoutTimerQueueBuilder {
      * Updates upcoming queued stage(s) matching [blockKey] when the underlying workout card swaps
      * in place, syncing `workoutLabel` and canonical `totalRounds` while preserving all timer durations
      * and active countdown state. Returns `null` when no queued stage matches or nothing changes.
+     *
+     * `totalRounds` is only re-derived for [TimerMode.EMOM] stages, where rounds map 1:1 to the
+     * card's set count (matching [buildExtrapolatedStage]). User-reconfigured AMRAP / Time Cap /
+     * Tabata / Death By / Rest stages keep their rounds, since `stageTotalSeconds()` multiplies by
+     * rounds and overwriting them would silently inflate the stage duration.
      */
     fun syncQueuedStagesForBlockSwap(
         snapshot: TimerSnapshot,
@@ -317,7 +322,7 @@ object WorkoutTimerQueueBuilder {
             if (stage.config.sourceBlockKey == blockKey) {
                 val nextConfig = stage.config.copy(
                     workoutLabel = cleanTitle.ifBlank { stage.config.workoutLabel },
-                    totalRounds = cleanRounds
+                    totalRounds = if (stage.config.mode == TimerMode.EMOM) cleanRounds else stage.config.totalRounds
                 )
                 if (nextConfig != stage.config) {
                     changed = true
