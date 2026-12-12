@@ -9,6 +9,7 @@ import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
@@ -320,5 +321,71 @@ class LibraryDailyRoutinesTest {
         val reopened = seed.copy(items = composerItems.map { it.toActiveSnapshot() })
         assertEquals(seed.originalItems, reopened.items)
         assertFalse(reopened.hasUnsavedChanges())
+    }
+
+    @Test
+    fun `DailyRoutineComposerState supports alternatives reorder promote undo validation and chip badge formatting`() {
+        val frontSquat = Exercise(5L, "Front Squat", ExerciseCategory.BARBELL, MetricType.WEIGHT, "kg", true)
+        val airBike = Exercise(6L, "Air Bike", ExerciseCategory.MACHINE, MetricType.CALORIES, "cal", false)
+        val state = DailyRoutineComposerState()
+        state.title = "Lower + Alternatives"
+        state.addExercise(backSquat)
+        val uid = state.items.single().uid
+        state.enableExerciseTargets(uid)
+
+        // Add 2 alternatives (1 dedup duplicate skipped)
+        val added = state.addAlternativesToItem(
+            uid,
+            listOf(
+                DailyRoutineAlternative.StandaloneExercise(frontSquat.id, frontSquat.name, resolvedExercise = frontSquat),
+                DailyRoutineAlternative.StandaloneExercise(backSquat.id, backSquat.name, resolvedExercise = backSquat), // primary dup
+                DailyRoutineAlternative.BlockRef(snatchBlock.id, snatchBlock.title, resolvedBlock = snatchBlock)
+            )
+        )
+        assertEquals(2, added)
+        assertEquals("EX: Back Squat (4×8 reps) · +2 alts", formatDailyRoutineItemChipLabel(state.items.single().item))
+
+        // Move second alternative up -> BlockRef is now at index 0
+        assertTrue(state.moveAlternativeUp(uid, 1))
+        assertTrue(state.items.single().item.alternatives[0] is DailyRoutineAlternative.BlockRef)
+        assertTrue(state.moveAlternativeDown(uid, 0))
+        assertTrue(state.items.single().item.alternatives[0] is DailyRoutineAlternative.StandaloneExercise)
+
+        // Configure custom all-zero target on alternative -> invalidates save with DAILY_ROUTINE_ALL_ZERO_TARGET_ERROR
+        state.enableAltExerciseTargets(uid, 0)
+        state.updateAltExerciseTargetMode(uid, 0, TargetMode.PER_SET)
+        for (i in 0 until 4) {
+            state.updateAltExercisePerSetValue(uid, 0, i, 0)
+        }
+        assertTrue(state.hasInvalidTargets)
+        assertFalse(state.canSave)
+        assertEquals(DAILY_ROUTINE_ALL_ZERO_TARGET_ERROR, state.validationErrorMessage)
+
+        // Clear alternative targets -> restores valid state and reverts to inheriting primary target
+        val clearedSnapshot = state.clearAltTargetsWithSnapshot(uid, 0)
+        assertNotNull(clearedSnapshot)
+        assertTrue(state.canSave)
+
+        // Promote compatible Front Squat alternative -> materializes inherited target onto new primary and rotates Back Squat into alt 0
+        val beforePromote = state.promoteAlternativeToPrimaryWithSnapshot(uid, 0)!!
+        val promotedItem = state.items.single().item as DailyRoutineItem.StandaloneExercise
+        assertEquals("Front Squat", promotedItem.exerciseName)
+        assertEquals(8, promotedItem.targetSpec!!.fixedValue)
+        assertEquals("Back Squat", (promotedItem.alternatives[0] as DailyRoutineAlternative.StandaloneExercise).exerciseName)
+
+        // Undo promote via snapshot restore
+        state.restoreItemPayload(beforePromote)
+        assertEquals("Back Squat", (state.items.single().item as DailyRoutineItem.StandaloneExercise).exerciseName)
+
+        // Remove an alternative and check +1 alt chip label
+        val removedSnap = state.removeAlternativeWithSnapshot(uid, 1)!!
+        assertEquals(1, state.items.single().item.alternatives.size)
+        assertEquals("EX: Back Squat (4×8 reps) · +1 alt", formatDailyRoutineItemChipLabel(state.items.single().item))
+
+        state.restoreItemPayload(removedSnap)
+        assertEquals(2, state.items.single().item.alternatives.size)
+
+        // Verify unused airBike ref compiles cleanly
+        assertEquals("Air Bike", airBike.name)
     }
 }

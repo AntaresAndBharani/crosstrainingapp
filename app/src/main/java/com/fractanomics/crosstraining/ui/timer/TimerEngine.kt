@@ -534,6 +534,26 @@ class TimerEngine(
         )
     }
 
+    /** Updates only the active stage's workout label during an in-session swap without disturbing clock, rounds, or overrides. */
+    fun updateActiveWorkoutLabel(
+        newLabel: String,
+        expectedSourceBlockKey: String? = null
+    ): Boolean {
+        val current = _snapshot.value
+        if (current.phase == TimerPhase.IDLE || current.phase == TimerPhase.FINISHED) return false
+        if (expectedSourceBlockKey != null && current.activeConfig.sourceBlockKey != expectedSourceBlockKey) {
+            return false
+        }
+        val clean = newLabel.trim().ifBlank { return false }
+        if (current.workoutLabel == clean && config.workoutLabel == clean) return false
+        config = config.copy(workoutLabel = clean)
+        _snapshot.value = current.copy(
+            workoutLabel = clean,
+            activeConfig = config
+        )
+        return true
+    }
+
     /** Updates a specific queued stage by [stageId] in place, syncing active transition countdown if head. */
     fun updateQueuedStage(stageId: String, updated: QueuedTimerStage) {
         val current = _snapshot.value

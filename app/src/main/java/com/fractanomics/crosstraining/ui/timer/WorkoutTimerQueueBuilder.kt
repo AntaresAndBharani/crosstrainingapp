@@ -296,4 +296,39 @@ object WorkoutTimerQueueBuilder {
         }
         return mutable.toList()
     }
+
+    /**
+     * Updates upcoming queued stage(s) matching [blockKey] when the underlying workout card swaps
+     * in place, syncing `workoutLabel` and canonical `totalRounds` while preserving all timer durations
+     * and active countdown state. Returns `null` when no queued stage matches or nothing changes.
+     */
+    fun syncQueuedStagesForBlockSwap(
+        snapshot: TimerSnapshot,
+        blockKey: String,
+        newTitle: String,
+        newTotalRounds: Int
+    ): List<QueuedTimerStage>? {
+        if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
+        if (blockKey.isBlank()) return null
+        val cleanTitle = newTitle.trim()
+        val cleanRounds = newTotalRounds.coerceAtLeast(1)
+        var changed = false
+        val updated = snapshot.queuedStages.map { stage ->
+            if (stage.config.sourceBlockKey == blockKey) {
+                val nextConfig = stage.config.copy(
+                    workoutLabel = cleanTitle.ifBlank { stage.config.workoutLabel },
+                    totalRounds = cleanRounds
+                )
+                if (nextConfig != stage.config) {
+                    changed = true
+                    stage.copy(config = nextConfig)
+                } else {
+                    stage
+                }
+            } else {
+                stage
+            }
+        }
+        return if (changed) updated else null
+    }
 }

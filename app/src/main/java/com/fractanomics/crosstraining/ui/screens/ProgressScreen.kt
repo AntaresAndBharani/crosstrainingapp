@@ -4575,6 +4575,29 @@ private fun DailyRoutineConstituentOverviewCard(
                 }
             }
 
+            if (item.alternativeSummaries.isNotEmpty()) {
+                val altCount = item.alternativeSummaries.size
+                val loggedAltCount = item.alternativeSummaries.count { it.dayPerformances.isNotEmpty() }
+                val altBadgeText = buildString {
+                    append("+$altCount ${if (altCount == 1) "alt" else "alts"}")
+                    if (loggedAltCount > 0) append(" · $loggedAltCount logged")
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = altBadgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
             if (item.subtitle.isNotBlank()) {
                 Text(
                     text = item.subtitle,
@@ -4799,6 +4822,11 @@ private fun DailyRoutineConstituentDrillDown(
     onBackToOverview: () -> Unit,
     onLogWeight: () -> Unit = {}
 ) {
+    var selectedOptionKey by remember(item.key) { mutableStateOf<String?>(null) }
+    val activeSummary = selectedOptionKey?.let { key ->
+        item.alternativeSummaries.firstOrNull { it.key == key }
+    } ?: item
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4809,9 +4837,9 @@ private fun DailyRoutineConstituentDrillDown(
             onClick = onBackToOverview,
             label = { Text("⬅ All Items", maxLines = 1, softWrap = false) }
         )
-        ConstituentTypeBadge(item.itemType)
+        ConstituentTypeBadge(activeSummary.itemType)
         Text(
-            text = item.title,
+            text = activeSummary.title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -4820,23 +4848,68 @@ private fun DailyRoutineConstituentDrillDown(
         )
     }
 
-    if (item.subtitle.isNotBlank()) {
+    if (activeSummary.subtitle.isNotBlank()) {
         Text(
-            text = item.subtitle,
+            text = activeSummary.subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 
+    if (item.alternativeSummaries.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Routine slot options (isolated per movement):",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedOptionKey == null,
+                        onClick = { selectedOptionKey = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = {
+                            Text(
+                                "Primary: ${item.title} (${item.dayPerformances.size})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                }
+                items(item.alternativeSummaries, key = { it.key }) { altSummary ->
+                    FilterChip(
+                        selected = selectedOptionKey == altSummary.key,
+                        onClick = {
+                            selectedOptionKey = if (selectedOptionKey == altSummary.key) null else altSummary.key
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = {
+                            Text(
+                                "Alt: ${altSummary.title} (${altSummary.dayPerformances.size})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     val exercisesById = remember(exercises) { exercises.associateBy { it.id } }
-    var selectedExerciseKey by remember(item.key) { mutableStateOf<String?>(null) }
-    val selectedExercise = if (item.itemType == DailyRoutineItemType.BLOCK) {
-        item.blockExercises.firstOrNull { complexExerciseFilterKey(it) == selectedExerciseKey }
+    var selectedExerciseKey by remember(activeSummary.key) { mutableStateOf<String?>(null) }
+    val selectedExercise = if (activeSummary.itemType == DailyRoutineItemType.BLOCK) {
+        activeSummary.blockExercises.firstOrNull { complexExerciseFilterKey(it) == selectedExerciseKey }
     } else {
         null
     }
 
-    if (item.itemType == DailyRoutineItemType.BLOCK && item.blockExercises.size >= 2) {
+    if (activeSummary.itemType == DailyRoutineItemType.BLOCK && activeSummary.blockExercises.size >= 2) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Filter by exercise (within $routineTitle):",
@@ -4855,9 +4928,9 @@ private fun DailyRoutineConstituentDrillDown(
                         label = { Text("All exercises", maxLines = 1, softWrap = false) }
                     )
                 }
-                items(item.blockExercises, key = { complexExerciseFilterKey(it) }) { ex ->
+                items(activeSummary.blockExercises, key = { complexExerciseFilterKey(it) }) { ex ->
                     val exKey = complexExerciseFilterKey(ex)
-                    val sessionCount = item.performances
+                    val sessionCount = activeSummary.performances
                         .filter { performanceMatchesComplexExercise(it, ex) }
                         .map { it.sessionId }
                         .distinct()
@@ -4881,18 +4954,18 @@ private fun DailyRoutineConstituentDrillDown(
         }
     }
 
-    val (activePerformances, activeUnit) = remember(item, selectedExercise, exercisesById, weightUnit) {
+    val (activePerformances, activeUnit) = remember(activeSummary, selectedExercise, exercisesById, weightUnit) {
         filterComplexDrillDownPerformances(
-            item = item,
+            item = activeSummary,
             selectedExercise = selectedExercise,
             exercisesById = exercisesById,
             weightUnit = weightUnit
         )
     }
-    val activeDays = remember(activePerformances, item.dayPerformances, selectedExercise) {
-        if (selectedExercise == null) item.dayPerformances else activePerformances.byDay()
+    val activeDays = remember(activePerformances, activeSummary.dayPerformances, selectedExercise) {
+        if (selectedExercise == null) activeSummary.dayPerformances else activePerformances.byDay()
     }
-    val activeTitlePrefix = selectedExercise?.name ?: item.title
+    val activeTitlePrefix = selectedExercise?.name ?: activeSummary.title
 
     if (activeDays.isNotEmpty()) {
         KpiRows(
@@ -4912,7 +4985,7 @@ private fun DailyRoutineConstituentDrillDown(
         )
     }
 
-    if (item.bestPrBadges.isNotEmpty()) {
+    if (activeSummary.bestPrBadges.isNotEmpty()) {
         SectionCard(title = "All-time PRs") {
             Text(
                 text = "Across all workouts",
@@ -4923,7 +4996,7 @@ private fun DailyRoutineConstituentDrillDown(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                item.bestPrBadges.forEach { badge ->
+                activeSummary.bestPrBadges.forEach { badge ->
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(10.dp)
@@ -4942,8 +5015,8 @@ private fun DailyRoutineConstituentDrillDown(
     BlockHistoryCard(
         blocks = activePerformances,
         unit = activeUnit,
-        selectionKey = "daily-routine-${item.key}-${selectedExerciseKey ?: "all"}",
-        emptyMessage = "No sessions logged for ${selectedExercise?.name ?: item.title} in $routineTitle yet.",
+        selectionKey = "daily-routine-${activeSummary.key}-${selectedExerciseKey ?: "all"}",
+        emptyMessage = "No sessions logged for ${selectedExercise?.name ?: activeSummary.title} in $routineTitle yet.",
         repMaxes = repMaxes,
         exercises = exercises,
         weightIndex = weightIndex,

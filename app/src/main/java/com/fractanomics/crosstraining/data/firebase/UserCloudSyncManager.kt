@@ -1227,18 +1227,10 @@ object UserCloudSyncManager {
                         val bList = rwbMap["blocks"] as? List<Map<String, Any>> ?: emptyList()
                         val blocks = bList.mapIndexed { idx, bMap ->
                             val rawNotes = bMap["notes"] as? String ?: ""
-                            AvailableBlockCodec.decodeTrackedPrHeader(rawNotes).forEach { slot ->
-                                if (slot.movementName.isNotBlank()) {
-                                    repo.getOrCreateExercise(slot.movementName.trim())
-                                }
-                            }
-                            DailyRoutineCodec.decodeItemHeader(rawNotes)?.let { drHeader ->
-                                if (drHeader.itemType == DailyRoutineItemType.EXERCISE && drHeader.refName.isNotBlank()) {
-                                    val localEx = repo.getOrCreateExercise(drHeader.refName.trim())
-                                    if (drHeader.refId > 0L) {
-                                        remoteExerciseIdToLocalId[drHeader.refId] = localEx.id
-                                    }
-                                }
+                            val setsCount = (bMap["setsCount"] as? Number)?.toInt() ?: 1
+                            val noteRemappedIds = repo.provisionExercisesFromRoutineNotes(rawNotes, setsCount)
+                            noteRemappedIds.forEach { (remoteId, localId) ->
+                                remoteExerciseIdToLocalId[remoteId] = localId
                             }
                             val preserveSeq = com.fractanomics.crosstraining.util.RoutineTargetCodec.hasStructuredHeader(rawNotes)
                             val resolvedCsv = resolveExerciseCsv(
@@ -1253,7 +1245,7 @@ object UserCloudSyncManager {
                                 name = bMap["name"] as? String ?: "",
                                 kind = runCatching { BlockKind.valueOf(bMap["kind"] as String) }.getOrDefault(BlockKind.WEIGHTLIFTING),
                                 format = bMap["format"] as? String ?: "",
-                                setsCount = (bMap["setsCount"] as? Number)?.toInt() ?: 1,
+                                setsCount = setsCount,
                                 targetRepsScheme = bMap["targetRepsScheme"] as? String ?: "",
                                 exerciseIdsCsv = resolvedCsv,
                                 notes = rawNotes,
@@ -2076,6 +2068,8 @@ object UserCloudSyncManager {
                     val bList = rwbMap["blocks"] as? List<Map<String, Any>> ?: emptyList()
                     val blocks = bList.mapIndexed { idx, bMap ->
                         val rawNotes = bMap["notes"] as? String ?: ""
+                        val setsCount = (bMap["setsCount"] as? Number)?.toInt() ?: 1
+                        repo.provisionExercisesFromRoutineNotes(rawNotes, setsCount)
                         val preserveSeq = com.fractanomics.crosstraining.util.RoutineTargetCodec.hasStructuredHeader(rawNotes)
                         val namesCsv = bMap["exerciseNamesCsv"] as? String
                         val resolvedIdsCsv = if (!namesCsv.isNullOrBlank()) {
@@ -2093,7 +2087,7 @@ object UserCloudSyncManager {
                             name = bMap["name"] as? String ?: "",
                             kind = runCatching { BlockKind.valueOf(bMap["kind"] as String) }.getOrDefault(BlockKind.WEIGHTLIFTING),
                             format = bMap["format"] as? String ?: "",
-                            setsCount = (bMap["setsCount"] as? Number)?.toInt() ?: 1,
+                            setsCount = setsCount,
                             targetRepsScheme = bMap["targetRepsScheme"] as? String ?: "",
                             exerciseIdsCsv = resolvedIdsCsv,
                             notes = rawNotes,

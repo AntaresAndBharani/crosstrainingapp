@@ -29,7 +29,7 @@ data class ActiveRoutineTargetSpecSnapshot(
 )
 
 @Immutable
-data class ActiveRoutineItemSnapshot(
+data class ActiveRoutineAlternativeSnapshot(
     val kind: String, // "BLOCK" or "EXERCISE"
     val blockId: Long = 0L,
     val blockTitle: String = "",
@@ -41,6 +41,22 @@ data class ActiveRoutineItemSnapshot(
     val targetSpec: ActiveRoutineTargetSpecSnapshot? = null,
     val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
     val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap()
+)
+
+@Immutable
+data class ActiveRoutineItemSnapshot(
+    val kind: String, // "BLOCK" or "EXERCISE"
+    val blockId: Long = 0L,
+    val blockTitle: String = "",
+    val exerciseId: Long = 0L,
+    val exerciseName: String = "",
+    val note: String = "",
+    val defaultTrackedPrs: List<ActiveTrackedPrSlotSnapshot> = emptyList(),
+    val targetSetsCount: Int? = null,
+    val targetSpec: ActiveRoutineTargetSpecSnapshot? = null,
+    val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
+    val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
+    val alternatives: List<ActiveRoutineAlternativeSnapshot> = emptyList()
 )
 
 @Immutable
@@ -79,6 +95,28 @@ data class ActiveExerciseSectionSnapshot(
 }
 
 @Immutable
+data class ActiveSwappedOptionCacheSnapshot(
+    val itemKind: String = "BLOCK", // "BLOCK" or "EXERCISE"
+    val blockId: Long = 0L,
+    val blockTitle: String = "",
+    val blockInstructions: String = "",
+    val blockExercises: List<ActiveBlockExerciseSnapshot> = emptyList(),
+    val rawFormat: String = "",
+    val rawScheme: String = "",
+    val rawSection: String = "",
+    val rawKind: String = BlockKind.STRENGTH.name,
+    val rawIsCompleted: Boolean = true,
+    val lastSessionDateFormatted: String? = null,
+    val hasPreFilledHistory: Boolean = false,
+    val trackedPrSlots: List<ActiveTrackedPrSlotSnapshot> = emptyList(),
+    val prWeightOverrides: Map<String, String> = emptyMap(),
+    val customWeightOverrideFlags: Map<String, Boolean> = emptyMap(),
+    val explicitlyAppliedPrKeys: Map<String, Boolean> = emptyMap(),
+    val persistedSessionPrKeys: Map<String, Boolean> = emptyMap(),
+    val exerciseSections: List<ActiveExerciseSectionSnapshot> = emptyList()
+)
+
+@Immutable
 data class ActiveLoadedBlockSnapshot(
     val uiKey: String,
     val itemKind: String = "BLOCK", // "BLOCK" or "EXERCISE"
@@ -100,7 +138,15 @@ data class ActiveLoadedBlockSnapshot(
     val sourceRoutineItem: ActiveRoutineItemSnapshot? = null,
     val exerciseSections: List<ActiveExerciseSectionSnapshot> = emptyList(),
     val sourceDailyRoutineId: Long? = null,
-    val sourceDailyRoutineTitle: String = ""
+    val sourceDailyRoutineTitle: String = "",
+    val activeSwapOptionKey: String? = null,
+    val originDailyRoutineId: Long? = null,
+    val originDailyRoutineTitle: String = "",
+    val originSlotOccurrenceIndex: Int = 0,
+    val originSlotTotalOccurrences: Int = 1,
+    val saveAsAlternativeChecked: Boolean = false,
+    val swappedFromTitle: String? = null,
+    val cachedSwapOptions: Map<String, ActiveSwappedOptionCacheSnapshot> = emptyMap()
 ) {
     fun countLoggedSets(): Int {
         if (exerciseSections.isEmpty()) return 0

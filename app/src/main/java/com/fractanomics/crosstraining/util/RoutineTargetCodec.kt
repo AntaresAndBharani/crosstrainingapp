@@ -169,12 +169,12 @@ object RoutineTargetCodec {
 
     /**
      * Any machine-readable metadata header line (`[rb_v2=...]`, Available Block `[ab_prs=...]`,
-     * Daily Routine item `[dr_item=...]`, or session `[log_metric=...]`) stripped from human-visible
-     * notes. Kept separate from [HEADER_LINE_REGEX] so non-`rb_v2` payloads are never decoded as
-     * `rb_v2` target slots.
+     * Daily Routine item `[dr_item=...]`, Daily Routine alternatives `[dr_alts=...]`, or session
+     * `[log_metric=...]`) stripped from human-visible notes. Kept separate from
+     * [HEADER_LINE_REGEX] so non-`rb_v2` payloads are never decoded as `rb_v2` target slots.
      */
     private val METADATA_HEADER_LINE_REGEX = Regex(
-        """^\[(?:rb_v2|ab_prs|dr_item|log_metric)=([^\]]*)]\s*\r?\n?""",
+        """^\[(?:rb_v2|ab_prs|dr_item|dr_alts|log_metric)=([^\]]*)]\s*\r?\n?""",
         RegexOption.IGNORE_CASE
     )
 
@@ -248,6 +248,44 @@ object RoutineTargetCodec {
         return remaining.trim()
     }
 
+    fun encodeTargetSlotToken(
+        slot: RoutineExerciseTargetSpec,
+        setsCount: Int
+    ): String {
+        val normalizedSets = setsCount.coerceAtLeast(1)
+        val cleanFixed = slot.fixedValue.coerceAtLeast(0)
+        val values = when (slot.mode) {
+            TargetMode.FIXED -> List(normalizedSets) { cleanFixed }
+            TargetMode.PER_SET -> resizePerSetValues(slot.perSetValues, cleanFixed, normalizedSets)
+        }
+        return "${slot.metric.name}:${slot.mode.name}:$cleanFixed:${values.joinToString(".")}"
+    }
+
+    fun decodeTargetSlotToken(
+        rawSlot: String,
+        setsCount: Int
+    ): RoutineExerciseTargetSpec? {
+        val normalizedSets = setsCount.coerceAtLeast(1)
+        val parts = rawSlot.trim().split(":")
+        if (parts.size < 4) return null
+        val metric = ExerciseTargetMetric.fromTokenOrNull(parts[0]) ?: return null
+        val mode = TargetMode.fromTokenOrNull(parts[1]) ?: return null
+        val fixedVal = parts[2].trim().toIntOrNull()?.coerceAtLeast(0) ?: metric.defaultFixedValue
+        val rawValues = parts[3].split(".")
+            .mapNotNull { it.trim().toIntOrNull()?.coerceAtLeast(0) }
+        val normalizedValues = if (mode == TargetMode.FIXED) {
+            List(normalizedSets) { fixedVal }
+        } else {
+            resizePerSetValues(rawValues, fixedVal, normalizedSets)
+        }
+        return RoutineExerciseTargetSpec(
+            metric = metric,
+            mode = mode,
+            fixedValue = fixedVal,
+            perSetValues = normalizedValues
+        )
+    }
+
     fun encodeNotesWithTargets(
         cleanNotes: String,
         slots: List<RoutineExerciseTargetSpec>,
@@ -257,12 +295,7 @@ object RoutineTargetCodec {
         if (slots.isEmpty()) return sanitizedNotes
         val normalizedSets = setsCount.coerceAtLeast(1)
         val encodedSlots = slots.joinToString(";") { slot ->
-            val cleanFixed = slot.fixedValue.coerceAtLeast(0)
-            val values = when (slot.mode) {
-                TargetMode.FIXED -> List(normalizedSets) { cleanFixed }
-                TargetMode.PER_SET -> resizePerSetValues(slot.perSetValues, cleanFixed, normalizedSets)
-            }
-            "${slot.metric.name}:${slot.mode.name}:$cleanFixed:${values.joinToString(".")}"
+            encodeTargetSlotToken(slot, normalizedSets)
         }
         val header = "$HEADER_PREFIX$encodedSlots]"
         return if (sanitizedNotes.isBlank()) header else "$header\n$sanitizedNotes"
@@ -275,24 +308,7 @@ object RoutineTargetCodec {
         val normalizedSets = setsCount.coerceAtLeast(1)
 
         val parsed = payload.split(";").mapNotNull { rawSlot ->
-            val parts = rawSlot.trim().split(":")
-            if (parts.size < 4) return@mapNotNull null
-            val metric = ExerciseTargetMetric.fromTokenOrNull(parts[0]) ?: return@mapNotNull null
-            val mode = TargetMode.fromTokenOrNull(parts[1]) ?: return@mapNotNull null
-            val fixedVal = parts[2].trim().toIntOrNull()?.coerceAtLeast(0) ?: metric.defaultFixedValue
-            val rawValues = parts[3].split(".")
-                .mapNotNull { it.trim().toIntOrNull()?.coerceAtLeast(0) }
-            val normalizedValues = if (mode == TargetMode.FIXED) {
-                List(normalizedSets) { fixedVal }
-            } else {
-                resizePerSetValues(rawValues, fixedVal, normalizedSets)
-            }
-            RoutineExerciseTargetSpec(
-                metric = metric,
-                mode = mode,
-                fixedValue = fixedVal,
-                perSetValues = normalizedValues
-            )
+            decodeTargetSlotToken(rawSlot, normalizedSets)
         }
         return parsed.takeIf { it.isNotEmpty() }
     }

@@ -6,6 +6,7 @@ import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
@@ -340,8 +341,8 @@ internal fun ActiveRoutineTargetSpecSnapshot.toDomain(): RoutineExerciseTargetSp
         perSetValues = perSetValues.toList()
     )
 
-internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = when (this) {
-    is DailyRoutineItem.BlockRef -> ActiveRoutineItemSnapshot(
+internal fun DailyRoutineAlternative.toActiveSnapshot(): ActiveRoutineAlternativeSnapshot = when (this) {
+    is DailyRoutineAlternative.BlockRef -> ActiveRoutineAlternativeSnapshot(
         kind = "BLOCK",
         blockId = blockId,
         blockTitle = blockTitle,
@@ -350,7 +351,7 @@ internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = wh
         exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toActiveSnapshot() }
     )
 
-    is DailyRoutineItem.StandaloneExercise -> ActiveRoutineItemSnapshot(
+    is DailyRoutineAlternative.StandaloneExercise -> ActiveRoutineAlternativeSnapshot(
         kind = "EXERCISE",
         exerciseId = exerciseId,
         exerciseName = exerciseName,
@@ -363,18 +364,16 @@ internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = wh
     )
 }
 
-internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
+internal fun ActiveRoutineAlternativeSnapshot.toDailyRoutineAlternative(
     availableBlocks: List<AvailableBlock>,
     exercises: List<Exercise>
-): DailyRoutineItem = if (kind.equals("EXERCISE", ignoreCase = true)) {
+): DailyRoutineAlternative = if (kind.equals("EXERCISE", ignoreCase = true)) {
     val cleanLower = exerciseName.trim().lowercase()
     val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
-        exercises.firstOrNull { it.id == id }
+        exercises.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.name.trim().lowercase() == cleanLower) }
     } ?: exercises.firstOrNull { it.name.trim().lowercase() == cleanLower }
-    // Preserve the persisted id/name verbatim (only attach the resolved reference) so that
-    // DailyRoutineItem -> snapshot -> DailyRoutineItem -> snapshot is an identity mapping and
-    // opening an untouched edit of a legacy name-only reference is never flagged dirty.
-    DailyRoutineItem.StandaloneExercise(
+        ?: exerciseId.takeIf { it > 0L }?.let { id -> exercises.firstOrNull { it.id == id } }
+    DailyRoutineAlternative.StandaloneExercise(
         exerciseId = exerciseId,
         exerciseName = exerciseName,
         note = note,
@@ -388,9 +387,10 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
 } else {
     val cleanLower = blockTitle.trim().lowercase()
     val resolvedBlk = blockId.takeIf { it > 0L }?.let { id ->
-        availableBlocks.firstOrNull { it.id == id }
+        availableBlocks.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.title.trim().lowercase() == cleanLower) }
     } ?: availableBlocks.firstOrNull { it.title.trim().lowercase() == cleanLower }
-    DailyRoutineItem.BlockRef(
+        ?: blockId.takeIf { it > 0L }?.let { id -> availableBlocks.firstOrNull { it.id == id } }
+    DailyRoutineAlternative.BlockRef(
         blockId = blockId,
         blockTitle = blockTitle,
         resolvedBlock = resolvedBlk,
@@ -398,4 +398,71 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
         exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },
         exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toDomain() }
     )
+}
+
+internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = when (this) {
+    is DailyRoutineItem.BlockRef -> ActiveRoutineItemSnapshot(
+        kind = "BLOCK",
+        blockId = blockId,
+        blockTitle = blockTitle,
+        targetSetsCount = targetSetsCount,
+        exerciseTargets = exerciseTargets.mapValues { it.value.toActiveSnapshot() },
+        exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toActiveSnapshot() },
+        alternatives = alternatives.map { it.toActiveSnapshot() }
+    )
+
+    is DailyRoutineItem.StandaloneExercise -> ActiveRoutineItemSnapshot(
+        kind = "EXERCISE",
+        exerciseId = exerciseId,
+        exerciseName = exerciseName,
+        note = note,
+        defaultTrackedPrs = defaultTrackedPrs.map {
+            ActiveTrackedPrSlotSnapshot(it.movementId, it.movementName, it.rmReps)
+        },
+        targetSetsCount = targetSetsCount,
+        targetSpec = targetSpec?.toActiveSnapshot(),
+        alternatives = alternatives.map { it.toActiveSnapshot() }
+    )
+}
+
+internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
+    availableBlocks: List<AvailableBlock>,
+    exercises: List<Exercise>
+): DailyRoutineItem {
+    val resolvedAlternatives = alternatives.map { it.toDailyRoutineAlternative(availableBlocks, exercises) }
+    return if (kind.equals("EXERCISE", ignoreCase = true)) {
+        val cleanLower = exerciseName.trim().lowercase()
+        val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
+            exercises.firstOrNull { it.id == id }
+        } ?: exercises.firstOrNull { it.name.trim().lowercase() == cleanLower }
+        // Preserve the persisted id/name verbatim (only attach the resolved reference) so that
+        // DailyRoutineItem -> snapshot -> DailyRoutineItem -> snapshot is an identity mapping and
+        // opening an untouched edit of a legacy name-only reference is never flagged dirty.
+        DailyRoutineItem.StandaloneExercise(
+            exerciseId = exerciseId,
+            exerciseName = exerciseName,
+            note = note,
+            defaultTrackedPrs = defaultTrackedPrs.map {
+                TrackedPrSlot(it.movementId, it.movementName, it.rmReps)
+            },
+            resolvedExercise = resolvedEx,
+            targetSetsCount = targetSetsCount,
+            targetSpec = targetSpec?.toDomain(),
+            alternatives = resolvedAlternatives
+        )
+    } else {
+        val cleanLower = blockTitle.trim().lowercase()
+        val resolvedBlk = blockId.takeIf { it > 0L }?.let { id ->
+            availableBlocks.firstOrNull { it.id == id }
+        } ?: availableBlocks.firstOrNull { it.title.trim().lowercase() == cleanLower }
+        DailyRoutineItem.BlockRef(
+            blockId = blockId,
+            blockTitle = blockTitle,
+            resolvedBlock = resolvedBlk,
+            targetSetsCount = targetSetsCount,
+            exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },
+            exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toDomain() },
+            alternatives = resolvedAlternatives
+        )
+    }
 }

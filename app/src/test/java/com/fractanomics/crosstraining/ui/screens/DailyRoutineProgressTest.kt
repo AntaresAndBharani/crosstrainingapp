@@ -18,6 +18,7 @@ import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.ConstituentTrendDirection
 import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
@@ -338,5 +339,246 @@ class DailyRoutineProgressTest {
             "250m",
             formatBlockSetToken(BlockSet(blockId = 1L, position = 0, reps = 1, metricValue = 250.0), "[log_metric=METERS]")
         )
+    }
+
+    @Test
+    fun `computeDailyRoutineProgress builds isolated alternativeSummaries for exercise and complex alternatives`() {
+        val backSquat = Exercise(id = 1L, name = "Back Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val frontSquat = Exercise(id = 2L, name = "Front Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val ohSquat = Exercise(id = 3L, name = "Overhead Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val snatch = Exercise(id = 4L, name = "Snatch", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val clean = Exercise(id = 5L, name = "Clean", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val pullUps = Exercise(id = 6L, name = "Pull-ups", category = ExerciseCategory.GYMNASTICS, metricType = MetricType.REPS)
+        val exercises = listOf(backSquat, frontSquat, ohSquat, snatch, clean, pullUps)
+
+        val snatchWaveBlock = com.fractanomics.crosstraining.util.AvailableBlock(
+            id = 10L,
+            title = "Snatch Wave",
+            instructions = "",
+            exercises = listOf(
+                com.fractanomics.crosstraining.util.AvailableBlockExercise(
+                    id = snatch.id,
+                    name = snatch.name,
+                    tracksRepMax = true
+                )
+            ),
+            trackedPrs = emptyList()
+        )
+        val cleanWaveBlock = com.fractanomics.crosstraining.util.AvailableBlock(
+            id = 11L,
+            title = "Clean Wave",
+            instructions = "",
+            exercises = listOf(
+                com.fractanomics.crosstraining.util.AvailableBlockExercise(
+                    id = clean.id,
+                    name = clean.name,
+                    tracksRepMax = true
+                )
+            ),
+            trackedPrs = emptyList()
+        )
+
+        val routine = DailyRoutine(
+            id = 100L,
+            title = "Lower Power",
+            notes = "",
+            items = listOf(
+                DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    alternatives = listOf(
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = frontSquat.id,
+                            exerciseName = frontSquat.name,
+                            resolvedExercise = frontSquat
+                        )
+                    )
+                ),
+                DailyRoutineItem.BlockRef(
+                    blockId = snatchWaveBlock.id,
+                    blockTitle = snatchWaveBlock.title,
+                    resolvedBlock = snatchWaveBlock,
+                    alternatives = listOf(
+                        DailyRoutineAlternative.BlockRef(
+                            blockId = cleanWaveBlock.id,
+                            blockTitle = cleanWaveBlock.title,
+                            resolvedBlock = cleanWaveBlock
+                        ),
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = ohSquat.id,
+                            exerciseName = ohSquat.name,
+                            resolvedExercise = ohSquat
+                        )
+                    )
+                )
+            )
+        )
+
+        val sessions = listOf(
+            // Session 1: both primaries logged under routine 100
+            SessionWithBlocks(
+                session = Session(id = 1L, cycleId = 1L, date = LocalDate.of(2026, 12, 1), title = "Lower Power", dailyRoutineId = 100L),
+                blocks = listOf(
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 11L,
+                            sessionId = 1L,
+                            position = 0,
+                            name = "Back Squat",
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = backSquat.id,
+                            exerciseIdsCsv = backSquat.id.toString(),
+                            dailyRoutineId = 100L
+                        ),
+                        sets = listOf(BlockSet(blockId = 11L, position = 0, reps = 5, weight = 100.0))
+                    ),
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 12L,
+                            sessionId = 1L,
+                            position = 1,
+                            name = "Snatch",
+                            subBlock = "Snatch Wave",
+                            routineId = snatchWaveBlock.id,
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.AVAILABLE_BLOCK_FORMAT,
+                            mainExerciseId = snatch.id,
+                            exerciseIdsCsv = snatch.id.toString(),
+                            dailyRoutineId = 100L
+                        ),
+                        sets = listOf(BlockSet(blockId = 12L, position = 0, reps = 2, weight = 60.0))
+                    )
+                )
+            ),
+            // Session 2: alternatives Front Squat + Clean Wave logged under routine 100
+            SessionWithBlocks(
+                session = Session(id = 2L, cycleId = 1L, date = LocalDate.of(2026, 12, 3), title = "Lower Power", dailyRoutineId = 100L),
+                blocks = listOf(
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 21L,
+                            sessionId = 2L,
+                            position = 0,
+                            name = "Front Squat",
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = frontSquat.id,
+                            exerciseIdsCsv = frontSquat.id.toString(),
+                            dailyRoutineId = 100L
+                        ),
+                        sets = listOf(BlockSet(blockId = 21L, position = 0, reps = 3, weight = 85.0))
+                    ),
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 22L,
+                            sessionId = 2L,
+                            position = 1,
+                            name = "Clean",
+                            subBlock = "Clean Wave",
+                            routineId = cleanWaveBlock.id,
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.AVAILABLE_BLOCK_FORMAT,
+                            mainExerciseId = clean.id,
+                            exerciseIdsCsv = clean.id.toString(),
+                            dailyRoutineId = 100L
+                        ),
+                        sets = listOf(BlockSet(blockId = 22L, position = 0, reps = 2, weight = 75.0))
+                    )
+                )
+            ),
+            // Session 3: cross-type exercise alt (Overhead Squat) + ad-hoc isolated block (Pull-ups with dailyRoutineId=null)
+            SessionWithBlocks(
+                session = Session(id = 3L, cycleId = 1L, date = LocalDate.of(2026, 12, 5), title = "Lower Power", dailyRoutineId = 100L),
+                blocks = listOf(
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 31L,
+                            sessionId = 3L,
+                            position = 0,
+                            name = "Overhead Squat",
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = ohSquat.id,
+                            exerciseIdsCsv = ohSquat.id.toString(),
+                            dailyRoutineId = 100L
+                        ),
+                        sets = listOf(BlockSet(blockId = 31L, position = 0, reps = 2, weight = 70.0))
+                    ),
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 32L,
+                            sessionId = 3L,
+                            position = 1,
+                            name = "Pull-ups",
+                            kind = BlockKind.GYMNASTICS,
+                            format = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = pullUps.id,
+                            exerciseIdsCsv = pullUps.id.toString(),
+                            dailyRoutineId = null
+                        ),
+                        sets = listOf(BlockSet(blockId = 32L, position = 0, reps = 10, weight = null))
+                    )
+                )
+            ),
+            // Session 4: Front Squat logged in a different routine (999L) -> must remain excluded
+            SessionWithBlocks(
+                session = Session(id = 4L, cycleId = 1L, date = LocalDate.of(2026, 12, 6), title = "Other Routine", dailyRoutineId = 999L),
+                blocks = listOf(
+                    BlockWithSets(
+                        block = SessionBlock(
+                            id = 41L,
+                            sessionId = 4L,
+                            position = 0,
+                            name = "Front Squat",
+                            kind = BlockKind.STRENGTH,
+                            format = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+                            mainExerciseId = frontSquat.id,
+                            exerciseIdsCsv = frontSquat.id.toString(),
+                            dailyRoutineId = 999L
+                        ),
+                        sets = listOf(BlockSet(blockId = 41L, position = 0, reps = 5, weight = 120.0))
+                    )
+                )
+            )
+        )
+
+        val summaries = DailyRoutineCodec.computeDailyRoutineProgress(
+            routine = routine,
+            sessions = sessions,
+            repMaxes = emptyList(),
+            exercises = exercises,
+            weightUnit = "kg"
+        )
+
+        assertEquals(2, summaries.size)
+
+        val slot0 = summaries[0]
+        assertEquals("Back Squat", slot0.title)
+        assertEquals(com.fractanomics.crosstraining.util.DailyRoutineItemType.EXERCISE, slot0.itemType)
+        assertEquals(1, slot0.dayPerformances.size)
+        assertEquals(1, slot0.alternativeSummaries.size)
+        val slot0Alt = slot0.alternativeSummaries[0]
+        assertEquals("Front Squat", slot0Alt.title)
+        assertEquals(com.fractanomics.crosstraining.util.DailyRoutineItemType.EXERCISE, slot0Alt.itemType)
+        assertEquals(1, slot0Alt.dayPerformances.size)
+        assertEquals(85.0, slot0Alt.dayPerformances.single().top, 0.001)
+
+        val slot1 = summaries[1]
+        assertEquals("Snatch Wave", slot1.title)
+        assertEquals(com.fractanomics.crosstraining.util.DailyRoutineItemType.BLOCK, slot1.itemType)
+        assertEquals(1, slot1.dayPerformances.size)
+        assertEquals(2, slot1.alternativeSummaries.size)
+        val slot1AltBlock = slot1.alternativeSummaries[0]
+        assertEquals("Clean Wave", slot1AltBlock.title)
+        assertEquals(com.fractanomics.crosstraining.util.DailyRoutineItemType.BLOCK, slot1AltBlock.itemType)
+        assertEquals(1, slot1AltBlock.dayPerformances.size)
+        assertEquals(75.0, slot1AltBlock.dayPerformances.single().top, 0.001)
+        val slot1AltExercise = slot1.alternativeSummaries[1]
+        assertEquals("Overhead Squat", slot1AltExercise.title)
+        assertEquals(com.fractanomics.crosstraining.util.DailyRoutineItemType.EXERCISE, slot1AltExercise.itemType)
+        assertEquals(1, slot1AltExercise.dayPerformances.size)
+        assertEquals(70.0, slot1AltExercise.dayPerformances.single().top, 0.001)
     }
 }

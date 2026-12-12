@@ -17,6 +17,7 @@ import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
@@ -1022,5 +1023,381 @@ class SessionEditorDailyRoutineAndExerciseTest {
         assertEquals(listOf<Long?>(null), mixedSeeds.map { it.dailyRoutineId })
 
         assertTrue(residualLegacyBlockSeeds(legacySession, emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `swapLoadedBlockInPlace inherits compatible targets, caches inputs across A-B-A and Undo, isolates one-off ad-hoc swaps, and stages save-as-alternative`() {
+        val backSquat = Exercise(id = 1L, name = "Back Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val frontSquat = Exercise(id = 2L, name = "Front Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val ohSquat = Exercise(id = 3L, name = "Overhead Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val bike = Exercise(id = 4L, name = "Assault Bike", category = ExerciseCategory.MACHINE, metricType = MetricType.CALORIES)
+        val snatch = Exercise(id = 5L, name = "Snatch", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val exercises = listOf(backSquat, frontSquat, ohSquat, bike, snatch)
+
+        val snatchWave = AvailableBlock(
+            id = 20L,
+            title = "Snatch Wave",
+            instructions = "",
+            exercises = listOf(
+                AvailableBlockExercise(id = snatch.id, name = snatch.name, tracksRepMax = true)
+            ),
+            trackedPrs = emptyList()
+        )
+        val availableBlocks = listOf(snatchWave)
+
+        val routine = DailyRoutine(
+            id = 50L,
+            title = "Strength Day",
+            notes = "",
+            items = listOf(
+                com.fractanomics.crosstraining.util.DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    targetSetsCount = 3,
+                    targetSpec = com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec(
+                        metric = com.fractanomics.crosstraining.util.ExerciseTargetMetric.REPS,
+                        mode = com.fractanomics.crosstraining.util.TargetMode.FIXED,
+                        fixedValue = 5,
+                        perSetValues = listOf(5, 5, 5)
+                    ),
+                    alternatives = listOf(
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = frontSquat.id,
+                            exerciseName = frontSquat.name,
+                            resolvedExercise = frontSquat
+                        ),
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = bike.id,
+                            exerciseName = bike.name,
+                            resolvedExercise = bike
+                        ),
+                        DailyRoutineAlternative.BlockRef(
+                            blockId = snatchWave.id,
+                            blockTitle = snatchWave.title,
+                            resolvedBlock = snatchWave
+                        )
+                    )
+                )
+            )
+        )
+
+        val expanded = expandDailyRoutineForSession(
+            routine = routine,
+            availableBlocks = availableBlocks,
+            sessions = emptyList(),
+            exercises = exercises,
+            repMaxes = emptyList(),
+            weightUnit = "kg"
+        )
+        assertEquals(1, expanded.size)
+        val itemState = expanded.single()
+        val initialUiKey = itemState.uiKey
+        val initialSignature = com.fractanomics.crosstraining.util.DailyRoutineCodec.routineItemsSignature(routine.items)
+
+        // Primary pre-fills 3 sets x 5 reps
+        assertEquals(listOf(5, 5, 5), itemState.exerciseSections.single().perSetReps.toList())
+        itemState.exerciseSections.single().weights[0] = "115"
+
+        // 1) Swap to configured compatible StandaloneExercise alternative -> inherits 3 sets x 5 reps, preserves uiKey & routineId, zero structural diff
+        val itemObj = itemState.sourceRoutineItem!!
+        val undoToPrimary = swapLoadedBlockInPlace(
+            blockState = itemState,
+            selection = SwapOptionSelection.ConfiguredAlternative(0, itemObj.alternatives[0]),
+            originRoutine = routine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            editingSessionId = null
+        )
+        assertNotNull(undoToPrimary)
+        assertEquals(initialUiKey, itemState.uiKey)
+        assertEquals("Front Squat", itemState.block.title)
+        assertEquals(routine.id, itemState.sourceDailyRoutineId)
+        assertFalse(itemState.isOneOffAdHocSwap)
+        assertEquals(listOf(5, 5, 5), itemState.exerciseSections.single().perSetReps.toList())
+        assertFalse(hasStructuralDiffFromRoutine(initialSignature, listOf(itemState)))
+
+        itemState.exerciseSections.single().weights[0] = "90"
+
+        // 2) Swap to incompatible CALORIES alternative -> does NOT inherit primary REPS targets
+        swapLoadedBlockInPlace(
+            blockState = itemState,
+            selection = SwapOptionSelection.ConfiguredAlternative(1, itemObj.alternatives[1]),
+            originRoutine = routine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            editingSessionId = null
+        )
+        assertEquals("Assault Bike", itemState.block.title)
+        assertEquals(com.fractanomics.crosstraining.util.ExerciseTargetMetric.CALORIES, itemState.exerciseSections.single().activeMetric)
+        assertEquals(listOf(1, 1, 1, 1), itemState.exerciseSections.single().perSetReps.toList())
+
+        // 3) RevertToPrimary -> A -> B -> A restores typed Back Squat weight "115"
+        swapLoadedBlockInPlace(
+            blockState = itemState,
+            selection = SwapOptionSelection.RevertToPrimary,
+            originRoutine = routine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            editingSessionId = null
+        )
+        assertEquals("Back Squat", itemState.block.title)
+        assertEquals("115", itemState.exerciseSections.single().weights[0])
+        assertNull(itemState.activeSwapOptionKey)
+
+        // 4) Swap again to Front Squat -> cached weight "90" restored; then Undo snapshot reverts back to Back Squat "115"
+        val undoBackToPrimary = swapLoadedBlockInPlace(
+            blockState = itemState,
+            selection = SwapOptionSelection.ConfiguredAlternative(0, itemObj.alternatives[0]),
+            originRoutine = routine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            editingSessionId = null
+        )!!
+        assertEquals("Front Squat", itemState.block.title)
+        assertEquals("90", itemState.exerciseSections.single().weights[0])
+
+        itemState.restoreFromFullSwapUndoSnapshot(undoBackToPrimary, exercises, availableBlocks)
+        assertEquals("Back Squat", itemState.block.title)
+        assertEquals("115", itemState.exerciseSections.single().weights[0])
+        assertNull(itemState.activeSwapOptionKey)
+
+        // 5) One-off ad-hoc swap -> isolateFromRoutineTemplateSync=true, dailyRoutineId=null, in-place swap causes zero structural diff
+        swapLoadedBlockInPlace(
+            blockState = itemState,
+            selection = SwapOptionSelection.AdHocExercise(
+                exercise = ohSquat,
+                note = "Warmup focus",
+                saveAsAlternative = false
+            ),
+            originRoutine = routine,
+            availableBlocks = availableBlocks,
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = emptyList(),
+            weightUnit = "kg",
+            editingSessionId = null
+        )
+        assertEquals("Overhead Squat", itemState.block.title)
+        assertTrue(itemState.isOneOffAdHocSwap)
+        assertNull(itemState.sourceDailyRoutineId)
+        assertFalse(hasStructuralDiffFromRoutine(initialSignature, listOf(itemState)))
+        itemState.exerciseSections.single().weights[0] = "70"
+
+        val draftsIsolated = itemState.toBlockDrafts(exercises, emptyList())
+        assertEquals(1, draftsIsolated.size)
+        assertNull(draftsIsolated.single().dailyRoutineId)
+        assertTrue(draftsIsolated.single().isolateFromRoutineTemplateSync)
+
+        val attributionWithSync = resolveSessionSaveAttribution(
+            loadedRoutineId = routine.id,
+            loadedRoutineTitle = routine.title,
+            rawTitle = routine.title,
+            blockDrafts = draftsIsolated,
+            syncTemplateId = routine.id
+        )
+        assertNull(attributionWithSync.blocks.single().dailyRoutineId)
+
+        // 6) Toggle opt-in Save as alternative -> binds back to routine.id and stages addition
+        itemState.setAdHocSaveAsAlternative(checked = true, originRoutine = routine)
+        assertFalse(itemState.isOneOffAdHocSwap)
+        assertEquals(routine.id, itemState.sourceDailyRoutineId)
+        val staged = collectStagedRoutineAlternativesByRoutine(listOf(routine), listOf(itemState))
+        assertEquals(1, staged[routine.id]?.size)
+        val addedAlt = staged[routine.id]!!.single().alternative as DailyRoutineAlternative.StandaloneExercise
+        assertEquals(ohSquat.id, addedAlt.exerciseId)
+        assertEquals("Warmup focus", addedAlt.note)
+    }
+
+    @Test
+    fun `Edit Session A-B-A swap via picker preserves surpassed persistedSessionPrKeys RepMax on save`() {
+        val backSquat = Exercise(id = 1L, name = "Back Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val frontSquat = Exercise(id = 2L, name = "Front Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val exercises = listOf(backSquat, frontSquat)
+
+        val routine = DailyRoutine(
+            id = 88L,
+            title = "Leg Focus",
+            notes = "",
+            items = listOf(
+                com.fractanomics.crosstraining.util.DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    alternatives = listOf(
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = frontSquat.id,
+                            exerciseName = frontSquat.name,
+                            resolvedExercise = frontSquat
+                        )
+                    )
+                )
+            )
+        )
+
+        val sessionRm = com.fractanomics.crosstraining.data.model.RepMax(
+            id = 10L,
+            exerciseId = backSquat.id,
+            reps = 3,
+            weight = 110.0,
+            date = LocalDate.of(2026, 12, 1),
+            sessionId = 777L
+        )
+        val laterHigherRm = com.fractanomics.crosstraining.data.model.RepMax(
+            id = 11L,
+            exerciseId = backSquat.id,
+            reps = 3,
+            weight = 130.0,
+            date = LocalDate.of(2026, 12, 10),
+            sessionId = 888L
+        )
+
+        val seed = com.fractanomics.crosstraining.util.HydratedAvailableBlockSeed(
+            resolvedAvailableBlock = null,
+            blockTitle = "Back Squat",
+            cleanNotes = "",
+            sourceBlockIds = listOf(901L),
+            rawFormat = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+            rawKind = BlockKind.STRENGTH,
+            exercises = listOf(
+                com.fractanomics.crosstraining.util.HydratedBlockExerciseSeed(
+                    sourceBlockId = 901L,
+                    movementId = backSquat.id,
+                    movementName = backSquat.name,
+                    weights = listOf(110.0),
+                    perSetReps = listOf(3)
+                )
+            ),
+            persistedRepMaxes = listOf(sessionRm),
+            isStandaloneExercise = true,
+            sourceDailyRoutineId = routine.id
+        )
+
+        val hydrated = buildHydratedBlockState(
+            seed = seed,
+            exercises = exercises,
+            editingSessionId = 777L,
+            isEditMode = true,
+            dailyRoutines = listOf(routine),
+            claimedRoutineSlotIndices = mutableSetOf()
+        )
+        val rmKey = prSlotKey(backSquat.id, backSquat.name, 3)
+        assertTrue(hydrated.persistedSessionPrKeys[rmKey] == true)
+        assertFalse(hydrated.explicitlyAppliedPrKeys.containsKey(rmKey))
+
+        // Swap A -> B via configured alternative
+        swapLoadedBlockInPlace(
+            blockState = hydrated,
+            selection = SwapOptionSelection.ConfiguredAlternative(0, hydrated.sourceRoutineItem!!.alternatives.single()),
+            originRoutine = routine,
+            availableBlocks = emptyList(),
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = listOf(laterHigherRm),
+            weightUnit = "kg",
+            editingSessionId = 777L
+        )
+        assertEquals("Front Squat", hydrated.block.title)
+        assertFalse(hydrated.persistedSessionPrKeys.containsKey(rmKey))
+
+        // Swap back B -> A via RevertToPrimary (picker path, NOT Long Undo)
+        swapLoadedBlockInPlace(
+            blockState = hydrated,
+            selection = SwapOptionSelection.RevertToPrimary,
+            originRoutine = routine,
+            availableBlocks = emptyList(),
+            exercises = exercises,
+            sessions = emptyList(),
+            repMaxes = listOf(laterHigherRm),
+            weightUnit = "kg",
+            editingSessionId = 777L
+        )
+        assertEquals("Back Squat", hydrated.block.title)
+        assertTrue(hydrated.persistedSessionPrKeys[rmKey] == true)
+
+        val drafts = hydrated.toBlockDrafts(exercises, listOf(sessionRm, laterHigherRm))
+        val rmDraft = drafts.single().newRepMaxes.singleOrNull { it.exerciseId == backSquat.id && it.reps == 3 }
+        assertNotNull(rmDraft)
+        assertEquals(110.0, rmDraft!!.weight, 0.001)
+    }
+
+    @Test
+    fun `buildHydratedBlockState in Edit Session re-attaches configured alternative metadata and claims slot`() {
+        val backSquat = Exercise(id = 1L, name = "Back Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val frontSquat = Exercise(id = 2L, name = "Front Squat", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT)
+        val exercises = listOf(backSquat, frontSquat)
+
+        val routine = DailyRoutine(
+            id = 88L,
+            title = "Leg Focus",
+            notes = "",
+            items = listOf(
+                com.fractanomics.crosstraining.util.DailyRoutineItem.StandaloneExercise(
+                    exerciseId = backSquat.id,
+                    exerciseName = backSquat.name,
+                    resolvedExercise = backSquat,
+                    alternatives = listOf(
+                        DailyRoutineAlternative.StandaloneExercise(
+                            exerciseId = frontSquat.id,
+                            exerciseName = frontSquat.name,
+                            resolvedExercise = frontSquat
+                        )
+                    )
+                )
+            )
+        )
+
+        val seed = com.fractanomics.crosstraining.util.HydratedAvailableBlockSeed(
+            resolvedAvailableBlock = null,
+            blockTitle = "Front Squat",
+            cleanNotes = "",
+            sourceBlockIds = listOf(901L),
+            rawFormat = com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT,
+            rawKind = BlockKind.STRENGTH,
+            exercises = listOf(
+                com.fractanomics.crosstraining.util.HydratedBlockExerciseSeed(
+                    sourceBlockId = 901L,
+                    movementId = frontSquat.id,
+                    movementName = frontSquat.name,
+                    weights = listOf(92.5),
+                    perSetReps = listOf(3)
+                )
+            ),
+            persistedRepMaxes = emptyList(),
+            isStandaloneExercise = true,
+            sourceDailyRoutineId = routine.id
+        )
+
+        val claimed = mutableSetOf<Int>()
+        val hydrated = buildHydratedBlockState(
+            seed = seed,
+            exercises = exercises,
+            editingSessionId = 777L,
+            isEditMode = true,
+            dailyRoutines = listOf(routine),
+            claimedRoutineSlotIndices = claimed
+        )
+
+        assertNotNull(hydrated.sourceRoutineItem)
+        assertEquals(
+            "alt:${com.fractanomics.crosstraining.util.DailyRoutineCodec.alternativeIdentityKey(routine.items.single().alternatives.single())}",
+            hydrated.activeSwapOptionKey
+        )
+        assertEquals("Back Squat", hydrated.swappedFromTitle)
+        assertEquals(routine.id, hydrated.originDailyRoutineId)
+        assertEquals(routine.id, hydrated.sourceDailyRoutineId)
+        assertTrue(0 in claimed)
     }
 }

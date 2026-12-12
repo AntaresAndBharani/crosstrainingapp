@@ -44,7 +44,8 @@ data class BlockDraft(
     val isCompleted: Boolean = false,
     val newRepMaxes: List<RepMaxDraft> = emptyList(),
     val notes: String = "",
-    val dailyRoutineId: Long? = null
+    val dailyRoutineId: Long? = null,
+    val isolateFromRoutineTemplateSync: Boolean = false
 )
 
 data class SessionDraft(
@@ -59,6 +60,7 @@ data class SessionDraft(
     val inheritedBlockTrackedPrs: Map<Long, List<com.fractanomics.crosstraining.util.TrackedPrSlot>> = emptyMap(),
     val syncRoutineTemplateId: Long? = null,
     val syncRoutineTemplateItems: List<com.fractanomics.crosstraining.util.DailyRoutineItem>? = null,
+    val stagedRoutineAlternatives: Map<Long, List<com.fractanomics.crosstraining.data.StagedRoutineAlternativeAddition>> = emptyMap(),
     val startedAtEpochMillis: Long? = null,
     val endedAtEpochMillis: Long? = null,
     val durationSeconds: Int? = null,

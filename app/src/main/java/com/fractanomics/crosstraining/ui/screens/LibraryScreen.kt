@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -161,8 +162,10 @@ import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.DailyRoutine
+import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.DailyRoutineItemType
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
@@ -231,38 +234,46 @@ internal fun complexEditorValidationError(
     null
 }
 
-internal fun formatDailyRoutineItemChipLabel(item: DailyRoutineItem): String = when (item) {
-    is DailyRoutineItem.BlockRef -> {
-        if (!item.hasConfiguredTargets) {
-            "COMPLEX: ${item.blockTitle}"
-        } else {
-            val sets = (item.targetSetsCount ?: 1).coerceAtLeast(1)
-            val resolvedSpecs = item.resolvedBlock?.exercises.orEmpty().mapNotNull { ex ->
-                resolveBlockExerciseTargetSpec(ex, item.exerciseTargets, item.exerciseTargetsByName)
-            }
-            val singleSpec = resolvedSpecs.singleOrNull()
-                ?: item.exerciseTargets.values.singleOrNull()
-                ?: item.exerciseTargetsByName.values.singleOrNull()
-            if (singleSpec != null) {
-                "COMPLEX: ${item.blockTitle} (${formatCompactChipTargetSummary(sets, singleSpec)})"
+internal fun formatDailyRoutineItemChipLabel(item: DailyRoutineItem): String {
+    val base = when (item) {
+        is DailyRoutineItem.BlockRef -> {
+            if (!item.hasConfiguredTargets) {
+                "COMPLEX: ${item.blockTitle}"
             } else {
-                "COMPLEX: ${item.blockTitle} (${sets} sets)"
+                val sets = (item.targetSetsCount ?: 1).coerceAtLeast(1)
+                val resolvedSpecs = item.resolvedBlock?.exercises.orEmpty().mapNotNull { ex ->
+                    resolveBlockExerciseTargetSpec(ex, item.exerciseTargets, item.exerciseTargetsByName)
+                }
+                val singleSpec = resolvedSpecs.singleOrNull()
+                    ?: item.exerciseTargets.values.singleOrNull()
+                    ?: item.exerciseTargetsByName.values.singleOrNull()
+                if (singleSpec != null) {
+                    "COMPLEX: ${item.blockTitle} (${formatCompactChipTargetSummary(sets, singleSpec)})"
+                } else {
+                    "COMPLEX: ${item.blockTitle} (${sets} sets)"
+                }
+            }
+        }
+        is DailyRoutineItem.StandaloneExercise -> {
+            val targetPart = if (item.hasConfiguredTarget && item.targetSpec != null) {
+                formatCompactChipTargetSummary(item.targetSetsCount ?: 1, item.targetSpec)
+            } else {
+                null
+            }
+            val notePart = item.note.takeIf { it.isNotBlank() }
+            val details = listOfNotNull(targetPart, notePart).joinToString(" · ")
+            if (details.isNotEmpty()) {
+                "EX: ${item.exerciseName} ($details)"
+            } else {
+                "EX: ${item.exerciseName}"
             }
         }
     }
-    is DailyRoutineItem.StandaloneExercise -> {
-        val targetPart = if (item.hasConfiguredTarget && item.targetSpec != null) {
-            formatCompactChipTargetSummary(item.targetSetsCount ?: 1, item.targetSpec)
-        } else {
-            null
-        }
-        val notePart = item.note.takeIf { it.isNotBlank() }
-        val details = listOfNotNull(targetPart, notePart).joinToString(" · ")
-        if (details.isNotEmpty()) {
-            "EX: ${item.exerciseName} ($details)"
-        } else {
-            "EX: ${item.exerciseName}"
-        }
+    val altCount = item.alternatives.size
+    return if (altCount > 0) {
+        "$base · +$altCount ${if (altCount == 1) "alt" else "alts"}"
+    } else {
+        base
     }
 }
 
@@ -314,6 +325,9 @@ internal class DailyRoutineComposerState(
     var attemptedSubmit by mutableStateOf(false)
     val expandedTargetUids = mutableStateMapOf<String, Boolean>()
     val expandedBlockExerciseKeys = mutableStateMapOf<String, String?>()
+    val expandedAlternativesUids = mutableStateMapOf<String, Boolean>()
+    val expandedAltTargetKeys = mutableStateMapOf<String, Boolean>()
+    val expandedAltBlockExerciseKeys = mutableStateMapOf<String, String?>()
     private val exerciseMetricCaches = mutableMapOf<String, MutableMap<ExerciseTargetMetric, MetricValueCache>>()
 
     val hasInvalidTargets: Boolean
@@ -370,6 +384,385 @@ internal class DailyRoutineComposerState(
 
     fun toggleBlockExerciseExpanded(uid: String, exKey: String) {
         expandedBlockExerciseKeys[uid] = if (expandedBlockExerciseKeys[uid] == exKey) null else exKey
+    }
+
+    fun toggleAlternativesExpanded(uid: String) {
+        expandedAlternativesUids[uid] = !(expandedAlternativesUids[uid] ?: false)
+    }
+
+    fun altTargetKey(uid: String, altIndex: Int): String = "$uid#alt:$altIndex"
+
+    fun toggleAltTargetExpanded(uid: String, altIndex: Int) {
+        val key = altTargetKey(uid, altIndex)
+        expandedAltTargetKeys[key] = !(expandedAltTargetKeys[key] ?: false)
+    }
+
+    fun toggleAltBlockExerciseExpanded(uid: String, altIndex: Int, exKey: String) {
+        val key = altTargetKey(uid, altIndex)
+        expandedAltBlockExerciseKeys[key] = if (expandedAltBlockExerciseKeys[key] == exKey) null else exKey
+    }
+
+    private fun DailyRoutineItem.withAlternatives(alts: List<DailyRoutineAlternative>): DailyRoutineItem = when (this) {
+        is DailyRoutineItem.BlockRef -> copy(alternatives = alts)
+        is DailyRoutineItem.StandaloneExercise -> copy(alternatives = alts)
+    }
+
+    fun addAlternativesToItem(uid: String, newAlts: List<DailyRoutineAlternative>): Int {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0 || newAlts.isEmpty()) return 0
+        val current = items[idx]
+        val beforeCount = current.item.alternatives.size
+        val merged = DailyRoutineCodec.deduplicateAlternatives(
+            current.item,
+            current.item.alternatives + newAlts
+        )
+        val addedCount = (merged.size - beforeCount).coerceAtLeast(0)
+        if (addedCount > 0) {
+            items[idx] = current.copy(item = current.item.withAlternatives(merged))
+            expandedAlternativesUids[uid] = true
+        }
+        return addedCount
+    }
+
+    fun removeAlternativeWithSnapshot(uid: String, altIndex: Int): ComposerRoutineItem? {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return null
+        val current = items[idx]
+        if (altIndex !in current.item.alternatives.indices) return null
+        val nextAlts = current.item.alternatives.toMutableList().apply { removeAt(altIndex) }
+        items[idx] = current.copy(item = current.item.withAlternatives(nextAlts))
+        clearAlternativeTransientUiState(uid)
+        return current
+    }
+
+    fun moveAlternativeUp(uid: String, altIndex: Int): Boolean =
+        moveAlternativeByDelta(uid, altIndex, -1)
+
+    fun moveAlternativeDown(uid: String, altIndex: Int): Boolean =
+        moveAlternativeByDelta(uid, altIndex, +1)
+
+    private fun moveAlternativeByDelta(uid: String, altIndex: Int, delta: Int): Boolean {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return false
+        val current = items[idx]
+        val list = current.item.alternatives.toMutableList()
+        val targetIndex = altIndex + delta
+        if (altIndex !in list.indices || targetIndex !in list.indices) return false
+        val tmp = list[altIndex]
+        list[altIndex] = list[targetIndex]
+        list[targetIndex] = tmp
+        items[idx] = current.copy(item = current.item.withAlternatives(list))
+        val keyA = altTargetKey(uid, altIndex)
+        val keyB = altTargetKey(uid, targetIndex)
+        val expA = expandedAltTargetKeys.remove(keyA)
+        val expB = expandedAltTargetKeys.remove(keyB)
+        if (expA != null) expandedAltTargetKeys[keyB] = expA
+        if (expB != null) expandedAltTargetKeys[keyA] = expB
+        val blkA = expandedAltBlockExerciseKeys.remove(keyA)
+        val blkB = expandedAltBlockExerciseKeys.remove(keyB)
+        if (blkA != null) expandedAltBlockExerciseKeys[keyB] = blkA
+        if (blkB != null) expandedAltBlockExerciseKeys[keyA] = blkB
+        return true
+    }
+
+    fun promoteAlternativeToPrimaryWithSnapshot(uid: String, altIndex: Int): ComposerRoutineItem? {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return null
+        val current = items[idx]
+        if (altIndex !in current.item.alternatives.indices) return null
+        val promoted = DailyRoutineCodec.promoteAlternativeToPrimary(current.item, altIndex)
+        items[idx] = current.copy(item = promoted)
+        clearAlternativeTransientUiState(uid)
+        return current
+    }
+
+    private fun clearAlternativeTransientUiState(uid: String) {
+        expandedAltTargetKeys.keys.filter { it.startsWith("$uid#alt:") }.toList().forEach {
+            expandedAltTargetKeys.remove(it)
+        }
+        expandedAltBlockExerciseKeys.keys.filter { it.startsWith("$uid#alt:") }.toList().forEach {
+            expandedAltBlockExerciseKeys.remove(it)
+        }
+        exerciseMetricCaches.keys.filter { it.startsWith("$uid#alt:") }.toList().forEach {
+            exerciseMetricCaches.remove(it)
+        }
+    }
+
+    fun updateAlternativeExerciseNote(uid: String, altIndex: Int, newNote: String) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.StandaloneExercise ?: return
+        alts[altIndex] = alt.copy(note = newNote)
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+    }
+
+    fun enableAltExerciseTargets(uid: String, altIndex: Int, defaultSetsCount: Int = 4) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.StandaloneExercise ?: return
+        if (!alt.hasConfiguredTarget) {
+            val effective = DailyRoutineCodec.resolveEffectiveExerciseAlternativeTarget(current.item, alt)
+            if (effective.isInherited && effective.setsCount != null && effective.targetSpec != null) {
+                alts[altIndex] = alt.copy(
+                    targetSetsCount = effective.setsCount,
+                    targetSpec = effective.targetSpec
+                )
+            } else {
+                val sets = defaultSetsCount.coerceAtLeast(1)
+                val defaultMetric = alt.resolvedExercise?.let {
+                    ExerciseTargetMetric.fromLibraryMetricType(it.metricType)
+                } ?: ExerciseTargetMetric.REPS
+                alts[altIndex] = alt.copy(
+                    targetSetsCount = sets,
+                    targetSpec = defaultTargetSpecForMetric(defaultMetric, sets)
+                )
+            }
+            items[idx] = current.copy(item = current.item.withAlternatives(alts))
+        }
+        expandedAlternativesUids[uid] = true
+        expandedAltTargetKeys[altTargetKey(uid, altIndex)] = true
+    }
+
+    fun clearAltTargetsWithSnapshot(uid: String, altIndex: Int): ComposerRoutineItem? {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return null
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) ?: return null
+        val cleared = when (alt) {
+            is DailyRoutineAlternative.StandaloneExercise -> {
+                if (!alt.hasConfiguredTarget) return null
+                alt.copy(targetSetsCount = null, targetSpec = null)
+            }
+            is DailyRoutineAlternative.BlockRef -> {
+                if (!alt.hasConfiguredTargets) return null
+                alt.copy(
+                    targetSetsCount = null,
+                    exerciseTargets = emptyMap(),
+                    exerciseTargetsByName = emptyMap()
+                )
+            }
+        }
+        alts[altIndex] = cleared
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+        val key = altTargetKey(uid, altIndex)
+        expandedAltTargetKeys.remove(key)
+        expandedAltBlockExerciseKeys.remove(key)
+        exerciseMetricCaches.keys.filter { it.startsWith("$key#") || it == key }.toList().forEach {
+            exerciseMetricCaches.remove(it)
+        }
+        return current
+    }
+
+    fun updateAltExerciseSetsCount(uid: String, altIndex: Int, newSetsCount: Int) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.StandaloneExercise ?: return
+        val spec = alt.targetSpec ?: return
+        val cleanSets = newSetsCount.coerceIn(1, 50)
+        alts[altIndex] = alt.copy(
+            targetSetsCount = cleanSets,
+            targetSpec = resizeTargetSpecSetsCount(spec, cleanSets)
+        )
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+    }
+
+    private inline fun transformAltStandaloneSpec(
+        uid: String,
+        altIndex: Int,
+        transform: (setsCount: Int, spec: RoutineExerciseTargetSpec) -> RoutineExerciseTargetSpec
+    ) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.StandaloneExercise ?: return
+        val spec = alt.targetSpec ?: return
+        val sets = (alt.targetSetsCount ?: 4).coerceAtLeast(1)
+        alts[altIndex] = alt.copy(
+            targetSetsCount = sets,
+            targetSpec = transform(sets, spec)
+        )
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+    }
+
+    fun updateAltExerciseMetric(uid: String, altIndex: Int, newMetric: ExerciseTargetMetric) {
+        val cache = exerciseMetricCaches.getOrPut(altTargetKey(uid, altIndex)) { mutableMapOf() }
+        transformAltStandaloneSpec(uid, altIndex) { sets, spec ->
+            switchSpecMetricWithCache(spec, newMetric, sets, cache)
+        }
+    }
+
+    fun updateAltExerciseTargetMode(uid: String, altIndex: Int, newMode: TargetMode) {
+        transformAltStandaloneSpec(uid, altIndex) { sets, spec -> switchSpecMode(spec, newMode, sets) }
+    }
+
+    fun updateAltExerciseFixedValue(uid: String, altIndex: Int, newValue: Int) {
+        transformAltStandaloneSpec(uid, altIndex) { sets, spec -> updateSpecFixedValue(spec, newValue, sets) }
+    }
+
+    fun updateAltExercisePerSetValue(uid: String, altIndex: Int, setIndex: Int, newValue: Int) {
+        transformAltStandaloneSpec(uid, altIndex) { sets, spec -> updateSpecPerSetValue(spec, setIndex, newValue, sets) }
+    }
+
+    fun applyAltExercisePattern(uid: String, altIndex: Int, pattern: ExerciseSetPattern) {
+        transformAltStandaloneSpec(uid, altIndex) { sets, spec -> applyPatternToTargetSpec(spec, pattern, sets) }
+    }
+
+    fun enableAltBlockTargets(
+        uid: String,
+        altIndex: Int,
+        exercisesById: Map<Long, Exercise> = emptyMap(),
+        defaultSetsCount: Int = 4
+    ) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.BlockRef ?: return
+        val blockExercises = alt.resolvedBlock?.exercises.orEmpty()
+        if (blockExercises.isEmpty()) return
+        val key = altTargetKey(uid, altIndex)
+        if (!alt.hasConfiguredTargets) {
+            val sets = defaultSetsCount.coerceAtLeast(1)
+            val byId = linkedMapOf<Long, RoutineExerciseTargetSpec>()
+            val byName = linkedMapOf<String, RoutineExerciseTargetSpec>()
+            blockExercises.forEach { abEx ->
+                val metric = exercisesById[abEx.id]?.let {
+                    ExerciseTargetMetric.fromLibraryMetricType(it.metricType)
+                } ?: ExerciseTargetMetric.REPS
+                val spec = defaultTargetSpecForMetric(metric, sets)
+                if (abEx.id > 0L) byId[abEx.id] = spec
+                val lower = abEx.name.trim().lowercase()
+                if (lower.isNotEmpty()) byName[lower] = spec
+            }
+            alts[altIndex] = alt.copy(
+                targetSetsCount = sets,
+                exerciseTargets = byId,
+                exerciseTargetsByName = byName
+            )
+            items[idx] = current.copy(item = current.item.withAlternatives(alts))
+            val firstEx = blockExercises.first()
+            expandedAltBlockExerciseKeys[key] =
+                if (firstEx.id > 0L) "id:${firstEx.id}" else "name:${firstEx.name.trim().lowercase()}"
+        }
+        expandedAlternativesUids[uid] = true
+        expandedAltTargetKeys[key] = true
+    }
+
+    fun updateAltBlockSetsCount(uid: String, altIndex: Int, newSetsCount: Int) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.BlockRef ?: return
+        val cleanSets = newSetsCount.coerceIn(1, 50)
+        alts[altIndex] = alt.copy(
+            targetSetsCount = cleanSets,
+            exerciseTargets = alt.exerciseTargets.mapValues { (_, s) -> resizeTargetSpecSetsCount(s, cleanSets) },
+            exerciseTargetsByName = alt.exerciseTargetsByName.mapValues { (_, s) -> resizeTargetSpecSetsCount(s, cleanSets) }
+        )
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+    }
+
+    private inline fun transformAltBlockExerciseSpec(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        transform: (setsCount: Int, spec: RoutineExerciseTargetSpec) -> RoutineExerciseTargetSpec
+    ) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        val alt = alts.getOrNull(altIndex) as? DailyRoutineAlternative.BlockRef ?: return
+        val sets = (alt.targetSetsCount ?: 4).coerceAtLeast(1)
+        val lower = exerciseName.trim().lowercase()
+        val existingSpec = (if (exerciseId > 0L) alt.exerciseTargets[exerciseId] else null)
+            ?: alt.exerciseTargetsByName[lower]
+            ?: defaultTargetSpecForMetric(ExerciseTargetMetric.REPS, sets)
+        val updatedSpec = transform(sets, existingSpec)
+        val nextById = alt.exerciseTargets.toMutableMap()
+        val nextByName = alt.exerciseTargetsByName.toMutableMap()
+        if (exerciseId > 0L) nextById[exerciseId] = updatedSpec
+        if (lower.isNotEmpty()) nextByName[lower] = updatedSpec
+        alts[altIndex] = alt.copy(
+            targetSetsCount = sets,
+            exerciseTargets = nextById,
+            exerciseTargetsByName = nextByName
+        )
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
+    }
+
+    fun updateAltBlockExerciseMetric(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        newMetric: ExerciseTargetMetric
+    ) {
+        val prefix = altTargetKey(uid, altIndex)
+        val cacheKey = if (exerciseId > 0L) "$prefix#id:$exerciseId" else "$prefix#name:${exerciseName.trim().lowercase()}"
+        val cache = exerciseMetricCaches.getOrPut(cacheKey) { mutableMapOf() }
+        transformAltBlockExerciseSpec(uid, altIndex, exerciseId, exerciseName) { sets, spec ->
+            switchSpecMetricWithCache(spec, newMetric, sets, cache)
+        }
+    }
+
+    fun updateAltBlockExerciseTargetMode(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        newMode: TargetMode
+    ) {
+        transformAltBlockExerciseSpec(uid, altIndex, exerciseId, exerciseName) { sets, spec ->
+            switchSpecMode(spec, newMode, sets)
+        }
+    }
+
+    fun updateAltBlockExerciseFixedValue(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        newValue: Int
+    ) {
+        transformAltBlockExerciseSpec(uid, altIndex, exerciseId, exerciseName) { sets, spec ->
+            updateSpecFixedValue(spec, newValue, sets)
+        }
+    }
+
+    fun updateAltBlockExercisePerSetValue(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        setIndex: Int,
+        newValue: Int
+    ) {
+        transformAltBlockExerciseSpec(uid, altIndex, exerciseId, exerciseName) { sets, spec ->
+            updateSpecPerSetValue(spec, setIndex, newValue, sets)
+        }
+    }
+
+    fun applyAltBlockExercisePattern(
+        uid: String,
+        altIndex: Int,
+        exerciseId: Long,
+        exerciseName: String,
+        pattern: ExerciseSetPattern
+    ) {
+        transformAltBlockExerciseSpec(uid, altIndex, exerciseId, exerciseName) { sets, spec ->
+            applyPatternToTargetSpec(spec, pattern, sets)
+        }
     }
 
     fun enableExerciseTargets(uid: String, defaultSetsCount: Int = 4) {
@@ -512,7 +905,7 @@ internal class DailyRoutineComposerState(
         )
         expandedTargetUids.remove(uid)
         expandedBlockExerciseKeys.remove(uid)
-        exerciseMetricCaches.keys.filter { it.startsWith("$uid#") }.toList().forEach {
+        exerciseMetricCaches.keys.filter { it.startsWith("$uid#") && !it.startsWith("$uid#alt:") }.toList().forEach {
             exerciseMetricCaches.remove(it)
         }
     }
@@ -657,6 +1050,7 @@ internal class DailyRoutineComposerState(
         val removed = items.removeAt(index)
         val wasExpanded = expandedTargetUids.remove(removed.uid) == true
         val expandedBlockExKey = expandedBlockExerciseKeys.remove(removed.uid)
+        expandedAlternativesUids.remove(removed.uid)
         val snapshot = RemovedRoutineComposerItem(
             entry = removed,
             originalIndex = index,
@@ -742,19 +1136,53 @@ internal class DailyRoutineComposerState(
         val exByLower = exercises.associateBy { it.name.trim().lowercase() }
         for (idx in items.indices) {
             val entry = items[idx]
-            when (val payload = entry.item) {
+            val payload = entry.item
+            val resolvedAlts = payload.alternatives.map { alt ->
+                when (alt) {
+                    is DailyRoutineAlternative.BlockRef -> {
+                        val resolved = alt.blockId.takeIf { it > 0L }?.let { blocksById[it] }
+                            ?: blocksByLower[alt.blockTitle.trim().lowercase()]
+                        if (resolved != null && resolved != alt.resolvedBlock) {
+                            alt.copy(resolvedBlock = resolved)
+                        } else {
+                            alt
+                        }
+                    }
+                    is DailyRoutineAlternative.StandaloneExercise -> {
+                        val resolved = alt.exerciseId.takeIf { it > 0L }?.let { exById[it] }
+                            ?: exByLower[alt.exerciseName.trim().lowercase()]
+                        if (resolved != null && resolved != alt.resolvedExercise) {
+                            alt.copy(resolvedExercise = resolved)
+                        } else {
+                            alt
+                        }
+                    }
+                }
+            }
+            val altsChanged = resolvedAlts != payload.alternatives
+            when (payload) {
                 is DailyRoutineItem.BlockRef -> {
                     val resolved = payload.blockId.takeIf { it > 0L }?.let { blocksById[it] }
                         ?: blocksByLower[payload.blockTitle.trim().lowercase()]
-                    if (resolved != null && resolved != payload.resolvedBlock) {
-                        items[idx] = entry.copy(item = payload.copy(resolvedBlock = resolved))
+                    if ((resolved != null && resolved != payload.resolvedBlock) || altsChanged) {
+                        items[idx] = entry.copy(
+                            item = payload.copy(
+                                resolvedBlock = resolved ?: payload.resolvedBlock,
+                                alternatives = resolvedAlts
+                            )
+                        )
                     }
                 }
                 is DailyRoutineItem.StandaloneExercise -> {
                     val resolved = payload.exerciseId.takeIf { it > 0L }?.let { exById[it] }
                         ?: exByLower[payload.exerciseName.trim().lowercase()]
-                    if (resolved != null && resolved != payload.resolvedExercise) {
-                        items[idx] = entry.copy(item = payload.copy(resolvedExercise = resolved))
+                    if ((resolved != null && resolved != payload.resolvedExercise) || altsChanged) {
+                        items[idx] = entry.copy(
+                            item = payload.copy(
+                                resolvedExercise = resolved ?: payload.resolvedExercise,
+                                alternatives = resolvedAlts
+                            )
+                        )
                     }
                 }
             }
@@ -763,9 +1191,18 @@ internal class DailyRoutineComposerState(
 
     fun toDailyRoutineItems(): List<DailyRoutineItem> =
         items.map { entry ->
+            val cleanAlts = entry.item.alternatives.map { alt ->
+                when (alt) {
+                    is DailyRoutineAlternative.BlockRef -> alt
+                    is DailyRoutineAlternative.StandaloneExercise -> alt.copy(note = alt.note.trim())
+                }
+            }
             when (val payload = entry.item) {
-                is DailyRoutineItem.BlockRef -> payload
-                is DailyRoutineItem.StandaloneExercise -> payload.copy(note = payload.note.trim())
+                is DailyRoutineItem.BlockRef -> payload.copy(alternatives = cleanAlts)
+                is DailyRoutineItem.StandaloneExercise -> payload.copy(
+                    note = payload.note.trim(),
+                    alternatives = cleanAlts
+                )
             }
         }
 }
@@ -773,7 +1210,8 @@ internal class DailyRoutineComposerState(
 private enum class RoutineComposerPickerMode {
     MAIN,
     PICK_BLOCKS,
-    PICK_EXERCISES
+    PICK_EXERCISES,
+    PICK_ALTERNATIVES
 }
 
 private sealed interface PendingLibraryConflict {
@@ -1401,7 +1839,8 @@ fun LibraryScreen(
                                             repMaxes = repMaxes,
                                             cycleGoals = cycleGoals,
                                             routinesWithBlocks = routinesWithBlocks,
-                                            sessions = sessions
+                                            sessions = sessions,
+                                            exerciseName = ex.name
                                         )
                                         if (impact.hasImpact) {
                                             pendingDeleteExercise = ex
@@ -1770,13 +2209,14 @@ fun LibraryScreen(
 
     val exToDelete = pendingDeleteExercise
     if (exToDelete != null) {
-        val impact = remember(exToDelete.id, repMaxes, cycleGoals, routinesWithBlocks, sessions) {
+        val impact = remember(exToDelete.id, exToDelete.name, repMaxes, cycleGoals, routinesWithBlocks, sessions) {
             computeExerciseDeleteImpact(
                 exerciseId = exToDelete.id,
                 repMaxes = repMaxes,
                 cycleGoals = cycleGoals,
                 routinesWithBlocks = routinesWithBlocks,
-                sessions = sessions
+                sessions = sessions,
+                exerciseName = exToDelete.name
             )
         }
         val bullets = buildList {
@@ -2264,11 +2704,16 @@ private fun DailyRoutineCard(
                     visibleItems.forEach { item ->
                         val isBlock = item is DailyRoutineItem.BlockRef
                         val label = formatDailyRoutineItemChipLabel(item)
+                        val altSuffix = when (item.alternatives.size) {
+                            0 -> ""
+                            1 -> ", with 1 alternative"
+                            else -> ", with ${item.alternatives.size} alternatives"
+                        }
                         val spoken = when (item) {
-                            is DailyRoutineItem.BlockRef -> "Complex: ${item.blockTitle}"
+                            is DailyRoutineItem.BlockRef -> "Complex: ${item.blockTitle}$altSuffix"
                             is DailyRoutineItem.StandaloneExercise ->
-                                if (item.note.isNotBlank()) "Exercise: ${item.exerciseName}, ${item.note}"
-                                else "Exercise: ${item.exerciseName}"
+                                if (item.note.isNotBlank()) "Exercise: ${item.exerciseName}, ${item.note}$altSuffix"
+                                else "Exercise: ${item.exerciseName}$altSuffix"
                         }
                         Surface(
                             color = if (isBlock) blockChipBg else exChipBg,
@@ -2439,6 +2884,13 @@ private fun DailyRoutineComposerSheet(
     val pickedExerciseIds = remember { mutableStateListOf<Long>() }
     var newExerciseName by remember { mutableStateOf("") }
     val locallyCreatedExercises = remember { mutableStateListOf<Exercise>() }
+    var activeAltPickerUid by remember(sheetInstanceKey) { mutableStateOf<String?>(null) }
+    var altPickerTabIsComplex by remember { mutableStateOf(false) }
+    var altPickerQuery by remember { mutableStateOf("") }
+    var altExerciseCategoryFilter by remember { mutableStateOf<ExerciseCategory?>(null) }
+    val pickedAltBlockIds = remember { mutableStateListOf<Long>() }
+    val pickedAltExerciseIds = remember { mutableStateListOf<Long>() }
+    var altNewExerciseName by remember { mutableStateOf("") }
 
     val allExercises = remember(exercises, locallyCreatedExercises.size) {
         (exercises + locallyCreatedExercises).distinctBy { it.id }
@@ -2499,6 +2951,7 @@ private fun DailyRoutineComposerSheet(
     val exBadgeText = MaterialTheme.colorScheme.onSecondaryContainer
 
     BackHandler(enabled = pickerMode != RoutineComposerPickerMode.MAIN) {
+        activeAltPickerUid = null
         pickerMode = RoutineComposerPickerMode.MAIN
     }
 
@@ -2906,6 +3359,28 @@ private fun DailyRoutineComposerSheet(
                                                 )
                                             }
                                         }
+
+                                        RoutineItemAlternativesSection(
+                                            entry = entry,
+                                            state = state,
+                                            allExercises = allExercises,
+                                            snackbarHostState = snackbarHostState,
+                                            coroutineScope = coroutineScope,
+                                            blockBadgeBg = blockBadgeBg,
+                                            blockBadgeText = blockBadgeText,
+                                            exBadgeBg = exBadgeBg,
+                                            exBadgeText = exBadgeText,
+                                            onOpenAltPicker = {
+                                                activeAltPickerUid = entry.uid
+                                                altPickerTabIsComplex = entry.item is DailyRoutineItem.BlockRef
+                                                altPickerQuery = ""
+                                                altExerciseCategoryFilter = null
+                                                pickedAltBlockIds.clear()
+                                                pickedAltExerciseIds.clear()
+                                                altNewExerciseName = ""
+                                                pickerMode = RoutineComposerPickerMode.PICK_ALTERNATIVES
+                                            }
+                                        )
                                     }
                                     }
                                 }
@@ -3296,6 +3771,365 @@ private fun DailyRoutineComposerSheet(
                         }
                     }
                 }
+
+                RoutineComposerPickerMode.PICK_ALTERNATIVES -> {
+                    val targetEntry = state.items.firstOrNull { it.uid == activeAltPickerUid }
+                    if (targetEntry == null) {
+                        LaunchedEffect(Unit) {
+                            activeAltPickerUid = null
+                            pickerMode = RoutineComposerPickerMode.MAIN
+                        }
+                    } else {
+                        val slotPrimaryTitle = when (val p = targetEntry.item) {
+                            is DailyRoutineItem.BlockRef -> p.blockTitle
+                            is DailyRoutineItem.StandaloneExercise -> p.exerciseName
+                        }
+                        val existingOptionKeys = remember(targetEntry.item) {
+                            buildSet {
+                                add(DailyRoutineCodec.primaryIdentityKey(targetEntry.item))
+                                targetEntry.item.alternatives.forEach { add(DailyRoutineCodec.alternativeIdentityKey(it)) }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    activeAltPickerUid = null
+                                    pickerMode = RoutineComposerPickerMode.MAIN
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to routine")
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Add Alternatives",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "For: $slotPrimaryTitle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !altPickerTabIsComplex,
+                                onClick = { altPickerTabIsComplex = false },
+                                label = { Text("Exercises") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            )
+                            FilterChip(
+                                selected = altPickerTabIsComplex,
+                                onClick = { altPickerTabIsComplex = true },
+                                label = { Text("Complexes") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = altPickerQuery,
+                            onValueChange = { altPickerQuery = it },
+                            placeholder = { Text(if (altPickerTabIsComplex) "Search complexes..." else "Search exercises...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (!altPickerTabIsComplex) {
+                            val filteredAltExercises = remember(allExercises, altPickerQuery, altExerciseCategoryFilter) {
+                                val needle = altPickerQuery.trim().lowercase()
+                                allExercises.filter { ex ->
+                                    val matchesCat = altExerciseCategoryFilter == null || ex.category == altExerciseCategoryFilter
+                                    val matchesQ = needle.isEmpty() || ex.name.lowercase().contains(needle)
+                                    matchesCat && matchesQ
+                                }.sortedBy { it.name.lowercase() }
+                            }
+
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = altExerciseCategoryFilter == null,
+                                    onClick = { altExerciseCategoryFilter = null },
+                                    label = { Text("All", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                ExerciseCategory.entries.forEach { cat ->
+                                    FilterChip(
+                                        selected = altExerciseCategoryFilter == cat,
+                                        onClick = {
+                                            altExerciseCategoryFilter = if (altExerciseCategoryFilter == cat) null else cat
+                                        },
+                                        label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 240.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                filteredAltExercises.forEach { ex ->
+                                    val optionKey = DailyRoutineCodec.slotOptionIdentityKey(
+                                        DailyRoutineItemType.EXERCISE,
+                                        ex.id,
+                                        ex.name
+                                    )
+                                    val alreadyInSlot = optionKey in existingOptionKeys
+                                    val isChecked = !alreadyInSlot && (ex.id in pickedAltExerciseIds)
+                                    OutlinedCard(
+                                        onClick = {
+                                            if (!alreadyInSlot) {
+                                                if (isChecked) pickedAltExerciseIds.remove(ex.id)
+                                                else pickedAltExerciseIds.add(ex.id)
+                                            }
+                                        },
+                                        enabled = !alreadyInSlot,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Checkbox(
+                                                checked = isChecked || alreadyInSlot,
+                                                enabled = !alreadyInSlot,
+                                                onCheckedChange = { checked ->
+                                                    if (!alreadyInSlot) {
+                                                        if (checked) {
+                                                            if (ex.id !in pickedAltExerciseIds) pickedAltExerciseIds.add(ex.id)
+                                                        } else {
+                                                            pickedAltExerciseIds.remove(ex.id)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ex.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    text = if (alreadyInSlot) {
+                                                        "${ex.category.label} · Already in this slot"
+                                                    } else {
+                                                        "${ex.category.label} · ${ex.metricType.label}"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = altNewExerciseName,
+                                    onValueChange = { altNewExerciseName = it },
+                                    placeholder = { Text("New movement name") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    enabled = altNewExerciseName.trim().isNotEmpty(),
+                                    onClick = {
+                                        val targetName = altNewExerciseName.trim()
+                                        altNewExerciseName = ""
+                                        onCreateExercise(targetName) { created ->
+                                            if (locallyCreatedExercises.none { it.id == created.id }) {
+                                                locallyCreatedExercises.add(created)
+                                            }
+                                            val createdKey = DailyRoutineCodec.slotOptionIdentityKey(
+                                                DailyRoutineItemType.EXERCISE,
+                                                created.id,
+                                                created.name
+                                            )
+                                            if (createdKey !in existingOptionKeys && created.id !in pickedAltExerciseIds) {
+                                                pickedAltExerciseIds.add(created.id)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("+ Add")
+                                }
+                            }
+                        } else {
+                            val filteredAltBlocks = remember(availableBlocks, altPickerQuery) {
+                                AvailableBlockCodec.filterAvailableBlocks(availableBlocks, altPickerQuery)
+                            }
+                            if (filteredAltBlocks.isEmpty()) {
+                                Text(
+                                    text = if (availableBlocks.isEmpty()) {
+                                        "No complexes yet. Create complexes in Library → Complexes first."
+                                    } else {
+                                        "No complexes matching \"$altPickerQuery\"."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 300.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    filteredAltBlocks.forEach { block ->
+                                        val optionKey = DailyRoutineCodec.slotOptionIdentityKey(
+                                            DailyRoutineItemType.BLOCK,
+                                            block.id,
+                                            block.title
+                                        )
+                                        val alreadyInSlot = optionKey in existingOptionKeys
+                                        val isChecked = !alreadyInSlot && (block.id in pickedAltBlockIds)
+                                        OutlinedCard(
+                                            onClick = {
+                                                if (!alreadyInSlot) {
+                                                    if (isChecked) pickedAltBlockIds.remove(block.id)
+                                                    else pickedAltBlockIds.add(block.id)
+                                                }
+                                            },
+                                            enabled = !alreadyInSlot,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Checkbox(
+                                                    checked = isChecked || alreadyInSlot,
+                                                    enabled = !alreadyInSlot,
+                                                    onCheckedChange = { checked ->
+                                                        if (!alreadyInSlot) {
+                                                            if (checked) {
+                                                                if (block.id !in pickedAltBlockIds) pickedAltBlockIds.add(block.id)
+                                                            } else {
+                                                                pickedAltBlockIds.remove(block.id)
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = block.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    val subtitle = if (alreadyInSlot) {
+                                                        "Already in this slot"
+                                                    } else {
+                                                        block.exercises.joinToString(", ") { it.name }
+                                                            .ifBlank { block.instructions.lines().firstOrNull().orEmpty() }
+                                                    }
+                                                    if (subtitle.isNotBlank()) {
+                                                        Text(
+                                                            text = subtitle,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val totalPickedCount = pickedAltExerciseIds.size + pickedAltBlockIds.size
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    activeAltPickerUid = null
+                                    pickerMode = RoutineComposerPickerMode.MAIN
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    val newAlts = buildList {
+                                        pickedAltExerciseIds.forEach { exId ->
+                                            allExercises.firstOrNull { it.id == exId }?.let { ex ->
+                                                add(
+                                                    DailyRoutineAlternative.StandaloneExercise(
+                                                        exerciseId = ex.id,
+                                                        exerciseName = ex.name,
+                                                        resolvedExercise = ex
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        pickedAltBlockIds.forEach { blkId ->
+                                            availableBlocks.firstOrNull { it.id == blkId }?.let { blk ->
+                                                add(
+                                                    DailyRoutineAlternative.BlockRef(
+                                                        blockId = blk.id,
+                                                        blockTitle = blk.title,
+                                                        resolvedBlock = blk
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    state.addAlternativesToItem(targetEntry.uid, newAlts)
+                                    activeAltPickerUid = null
+                                    pickerMode = RoutineComposerPickerMode.MAIN
+                                },
+                                enabled = totalPickedCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    if (totalPickedCount <= 1) "Add ${totalPickedCount.coerceAtLeast(1)} Alternative"
+                                    else "Add $totalPickedCount Alternatives"
+                                )
+                            }
+                        }
+                    }
+                }
             }
             }
 
@@ -3397,6 +4231,498 @@ private fun DailyRoutineComposerSheet(
                 onDiscard()
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoutineItemAlternativesSection(
+    entry: ComposerRoutineItem,
+    state: DailyRoutineComposerState,
+    allExercises: List<Exercise>,
+    snackbarHostState: SnackbarHostState,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    blockBadgeBg: androidx.compose.ui.graphics.Color,
+    blockBadgeText: androidx.compose.ui.graphics.Color,
+    exBadgeBg: androidx.compose.ui.graphics.Color,
+    exBadgeText: androidx.compose.ui.graphics.Color,
+    onOpenAltPicker: () -> Unit
+) {
+    val alts = entry.item.alternatives
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+
+    if (alts.isEmpty()) {
+        TextButton(
+            onClick = onOpenAltPicker,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Icon(
+                Icons.Filled.SwapHoriz,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Add alternative (optional)", style = MaterialTheme.typography.labelLarge)
+        }
+        return
+    }
+
+    val hasAnyInvalidAlt = alts.any { !isDailyRoutineAlternativeTargetValid(it) }
+    val isSectionExpanded = (state.expandedAlternativesUids[entry.uid] == true) || hasAnyInvalidAlt
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (hasAnyInvalidAlt) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { state.toggleAlternativesExpanded(entry.uid) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Filled.SwapHoriz,
+                contentDescription = null,
+                tint = if (hasAnyInvalidAlt) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Alternatives (${alts.size})",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = if (hasAnyInvalidAlt) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = if (isSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (isSectionExpanded) "Collapse alternatives" else "Expand alternatives"
+            )
+        }
+    }
+
+    AnimatedVisibility(
+        visible = isSectionExpanded,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            alts.forEachIndexed { altIdx, alt ->
+                val isAltBlock = alt is DailyRoutineAlternative.BlockRef
+                val altTitle = when (alt) {
+                    is DailyRoutineAlternative.BlockRef -> alt.blockTitle
+                    is DailyRoutineAlternative.StandaloneExercise -> alt.exerciseName
+                }
+                val altKey = state.altTargetKey(entry.uid, altIdx)
+
+                OutlinedCard(
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = if (isAltBlock) blockBadgeBg else exBadgeBg,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isAltBlock) "COMPLEX" else "EXERCISE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isAltBlock) blockBadgeText else exBadgeText,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Alt #${altIdx + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (alts.size >= 2) {
+                                    IconButton(
+                                        onClick = {
+                                            state.moveAlternativeUp(entry.uid, altIdx)
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        },
+                                        enabled = altIdx > 0,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.ArrowUpward,
+                                            contentDescription = "Move alternative $altTitle up",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            state.moveAlternativeDown(entry.uid, altIdx)
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        },
+                                        enabled = altIdx < alts.lastIndex,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.ArrowDownward,
+                                            contentDescription = "Move alternative $altTitle down",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val prev = state.promoteAlternativeToPrimaryWithSnapshot(entry.uid, altIdx)
+                                        if (prev != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            coroutineScope.launch {
+                                                if (snackbarHostState.showUndoSnackbar(
+                                                        message = "Promoted \"$altTitle\" to Primary",
+                                                        duration = SnackbarDuration.Long
+                                                    )
+                                                ) {
+                                                    state.restoreItemPayload(prev)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Make Primary", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val prev = state.removeAlternativeWithSnapshot(entry.uid, altIdx)
+                                        if (prev != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            coroutineScope.launch {
+                                                if (snackbarHostState.showUndoSnackbar(
+                                                        message = "Removed alternative \"$altTitle\"",
+                                                        duration = SnackbarDuration.Long
+                                                    )
+                                                ) {
+                                                    state.restoreItemPayload(prev)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Remove alternative $altTitle",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = altTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        when (alt) {
+                            is DailyRoutineAlternative.BlockRef -> {
+                                val resolved = alt.resolvedBlock
+                                if (resolved == null) {
+                                    Text(
+                                        text = "Complex not found in Library",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    val preview = resolved.instructions.takeIf { it.isNotBlank() }
+                                        ?: resolved.exercises.joinToString(" + ") { it.name }
+                                    if (preview.isNotBlank()) {
+                                        Text(
+                                            text = preview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    val altExercises = resolved.exercises
+                                    if (altExercises.isNotEmpty()) {
+                                        val exercisesById = remember(allExercises) { allExercises.associateBy { it.id } }
+                                        val isInvalid = !isDailyRoutineAlternativeTargetValid(alt)
+                                        val isTargetExpanded = state.expandedAltTargetKeys[altKey] == true || isInvalid
+                                        if (!alt.hasConfiguredTargets) {
+                                            TextButton(
+                                                onClick = { state.enableAltBlockTargets(entry.uid, altIdx, exercisesById) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Set targets (optional)", style = MaterialTheme.typography.labelLarge)
+                                            }
+                                        } else {
+                                            val summaryText = formatBlockRoutineTargetsSummary(
+                                                setsCount = alt.targetSetsCount ?: 4,
+                                                exercises = altExercises,
+                                                targetsById = alt.exerciseTargets,
+                                                targetsByName = alt.exerciseTargetsByName
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isInvalid) {
+                                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { state.toggleAltTargetExpanded(entry.uid, altIdx) }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = "Targets: $summaryText",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isInvalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Icon(
+                                                        imageVector = if (isTargetExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                        contentDescription = if (isTargetExpanded) "Collapse alternative targets" else "Expand alternative targets"
+                                                    )
+                                                }
+                                            }
+                                            AnimatedVisibility(
+                                                visible = isTargetExpanded,
+                                                enter = expandVertically() + fadeIn(),
+                                                exit = shrinkVertically() + fadeOut()
+                                            ) {
+                                                InlineBlockTargetsConfigPanel(
+                                                    setsCount = alt.targetSetsCount ?: 4,
+                                                    exercises = altExercises,
+                                                    targetsById = alt.exerciseTargets,
+                                                    targetsByName = alt.exerciseTargetsByName,
+                                                    expandedExerciseKey = state.expandedAltBlockExerciseKeys[altKey],
+                                                    onToggleExerciseExpanded = { exKey ->
+                                                        state.toggleAltBlockExerciseExpanded(entry.uid, altIdx, exKey)
+                                                    },
+                                                    onUpdateSetsCount = { count -> state.updateAltBlockSetsCount(entry.uid, altIdx, count) },
+                                                    onSelectMetric = { exId, exName, m -> state.updateAltBlockExerciseMetric(entry.uid, altIdx, exId, exName, m) },
+                                                    onSelectMode = { exId, exName, mode -> state.updateAltBlockExerciseTargetMode(entry.uid, altIdx, exId, exName, mode) },
+                                                    onUpdateFixed = { exId, exName, v -> state.updateAltBlockExerciseFixedValue(entry.uid, altIdx, exId, exName, v) },
+                                                    onUpdatePerSet = { exId, exName, setIdx, v -> state.updateAltBlockExercisePerSetValue(entry.uid, altIdx, exId, exName, setIdx, v) },
+                                                    onApplyPattern = { exId, exName, pat -> state.applyAltBlockExercisePattern(entry.uid, altIdx, exId, exName, pat) },
+                                                    onClearTargets = {
+                                                        val snap = state.clearAltTargetsWithSnapshot(entry.uid, altIdx)
+                                                        if (snap != null) {
+                                                            coroutineScope.launch {
+                                                                if (snackbarHostState.showUndoSnackbar(
+                                                                        message = "Cleared targets for $altTitle",
+                                                                        duration = SnackbarDuration.Long
+                                                                    )
+                                                                ) {
+                                                                    state.restoreItemPayload(snap)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onDone = { state.expandedAltTargetKeys[altKey] = false }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            is DailyRoutineAlternative.StandaloneExercise -> {
+                                val isInvalid = !isDailyRoutineAlternativeTargetValid(alt)
+                                val isTargetExpanded = state.expandedAltTargetKeys[altKey] == true || isInvalid
+                                if (!alt.hasConfiguredTarget || alt.targetSpec == null) {
+                                    val inheritedStatus = formatAlternativeTargetStatus(entry.item, alt)
+                                    if (inheritedStatus != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = inheritedStatus,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = { state.enableAltExerciseTargets(entry.uid, altIdx) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Text("Customize", style = MaterialTheme.typography.labelLarge)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        TextButton(
+                                            onClick = { state.enableAltExerciseTargets(entry.uid, altIdx) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Set targets (optional)", style = MaterialTheme.typography.labelLarge)
+                                        }
+                                    }
+                                } else {
+                                    val summaryText = formatDailyRoutineTargetSummary(
+                                        setsCount = alt.targetSetsCount ?: 4,
+                                        spec = alt.targetSpec
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isInvalid) {
+                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { state.toggleAltTargetExpanded(entry.uid, altIdx) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Targets: $summaryText",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isInvalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = if (isTargetExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                contentDescription = if (isTargetExpanded) "Collapse alternative targets" else "Expand alternative targets"
+                                            )
+                                        }
+                                    }
+                                    AnimatedVisibility(
+                                        visible = isTargetExpanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        InlineExerciseTargetConfigPanel(
+                                            setsCount = alt.targetSetsCount ?: 4,
+                                            spec = alt.targetSpec,
+                                            showSetsControl = true,
+                                            onUpdateSetsCount = { count -> state.updateAltExerciseSetsCount(entry.uid, altIdx, count) },
+                                            onSelectMetric = { m -> state.updateAltExerciseMetric(entry.uid, altIdx, m) },
+                                            onSelectMode = { mode -> state.updateAltExerciseTargetMode(entry.uid, altIdx, mode) },
+                                            onUpdateFixed = { v -> state.updateAltExerciseFixedValue(entry.uid, altIdx, v) },
+                                            onUpdatePerSet = { setIdx, v -> state.updateAltExercisePerSetValue(entry.uid, altIdx, setIdx, v) },
+                                            onApplyPattern = { pat -> state.applyAltExercisePattern(entry.uid, altIdx, pat) },
+                                            onClearTargets = {
+                                                val snap = state.clearAltTargetsWithSnapshot(entry.uid, altIdx)
+                                                if (snap != null) {
+                                                    coroutineScope.launch {
+                                                        if (snackbarHostState.showUndoSnackbar(
+                                                                message = "Cleared targets for $altTitle",
+                                                                duration = SnackbarDuration.Long
+                                                            )
+                                                        ) {
+                                                            state.restoreItemPayload(snap)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onDone = { state.expandedAltTargetKeys[altKey] = false }
+                                        )
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = alt.note,
+                                    onValueChange = { state.updateAlternativeExerciseNote(entry.uid, altIdx, it) },
+                                    label = { Text("Alternative note (optional)") },
+                                    placeholder = { Text("e.g. Sub on cable stack") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenAltPicker,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add alternative", style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
