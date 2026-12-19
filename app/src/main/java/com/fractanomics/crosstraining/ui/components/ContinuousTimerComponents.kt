@@ -162,7 +162,8 @@ private fun tabularStyle(base: TextStyle = LocalTextStyle.current): TextStyle =
  */
 @Composable
 fun rememberMinuteWallClockMillis(active: Boolean): Long {
-    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    // Keyed on [active] so a running -> paused switch never renders a stale cached timestamp for one frame.
+    var nowMillis by remember(active) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         nowMillis = System.currentTimeMillis()

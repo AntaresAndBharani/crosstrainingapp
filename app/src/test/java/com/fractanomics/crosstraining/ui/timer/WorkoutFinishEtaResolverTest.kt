@@ -11,6 +11,7 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Locale
 
 class WorkoutFinishEtaResolverTest {
 
@@ -213,6 +214,43 @@ class WorkoutFinishEtaResolverTest {
         assertEquals("11:00", restState!!.timerFinishFormatted)
     }
 
+    @Test
+    fun `resolveLiveEta anchors Last-time benchmark to timer elapsed when session start is unknown`() {
+        // Edit/Copy timer sheets receive no session start; the benchmark must not drift with `now`.
+        val workSnapshot = TimerSnapshot(
+            phase = TimerPhase.WORK,
+            isRunning = true,
+            totalSecondsElapsed = 42 * 60,
+            totalSecondsRemaining = 48 * 60
+        )
+        val atTenFortyTwo = WorkoutFinishEtaResolver.resolveLiveEta(
+            workSnapshot, 85 * 60, null, utcMillis(2026, 12, 19, 10, 42), utc
+        )!!
+        assertEquals("11:30", atTenFortyTwo.timerFinishFormatted)
+        assertEquals("11:25", atTenFortyTwo.lastRoutineEta!!.formattedClockTime)
+
+        // One running minute later the benchmark stays at 11:25
+        val oneMinuteLater = WorkoutFinishEtaResolver.resolveLiveEta(
+            workSnapshot.copy(totalSecondsElapsed = 43 * 60, totalSecondsRemaining = 47 * 60),
+            85 * 60,
+            null,
+            utcMillis(2026, 12, 19, 10, 43),
+            utc
+        )!!
+        assertEquals("11:25", oneMinuteLater.lastRoutineEta!!.formattedClockTime)
+
+        // Overtime becomes reachable without a session start anchor
+        val overtime = WorkoutFinishEtaResolver.resolveLiveEta(
+            workSnapshot.copy(totalSecondsElapsed = 93 * 60, totalSecondsRemaining = 5 * 60),
+            85 * 60,
+            null,
+            utcMillis(2026, 12, 19, 11, 33),
+            utc
+        )!!
+        assertTrue(overtime.lastRoutineEta!!.isOvertime)
+        assertEquals("+8m", overtime.lastRoutineEta!!.overtimeDeltaLabel)
+    }
+
     // --- Overtime & Midnight Rollover ---
 
     @Test
@@ -247,6 +285,19 @@ class WorkoutFinishEtaResolverTest {
         )!!
         assertTrue(sixtyFiveMinOver.isOvertime)
         assertEquals("+1h 05m", sixtyFiveMinOver.overtimeDeltaLabel)
+    }
+
+    @Test
+    fun `overtime delta label stays ASCII under non-Latin default locale`() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("+1h 05m", WorkoutFinishEtaResolver.formatOvertimeDelta(65))
+            assertEquals("+8m", WorkoutFinishEtaResolver.formatOvertimeDelta(8))
+            assertNull(WorkoutFinishEtaResolver.formatOvertimeDelta(0))
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 
     @Test

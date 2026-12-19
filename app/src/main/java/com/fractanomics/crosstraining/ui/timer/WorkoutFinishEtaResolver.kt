@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.fractanomics.crosstraining.data.model.SessionTimingFormatter
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import java.time.ZoneId
+import java.util.Locale
 
 /** Historical finish-time benchmark projected from the most recent timed session of the same Daily Routine. */
 @Immutable
@@ -103,6 +104,9 @@ object WorkoutFinishEtaResolver {
      * - Returns `null` during [TimerPhase.IDLE], [TimerPhase.FINISHED], or when remaining seconds <= 0.
      * - Adds `roundSecondsRemaining` during [TimerPhase.PREP] because
      *   [TimerEngine.calculateTotalSecondsRemaining] intentionally excludes the prep countdown.
+     * - When no session start anchor is available (Edit/Copy timer sheets, or session timing
+     *   disabled), the Last-time benchmark is anchored to the timer's own start
+     *   (`nowMillis - totalSecondsElapsed`) instead of drifting with `nowMillis` mid-workout.
      */
     fun resolveLiveEta(
         snapshot: TimerSnapshot,
@@ -119,12 +123,14 @@ object WorkoutFinishEtaResolver {
         if (remainingSeconds <= 0) return null
 
         val timerFinishMillis = nowMillis + remainingSeconds * 1_000L
+        val benchmarkAnchorMillis = sessionStartedAtEpochMillis
+            ?: (nowMillis - snapshot.totalSecondsElapsed.coerceAtLeast(0) * 1_000L)
         return WorkoutFinishEtaUiState(
             timerFinishEpochMillis = timerFinishMillis,
             timerFinishFormatted = SessionTimingFormatter.formatClockTime(timerFinishMillis, zone),
             lastRoutineEta = buildLastRoutineEta(
                 lastRoutineDurationSeconds = lastRoutineDurationSeconds,
-                sessionStartedAtEpochMillis = sessionStartedAtEpochMillis,
+                sessionStartedAtEpochMillis = benchmarkAnchorMillis,
                 nowMillis = nowMillis,
                 zone = zone
             ),
@@ -163,7 +169,7 @@ object WorkoutFinishEtaResolver {
         if (overtimeMinutes < 1) return null
         val h = overtimeMinutes / 60
         val m = overtimeMinutes % 60
-        return if (h > 0) "+${h}h %02dm".format(m) else "+${m}m"
+        return if (h > 0) String.format(Locale.US, "+%dh %02dm", h, m) else "+${m}m"
     }
 
     /** Compact timer ETA segment for `InSessionTimerBar` (e.g., `"End ~11:30"`). */
