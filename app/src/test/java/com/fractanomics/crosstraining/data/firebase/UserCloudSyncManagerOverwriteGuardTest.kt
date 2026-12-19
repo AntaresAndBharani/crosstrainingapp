@@ -88,6 +88,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
         remoteCollectionsState["rep_maxes"] = true
         remoteCollectionsState["weight_entries"] = true
         remoteCollectionsState["daily_logs"] = true
+        remoteCollectionsState["isometric_logs"] = true
 
         // And local database is completely empty (no sample data populated)
         assertEquals(0, repo.getAllExercisesOnce().size)
@@ -97,6 +98,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
         assertEquals(0, repo.exportSnapshot().repMaxes.size)
         assertEquals(0, repo.getAllWeightEntriesIncludingTombstones().size)
         assertEquals(0, repo.getAllDailyLogsIncludingTombstones().size)
+        assertEquals(0, repo.getAllIsometricLogsIncludingTombstones().size)
 
         // When uploadUserData executes
         val result = UserCloudSyncManager.uploadUserData(repo)
@@ -104,7 +106,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
         // Then upload succeeds without throwing
         assertTrue("Upload must succeed", result.isSuccess)
 
-        // And all 7 collections must be skipped from overwrite
+        // And all 8 collections must be skipped from overwrite
         assertTrue("No documents should be overwritten when local is empty and remote is populated", writtenCollections.isEmpty())
         assertFalse("exercises must not be overwritten", writtenCollections.containsKey("exercises"))
         assertFalse("routines must not be overwritten", writtenCollections.containsKey("routines"))
@@ -113,6 +115,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
         assertFalse("rep_maxes must not be overwritten", writtenCollections.containsKey("rep_maxes"))
         assertFalse("weight_entries must not be overwritten", writtenCollections.containsKey("weight_entries"))
         assertFalse("daily_logs must not be overwritten", writtenCollections.containsKey("daily_logs"))
+        assertFalse("isometric_logs must not be overwritten", writtenCollections.containsKey("isometric_logs"))
     }
 
     @Test
@@ -125,8 +128,9 @@ class UserCloudSyncManagerOverwriteGuardTest {
         remoteCollectionsState["rep_maxes"] = true
         remoteCollectionsState["weight_entries"] = true
         remoteCollectionsState["daily_logs"] = true
+        remoteCollectionsState["isometric_logs"] = true
 
-        // And local database is populated with items for all 7 entities
+        // And local database is populated with items for all 8 entities
         val exercise = Exercise(id = 1L, name = "Snatch", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT, unit = "kg", tracksRepMax = true)
         db.exerciseDao().insert(exercise)
 
@@ -155,12 +159,20 @@ class UserCloudSyncManagerOverwriteGuardTest {
             )
         )
 
+        repo.saveIsometricLog(
+            com.fractanomics.crosstraining.data.model.IsometricLog(
+                id = "iso-guard-1",
+                exerciseId = 1L,
+                completedAtMillis = System.currentTimeMillis()
+            )
+        )
+
         // When uploadUserData executes
         val result = UserCloudSyncManager.uploadUserData(repo)
 
-        // Then all 7 collections are uploaded because local has data
+        // Then all 8 collections are uploaded because local has data
         assertTrue("Upload must succeed", result.isSuccess)
-        assertEquals("All 7 collections must be uploaded", 7, writtenCollections.size)
+        assertEquals("All 8 collections must be uploaded", 8, writtenCollections.size)
         assertTrue(writtenCollections.containsKey("exercises"))
         assertTrue(writtenCollections.containsKey("routines"))
         assertTrue(writtenCollections.containsKey("sessions"))
@@ -168,6 +180,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
         assertTrue(writtenCollections.containsKey("rep_maxes"))
         assertTrue(writtenCollections.containsKey("weight_entries"))
         assertTrue(writtenCollections.containsKey("daily_logs"))
+        assertTrue(writtenCollections.containsKey("isometric_logs"))
     }
 
     @Test
@@ -180,14 +193,15 @@ class UserCloudSyncManagerOverwriteGuardTest {
         remoteCollectionsState["rep_maxes"] = false
         remoteCollectionsState["weight_entries"] = false
         remoteCollectionsState["daily_logs"] = false
+        remoteCollectionsState["isometric_logs"] = false
 
         // When uploadUserData executes on empty local repo
         val result = UserCloudSyncManager.uploadUserData(repo)
 
-        // Then upload proceeds and writes all 7 documents as there is no remote backup to protect
+        // Then upload proceeds and writes all 8 documents as there is no remote backup to protect
         assertTrue("Upload must succeed", result.isSuccess)
-        assertEquals(7, writtenCollections.size)
-        for (col in listOf("exercises", "routines", "sessions", "cycle_goals", "rep_maxes", "weight_entries", "daily_logs")) {
+        assertEquals(8, writtenCollections.size)
+        for (col in listOf("exercises", "routines", "sessions", "cycle_goals", "rep_maxes", "weight_entries", "daily_logs", "isometric_logs")) {
             val payload = writtenCollections[col]?.get("list") as? List<*>
             assertEquals("Collection $col must write empty list", 0, payload?.size)
         }
@@ -195,7 +209,7 @@ class UserCloudSyncManagerOverwriteGuardTest {
 
     @Test
     fun uploadUserData_protectsSelectively_perCollection() = runTest {
-        // Given remote has exercises and sessions, but no routines, goals, rep maxes, weight entries, or daily logs
+        // Given remote has exercises and sessions, but no routines, goals, rep maxes, weight entries, daily logs, or isometric logs
         remoteCollectionsState["exercises"] = true
         remoteCollectionsState["sessions"] = true
         remoteCollectionsState["routines"] = false
@@ -203,8 +217,9 @@ class UserCloudSyncManagerOverwriteGuardTest {
         remoteCollectionsState["rep_maxes"] = false
         remoteCollectionsState["weight_entries"] = false
         remoteCollectionsState["daily_logs"] = false
+        remoteCollectionsState["isometric_logs"] = false
 
-        // And local has ONLY exercises populated (so routines, sessions, goals, rep maxes, weight, daily logs are empty)
+        // And local has ONLY exercises populated (so routines, sessions, goals, rep maxes, weight, daily logs, isometric logs are empty)
         val exercise = Exercise(id = 1L, name = "Clean & Jerk", category = ExerciseCategory.BARBELL, metricType = MetricType.WEIGHT, unit = "kg", tracksRepMax = true)
         db.exerciseDao().insert(exercise)
 
@@ -219,11 +234,12 @@ class UserCloudSyncManagerOverwriteGuardTest {
         // 2. sessions is locally empty and remotely populated -> SKIPPED (protected)
         assertFalse("sessions must be protected from empty overwrite", writtenCollections.containsKey("sessions"))
 
-        // 3. routines, cycle_goals, rep_maxes, weight_entries, daily_logs are locally empty AND remotely empty -> WRITTEN
+        // 3. routines, cycle_goals, rep_maxes, weight_entries, daily_logs, isometric_logs are locally empty AND remotely empty -> WRITTEN
         assertTrue("routines must be written when remote is empty", writtenCollections.containsKey("routines"))
         assertTrue("cycle_goals must be written when remote is empty", writtenCollections.containsKey("cycle_goals"))
         assertTrue("rep_maxes must be written when remote is empty", writtenCollections.containsKey("rep_maxes"))
         assertTrue("weight_entries must be written when remote is empty", writtenCollections.containsKey("weight_entries"))
         assertTrue("daily_logs must be written when remote is empty", writtenCollections.containsKey("daily_logs"))
+        assertTrue("isometric_logs must be written when remote is empty", writtenCollections.containsKey("isometric_logs"))
     }
 }

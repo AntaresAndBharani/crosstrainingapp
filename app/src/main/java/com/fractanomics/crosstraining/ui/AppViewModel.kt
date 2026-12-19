@@ -376,7 +376,36 @@ class AppViewModel(
         data.repositoryFlow.flatMapLatest { it.weightEntries }.stateInDefault(emptyList())
     val dailyLogs: StateFlow<List<DailyLog>> =
         data.repositoryFlow.flatMapLatest { it.dailyLogs }.stateInDefault(emptyList())
+    val isometricLogs: StateFlow<List<com.fractanomics.crosstraining.data.model.IsometricLog>> =
+        data.repositoryFlow.flatMapLatest { it.isometricLogs }.stateInDefault(emptyList())
     val weightUnit: StateFlow<String> = data.weightUnit
+
+    // --- Isometric Timer Handoff ----------------------------------------------
+    private val _pendingIsometricTimerLaunch = MutableStateFlow<IsometricTimerLaunchRequest?>(null)
+    val pendingIsometricTimerLaunch: StateFlow<IsometricTimerLaunchRequest?> =
+        _pendingIsometricTimerLaunch.asStateFlow()
+
+    private val _activeIsometricTimerContext = MutableStateFlow<ActiveIsometricTimerContext?>(null)
+    val activeIsometricTimerContext: StateFlow<ActiveIsometricTimerContext?> =
+        _activeIsometricTimerContext.asStateFlow()
+
+    fun requestIsometricTimerLaunch(request: IsometricTimerLaunchRequest) {
+        _pendingIsometricTimerLaunch.value = request
+    }
+
+    fun consumePendingIsometricTimerLaunch(): IsometricTimerLaunchRequest? {
+        val req = _pendingIsometricTimerLaunch.value
+        _pendingIsometricTimerLaunch.value = null
+        return req
+    }
+
+    fun setActiveIsometricTimerContext(context: ActiveIsometricTimerContext?) {
+        _activeIsometricTimerContext.value = context
+    }
+
+    fun clearActiveIsometricTimerContext() {
+        _activeIsometricTimerContext.value = null
+    }
 
     fun setWeightUnit(unit: String) {
         data.setWeightUnit(unit)
@@ -413,6 +442,49 @@ class AppViewModel(
     fun deleteDailyLog(date: LocalDate) = viewModelScope.launch {
         repo.deleteDailyLog(date)
     }
+
+    // --- Isometric Logs (Completion-only) --------------------------------------
+    fun logIsometric(
+        exerciseId: Long,
+        sourceType: String = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE,
+        routineId: Long? = null,
+        completedAtMillis: Long = System.currentTimeMillis(),
+        onError: ((Throwable) -> Unit)? = null
+    ): String {
+        val log = com.fractanomics.crosstraining.data.model.IsometricLog(
+            exerciseId = exerciseId,
+            completedAtMillis = completedAtMillis,
+            sourceType = sourceType,
+            routineId = routineId,
+            updatedAtMillis = completedAtMillis
+        )
+        viewModelScope.launch {
+            runCatching {
+                repo.saveIsometricLog(log)
+            }.onFailure { err ->
+                onError?.invoke(err)
+            }
+        }
+        return log.id
+    }
+
+    fun softDeleteIsometricLog(id: String, onError: ((Throwable) -> Unit)? = null) =
+        viewModelScope.launch {
+            runCatching {
+                repo.softDeleteIsometricLog(id)
+            }.onFailure { err ->
+                onError?.invoke(err)
+            }
+        }
+
+    fun restoreIsometricLog(id: String, onError: ((Throwable) -> Unit)? = null) =
+        viewModelScope.launch {
+            runCatching {
+                repo.restoreIsometricLog(id)
+            }.onFailure { err ->
+                onError?.invoke(err)
+            }
+        }
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.stateInDefault(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
@@ -1999,3 +2071,23 @@ class AppViewModel(
             }
     }
 }
+
+/** One-shot request to launch the Interval Timer pre-filled with an isometric hold preset. */
+data class IsometricTimerLaunchRequest(
+    val exerciseId: Long,
+    val exerciseName: String,
+    val workSeconds: Int,
+    val restSeconds: Int,
+    val totalRounds: Int = com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS,
+    val sourceType: String = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE,
+    val routineId: Long? = null
+)
+
+/** Active isometric context remembered while the timer runs so FINISHED offers 1-tap Log Done. */
+data class ActiveIsometricTimerContext(
+    val exerciseId: Long,
+    val exerciseName: String,
+    val sourceType: String = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE,
+    val routineId: Long? = null
+)
+

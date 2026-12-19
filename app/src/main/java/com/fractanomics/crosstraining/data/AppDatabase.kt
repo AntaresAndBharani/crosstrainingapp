@@ -12,6 +12,7 @@ import com.fractanomics.crosstraining.data.dao.CycleDao
 import com.fractanomics.crosstraining.data.dao.CycleGoalDao
 import com.fractanomics.crosstraining.data.dao.DailyLogDao
 import com.fractanomics.crosstraining.data.dao.ExerciseDao
+import com.fractanomics.crosstraining.data.dao.IsometricLogDao
 import com.fractanomics.crosstraining.data.dao.RepMaxDao
 import com.fractanomics.crosstraining.data.dao.RoutineDao
 import com.fractanomics.crosstraining.data.dao.SessionDao
@@ -21,6 +22,9 @@ import com.fractanomics.crosstraining.data.model.Cycle
 import com.fractanomics.crosstraining.data.model.CycleGoal
 import com.fractanomics.crosstraining.data.model.DailyLog
 import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.data.model.ExerciseCategory
+import com.fractanomics.crosstraining.data.model.IsometricLog
+import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
 import com.fractanomics.crosstraining.data.model.RoutineBlock
@@ -45,9 +49,10 @@ import java.time.LocalDate
         RepMax::class,
         CycleGoal::class,
         WeightEntry::class,
-        DailyLog::class
+        DailyLog::class,
+        IsometricLog::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -61,6 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun cycleGoalDao(): CycleGoalDao
     abstract fun weightDao(): WeightDao
     abstract fun dailyLogDao(): DailyLogDao
+    abstract fun isometricLogDao(): IsometricLogDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -223,6 +229,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `isometric_logs` (
+                        `id` TEXT NOT NULL,
+                        `exerciseId` INTEGER NOT NULL,
+                        `completedAtMillis` INTEGER NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `routineId` INTEGER,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        `deletedAtMillis` INTEGER,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_isometric_logs_exerciseId` ON `isometric_logs` (`exerciseId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_isometric_logs_completedAtMillis` ON `isometric_logs` (`completedAtMillis`)")
+                val insertSql = """
+                    INSERT OR IGNORE INTO `exercises` (`name`, `category`, `metricType`, `unit`, `tracksRepMax`, `notes`)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+                for (meta in IsometricCatalog.entries) {
+                    db.execSQL(
+                        insertSql,
+                        arrayOf(
+                            meta.name,
+                            ExerciseCategory.ISOMETRIC.name,
+                            MetricType.TIME.name,
+                            MetricType.TIME.defaultUnit,
+                            0,
+                            meta.cueText
+                        )
+                    )
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -245,7 +289,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "crosstraining-demo.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build().also { DEMO = it }
             }
@@ -307,7 +351,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "crosstraining.db"
             )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
             .fallbackToDestructiveMigrationOnDowngrade()
             .addCallback(callback)
             .build()

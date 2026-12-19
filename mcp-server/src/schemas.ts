@@ -5,6 +5,7 @@ export const ExerciseCategoryValues = [
   "GYMNASTICS",
   "MACHINE",
   "ACCESSORY",
+  "ISOMETRIC",
   "OTHER",
 ] as const;
 
@@ -3427,3 +3428,68 @@ export function formatRoutineBlockTargetSummary(
     .join(" + ");
   return raw.length <= 190 ? raw : `${raw.slice(0, 187)}...`;
 }
+
+// ==========================================================================
+// Isometric Logs (Completion-only timestamp logging)
+// ==========================================================================
+
+export const IsometricLogSourceValues = ["STANDALONE", "ROUTINE"] as const;
+
+export const ListIsometricLogsInputSchema = {
+  exerciseName: z
+    .string()
+    .optional()
+    .describe("Optional case-insensitive filter by isometric exercise name."),
+  exerciseId: z
+    .number()
+    .int()
+    .optional()
+    .describe("Optional filter by exercise numeric ID."),
+  startMillis: z
+    .number()
+    .optional()
+    .describe("Optional inclusive start timestamp in UTC epoch milliseconds."),
+  endMillis: z
+    .number()
+    .optional()
+    .describe("Optional inclusive end timestamp in UTC epoch milliseconds."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe("Maximum number of logs to return (default 50)."),
+};
+
+export const LogIsometricInputSchema = {
+  id: z
+    .string()
+    .optional()
+    .describe("Optional client-supplied UUID for idempotent upsert."),
+  exerciseName: z
+    .string()
+    .min(1)
+    .describe("Isometric exercise name (created as ISOMETRIC/TIME if not yet present)."),
+  completedAtMillis: z
+    .number()
+    .optional()
+    .describe("Completion timestamp in UTC epoch milliseconds (defaults to now)."),
+  sourceType: z
+    .enum(IsometricLogSourceValues)
+    .optional()
+    .describe("Origin of the completion event: STANDALONE (default) or ROUTINE."),
+  routineId: z
+    .number()
+    .int()
+    .optional()
+    .describe("Optional routine ID when sourceType is ROUTINE."),
+};
+
+export const DeleteIsometricLogInputSchema = {
+  id: z
+    .string()
+    .min(1)
+    .describe("ID (UUID) of the isometric log entry to soft-delete."),
+};
+

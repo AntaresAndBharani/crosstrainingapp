@@ -602,6 +602,7 @@ object UserCloudSyncManager {
                 val ninetyDaysAgo = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000L
                 repo.purgeOldWeightTombstones(ninetyDaysAgo)
                 repo.purgeOldDailyLogTombstones(ninetyDaysAgo)
+                repo.purgeOldIsometricLogTombstones(ninetyDaysAgo)
 
                 val allExercises = repo.getAllExercisesOnce().distinctBy { it.name.trim().lowercase() }
                 val exercisesById = allExercises.associateBy { it.id }
@@ -934,6 +935,32 @@ object UserCloudSyncManager {
                         }
                     }
 
+                    val taskIsometricLogs = async {
+                        runCatching {
+                            val isoLogs = repo.getAllIsometricLogsIncludingTombstones()
+                                .distinctBy { it.id }
+                            val isoLogsPayload = isoLogs.map { il ->
+                                val exName = exercisesById[il.exerciseId]?.name.orEmpty()
+                                mapOf(
+                                    "id" to il.id,
+                                    "exerciseId" to il.exerciseId,
+                                    "exerciseName" to exName,
+                                    "completedAtMillis" to il.completedAtMillis,
+                                    "sourceType" to il.sourceType,
+                                    "routineId" to il.routineId,
+                                    "updatedAtMillis" to il.updatedAtMillis,
+                                    "deletedAtMillis" to il.deletedAtMillis
+                                )
+                            }
+                            uploadCollectionWithGuard(
+                                collectionName = "isometric_logs",
+                                docRef = doc?.collection("data")?.document("isometric_logs"),
+                                payload = isoLogsPayload,
+                                isLocallyEmpty = isoLogsPayload.isEmpty()
+                            )
+                        }
+                    }
+
                     val resExercises = taskExercises.await()
                     val resRoutines = taskRoutines.await()
                     val resSessions = taskSessions.await()
@@ -941,6 +968,7 @@ object UserCloudSyncManager {
                     val resRepMaxes = taskRepMaxes.await()
                     val resWeightEntries = taskWeightEntries.await()
                     val resDailyLogs = taskDailyLogs.await()
+                    val resIsometricLogs = taskIsometricLogs.await()
 
                     resExercises.exceptionOrNull()?.let { collectionErrors["exercises"] = it }
                     resRoutines.exceptionOrNull()?.let { collectionErrors["routines"] = it }
@@ -949,6 +977,7 @@ object UserCloudSyncManager {
                     resRepMaxes.exceptionOrNull()?.let { collectionErrors["rep_maxes"] = it }
                     resWeightEntries.exceptionOrNull()?.let { collectionErrors["weight_entries"] = it }
                     resDailyLogs.exceptionOrNull()?.let { collectionErrors["daily_logs"] = it }
+                    resIsometricLogs.exceptionOrNull()?.let { collectionErrors["isometric_logs"] = it }
                 }
 
                 if (collectionErrors.isNotEmpty()) {
@@ -1031,8 +1060,9 @@ object UserCloudSyncManager {
                 var rmList = fetchCollection(uid, "rep_maxes")
                 var weightList = fetchCollection(uid, "weight_entries")
                 var dailyLogsList = fetchCollection(uid, "daily_logs")
+                var isometricLogsList = fetchCollection(uid, "isometric_logs")
 
-                val isNewUidEmpty = exList.isEmpty() && routList.isEmpty() && sessList.isEmpty() && goalsList.isEmpty() && rmList.isEmpty() && weightList.isEmpty() && dailyLogsList.isEmpty()
+                val isNewUidEmpty = exList.isEmpty() && routList.isEmpty() && sessList.isEmpty() && goalsList.isEmpty() && rmList.isEmpty() && weightList.isEmpty() && dailyLogsList.isEmpty() && isometricLogsList.isEmpty()
                 val userEmail = _userState.value?.email
                 var isMigratedFromLegacy = false
 
@@ -1046,9 +1076,10 @@ object UserCloudSyncManager {
                     var legacyRm = fetchCollection(legacyUid, "rep_maxes")
                     var legacyWeight = fetchCollection(legacyUid, "weight_entries")
                     var legacyDailyLogs = fetchCollection(legacyUid, "daily_logs")
+                    var legacyIsometricLogs = fetchCollection(legacyUid, "isometric_logs")
 
                     val normalizedLegacyUid = normalizeEmail(userEmail).replace("/", "_")
-                    if (legacyEx.isEmpty() && legacyRout.isEmpty() && legacySess.isEmpty() && legacyGoals.isEmpty() && legacyRm.isEmpty() && legacyWeight.isEmpty() && legacyDailyLogs.isEmpty() && normalizedLegacyUid != legacyUid) {
+                    if (legacyEx.isEmpty() && legacyRout.isEmpty() && legacySess.isEmpty() && legacyGoals.isEmpty() && legacyRm.isEmpty() && legacyWeight.isEmpty() && legacyDailyLogs.isEmpty() && legacyIsometricLogs.isEmpty() && normalizedLegacyUid != legacyUid) {
                         legacyEx = fetchCollection(normalizedLegacyUid, "exercises")
                         legacyRout = fetchCollection(normalizedLegacyUid, "routines")
                         legacySess = fetchCollection(normalizedLegacyUid, "sessions")
@@ -1056,9 +1087,10 @@ object UserCloudSyncManager {
                         legacyRm = fetchCollection(normalizedLegacyUid, "rep_maxes")
                         legacyWeight = fetchCollection(normalizedLegacyUid, "weight_entries")
                         legacyDailyLogs = fetchCollection(normalizedLegacyUid, "daily_logs")
+                        legacyIsometricLogs = fetchCollection(normalizedLegacyUid, "isometric_logs")
                     }
 
-                    val hasLegacyData = legacyEx.isNotEmpty() || legacyRout.isNotEmpty() || legacySess.isNotEmpty() || legacyGoals.isNotEmpty() || legacyRm.isNotEmpty() || legacyWeight.isNotEmpty() || legacyDailyLogs.isNotEmpty()
+                    val hasLegacyData = legacyEx.isNotEmpty() || legacyRout.isNotEmpty() || legacySess.isNotEmpty() || legacyGoals.isNotEmpty() || legacyRm.isNotEmpty() || legacyWeight.isNotEmpty() || legacyDailyLogs.isNotEmpty() || legacyIsometricLogs.isNotEmpty()
                     if (hasLegacyData) {
                         exList = legacyEx
                         routList = legacyRout
@@ -1067,6 +1099,7 @@ object UserCloudSyncManager {
                         rmList = legacyRm
                         weightList = legacyWeight
                         dailyLogsList = legacyDailyLogs
+                        isometricLogsList = legacyIsometricLogs
                         isMigratedFromLegacy = true
                     }
                 }
@@ -1989,6 +2022,73 @@ object UserCloudSyncManager {
 
                     if (mergedWinningEntries.isNotEmpty()) {
                         repo.importDailyLogs(mergedWinningEntries)
+                    }
+                }
+
+                // 8. Download Isometric Logs with Tombstone-Aware Last-Write-Wins Merge
+                if (isometricLogsList.isNotEmpty()) {
+                    val localIsoLogs = repo.getAllIsometricLogsIncludingTombstones()
+                    val localById = localIsoLogs.associateBy { it.id }
+
+                    val remoteWinningById = LinkedHashMap<String, com.fractanomics.crosstraining.data.model.IsometricLog>()
+                    for (map in isometricLogsList) {
+                        val id = (map["id"] as? String)?.trim().orEmpty()
+                        if (id.isEmpty()) continue
+                        val completedAtMillis = (map["completedAtMillis"] as? Number)?.toLong() ?: continue
+                        val exerciseName = (map["exerciseName"] as? String)?.trim().orEmpty()
+                        val rawExerciseId = (map["exerciseId"] as? Number)?.toLong() ?: 0L
+                        val resolvedExerciseId = if (exerciseName.isNotEmpty()) {
+                            repo.getOrCreateExercise(
+                                exerciseName,
+                                ExerciseCategory.ISOMETRIC,
+                                MetricType.TIME
+                            ).id
+                        } else if (rawExerciseId > 0L) {
+                            rawExerciseId
+                        } else {
+                            continue
+                        }
+                        val rawSource = (map["sourceType"] as? String)?.trim()?.uppercase().orEmpty()
+                        val sourceType = if (rawSource == com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE) {
+                            com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE
+                        } else {
+                            com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE
+                        }
+                        val routineId = (map["routineId"] as? Number)?.toLong()
+                        val updatedAtMillis = (map["updatedAtMillis"] as? Number)?.toLong() ?: completedAtMillis
+                        val deletedAtMillis = (map["deletedAtMillis"] as? Number)?.toLong()
+
+                        val candidate = com.fractanomics.crosstraining.data.model.IsometricLog(
+                            id = id,
+                            exerciseId = resolvedExerciseId,
+                            completedAtMillis = completedAtMillis,
+                            sourceType = sourceType,
+                            routineId = routineId,
+                            updatedAtMillis = updatedAtMillis,
+                            deletedAtMillis = deletedAtMillis
+                        )
+                        val prev = remoteWinningById[id]
+                        if (prev == null || maxOf(updatedAtMillis, deletedAtMillis ?: 0L) >= maxOf(prev.updatedAtMillis, prev.deletedAtMillis ?: 0L)) {
+                            remoteWinningById[id] = candidate
+                        }
+                    }
+
+                    val mergedWinningIsoLogs = mutableListOf<com.fractanomics.crosstraining.data.model.IsometricLog>()
+                    remoteWinningById.values.forEach { remoteEntry ->
+                        val remoteEffectiveTs = maxOf(remoteEntry.updatedAtMillis, remoteEntry.deletedAtMillis ?: 0L)
+                        val localEntry = localById[remoteEntry.id]
+                        if (localEntry != null) {
+                            val localEffectiveTs = maxOf(localEntry.updatedAtMillis, localEntry.deletedAtMillis ?: 0L)
+                            if (remoteEffectiveTs >= localEffectiveTs) {
+                                mergedWinningIsoLogs.add(remoteEntry)
+                            }
+                        } else {
+                            mergedWinningIsoLogs.add(remoteEntry)
+                        }
+                    }
+
+                    if (mergedWinningIsoLogs.isNotEmpty()) {
+                        repo.importIsometricLogs(mergedWinningIsoLogs)
                     }
                 }
 

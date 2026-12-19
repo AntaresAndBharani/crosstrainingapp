@@ -1,4 +1,4 @@
-﻿package com.fractanomics.crosstraining.data.ai
+package com.fractanomics.crosstraining.data.ai
 
 import com.fractanomics.crosstraining.data.dao.ExerciseDao
 import com.fractanomics.crosstraining.data.model.Exercise
@@ -213,15 +213,28 @@ class ExerciseEntityGrounder(
                 bestScore = max(bestScore, containmentScore)
             }
 
-            // 4c. Token-level overlap / Jaccard
+            // 4c. Token-level overlap / Jaccard (1-to-1 so distinct query tokens cannot match the same target token)
             if (qStemTokens.isNotEmpty() && exStemTokens.isNotEmpty()) {
-                val matchCount = qStemTokens.count { qt ->
-                    exStemTokens.any { et -> et == qt || FitnessSpeechLexicon.phoneticDistance(et, qt) <= 1 }
+                val matchedTargetIndices = mutableSetOf<Int>()
+                for (qt in qStemTokens) {
+                    val matchIdx = exStemTokens.indices.firstOrNull { idx ->
+                        idx !in matchedTargetIndices && (
+                            exStemTokens[idx] == qt ||
+                                (qt.length > 2 && exStemTokens[idx].length > 2 &&
+                                    FitnessSpeechLexicon.phoneticDistance(exStemTokens[idx], qt) <= 1)
+                        )
+                    }
+                    if (matchIdx != null) {
+                        matchedTargetIndices.add(matchIdx)
+                    }
                 }
+                val matchCount = matchedTargetIndices.size
                 if (matchCount > 0) {
                     val jaccard = matchCount.toDouble() / (qStemTokens.size + exStemTokens.size - matchCount).toDouble()
-                    val score = 0.65 + (0.30 * jaccard)
-                    bestScore = max(bestScore, score)
+                    if (matchCount >= 2 || jaccard >= 0.34) {
+                        val score = 0.65 + (0.30 * jaccard)
+                        bestScore = max(bestScore, score)
+                    }
                 }
             }
 

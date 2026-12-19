@@ -226,7 +226,7 @@ internal class LoadedAvailableBlockExerciseState(
     val rawScheme: String = "",
     val rawSection: String = "",
     val rawKind: BlockKind = BlockKind.STRENGTH,
-    val rawIsCompleted: Boolean = true,
+    var rawIsCompleted: Boolean = true,
     val subBlockTitle: String = "",
     initialMetric: ExerciseTargetMetric = ExerciseTargetMetric.REPS,
     initialRepsInputs: List<String>? = null,
@@ -235,7 +235,8 @@ internal class LoadedAvailableBlockExerciseState(
     val targetBanner: String? = null,
     val rawNotes: String = "",
     val libraryMetricType: MetricType = MetricType.WEIGHT,
-    initialSkippedFlags: List<Boolean> = List(initialWeights.size.coerceAtLeast(1)) { false }
+    initialSkippedFlags: List<Boolean> = List(initialWeights.size.coerceAtLeast(1)) { false },
+    var isIsometric: Boolean = false
 ) {
     var activeMetric by mutableStateOf(initialMetric)
     val weights: SnapshotStateList<String> = initialWeights.ifEmpty { listOf("") }.toMutableStateList()
@@ -1057,7 +1058,14 @@ internal class LoadedAvailableBlockState(
                 }
             }
             val allSkipped = exState.skippedFlags.isNotEmpty() && exState.skippedFlags.all { it }
+            // Resolve from the library category too, so a standalone isometric card persists 0 sets
+            // even if its composable never flagged the state (e.g. exercises loaded after first frame).
+            val isIsometricSection = exState.isIsometric || (
+                isStandaloneEx && idx == 0 && exState.exerciseId > 0L &&
+                    exercises.any { it.id == exState.exerciseId && it.category == ExerciseCategory.ISOMETRIC }
+                )
             val sets = when {
+                isIsometricSection -> emptyList()
                 mappedSets.isNotEmpty() -> mappedSets
                 isCompact && allSkipped -> emptyList()
                 isCompact && writeCompactGroupIndices -> {

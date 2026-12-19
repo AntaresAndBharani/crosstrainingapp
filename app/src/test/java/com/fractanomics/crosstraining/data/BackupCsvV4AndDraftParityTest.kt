@@ -146,7 +146,7 @@ class BackupCsvV4AndDraftParityTest {
         )
 
         val encoded = BackupCsv.encode(backup)
-        assertTrue("Encoded CSV must start with #crosstraining-backup-v5", encoded.startsWith("#crosstraining-backup-v5\n"))
+        assertTrue("Encoded CSV must start with #crosstraining-backup-v6", encoded.startsWith("#crosstraining-backup-v6\n"))
         assertTrue("Encoded CSV must contain #routineBlocks section", encoded.contains("#routineBlocks\n"))
 
         val decoded = BackupCsv.decode(encoded)

@@ -14,6 +14,7 @@ import {
   DeleteCycleGoalInputSchema,
   DeleteDailyLogInputSchema,
   DeleteDailyRoutineInputSchema,
+  DeleteIsometricLogInputSchema,
   DeleteRoutineInputSchema,
   DeleteSessionInputSchema,
   DeleteWeightEntryInputSchema,
@@ -24,7 +25,9 @@ import {
   ListCycleGoalsInputSchema,
   ListDailyRoutinesInputSchema,
   ListExercisesInputSchema,
+  ListIsometricLogsInputSchema,
   ListSessionsInputSchema,
+  LogIsometricInputSchema,
   LogBlockSessionInputSchema,
   LogComplexSessionInputSchema,
   LogDailyRoutineSessionInputSchema,
@@ -602,6 +605,54 @@ export function createCrossTrainingMcpServer(
     async ({ date }) => {
       const deleted = await domain.deleteDailyLog(getUserContext(), date);
       return jsonResult({ status: deleted ? "deleted" : "not_found", date });
+    }
+  );
+
+  // ==========================================================================
+  // 7b. Isometric Logs (Completion-only timestamp tracking)
+  // ==========================================================================
+
+  server.registerTool(
+    "list_isometric_logs",
+    {
+      title: "List Isometric Logs",
+      description:
+        "List completion-only isometric exercise timestamps (newest first), optionally filtered by exercise name, ID, or UTC epoch millisecond range.",
+      inputSchema: ListIsometricLogsInputSchema,
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) => {
+      const logs = await domain.listIsometricLogs(getUserContext(), args);
+      return jsonResult({ count: logs.length, logs });
+    }
+  );
+
+  server.registerTool(
+    "log_isometric",
+    {
+      title: "Log Isometric Completion",
+      description:
+        "Append a completion-only timestamp for an isometric exercise (auto-creating the exercise as ISOMETRIC/TIME if missing). Tracks only exercise + timestamp (no sets, load, or duration progression).",
+      inputSchema: LogIsometricInputSchema,
+      annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
+    },
+    async (args) => {
+      const log = await domain.logIsometric(getUserContext(), args);
+      return jsonResult({ status: "logged", log });
+    }
+  );
+
+  server.registerTool(
+    "delete_isometric_log",
+    {
+      title: "Delete Isometric Log",
+      description: "Soft-delete an isometric completion timestamp by UUID.",
+      inputSchema: DeleteIsometricLogInputSchema,
+      annotations: DELETE_ANNOTATIONS,
+    },
+    async ({ id }) => {
+      const deleted = await domain.deleteIsometricLog(getUserContext(), id);
+      return jsonResult({ status: deleted ? "deleted" : "not_found", id });
     }
   );
 

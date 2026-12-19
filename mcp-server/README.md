@@ -24,6 +24,7 @@ Every tool includes explicit MCP `ToolAnnotations` (`readOnlyHint`, `destructive
 - **Personal Records (Rep Maxes):** `list_rep_maxes`, `record_rep_max`, `batch_record_rep_maxes`
 - **Body Weight & Momentum Analytics:** `list_weight_entries`, `upsert_weight_entry`, `batch_upsert_weight_entries`, `delete_weight_entry`, `get_weight_momentum_analytics`
 - **Daily Nutrition & Fasting Logs:** `list_daily_logs`, `upsert_daily_log`, `batch_upsert_daily_logs`, `delete_daily_log`
+- **Isometric Completion Logs:** `list_isometric_logs`, `log_isometric`, `delete_isometric_log` *(completion-only timestamps; auto-creates missing exercises as `ISOMETRIC`/`TIME`)*
 
 ## Configuration
 
@@ -65,7 +66,7 @@ Exposes a read-only JSON snapshot across all 7 Firestore collections (`active_cy
 
 - **Active cycle resolution:** Android uploads stamp `isActiveCycle` (`true`/`false`) alongside `cycleId` and `cycleName` on `cycle_goals`, `sessions`, and `rep_maxes`. When `cycleId` is omitted on MCP goal, session, or PR mutations, the server resolves the active cycle automatically (`isActiveCycle: true` first, then latest activity fallback).
 - **Single-confirmation multi-order batching:** Multi-item prompts are consolidated into a single atomic call via `manage_cycle_goals` (supporting `upserts`, 1-step `previousTargetReps` RM conversion, and `deletes`), `batch_upsert_exercises`, `batch_record_rep_maxes`, `batch_upsert_weight_entries`, and `batch_upsert_daily_logs`.
-- **Tombstone deletion durability:** MCP writes stamp records with `updatedAtMillis`, and MCP deletions (`cycle_goals`, `routines`, `sessions`, `weight_entries`, `daily_logs`) write `deletedAtMillis` tombstones instead of silently splicing arrays. When the Android app runs **Sync Now**, `downloadUserData` applies both `updatedAtMillis` upserts and `deletedAtMillis` deletions locally before `uploadUserData` compacts the cloud snapshot—preventing deleted goals, routines, or sessions from resurrecting.
+- **Tombstone deletion durability:** MCP writes stamp records with `updatedAtMillis`, and MCP deletions (`cycle_goals`, `routines`, `sessions`, `weight_entries`, `daily_logs`, `isometric_logs`) write `deletedAtMillis` tombstones instead of silently splicing arrays. When the Android app runs **Sync Now**, `downloadUserData` applies both `updatedAtMillis` upserts and `deletedAtMillis` deletions locally before `uploadUserData` compacts the cloud snapshot—preventing deleted goals, routines, or sessions from resurrecting.
 - **Atomic per-user mutations & proxy-safe rate limits:** Collection writes are serialized per `(env, uid)` via an in-process async mutex + Firestore `runTransaction`, and `/mcp` rate limiting isolates authenticated user tokens (`180 req/min/user`) behind shared Google proxy egress IPs (`300 req/min/IP` unauthenticated guard).
 
 ## Local Development & Testing

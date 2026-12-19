@@ -16,7 +16,7 @@ class Converters {
 
     @TypeConverter
     fun fromCategory(value: String?): ExerciseCategory? =
-        value?.let { ExerciseCategory.valueOf(it) }
+        value?.let { runCatching { ExerciseCategory.valueOf(it) }.getOrDefault(ExerciseCategory.OTHER) }
 
     @TypeConverter
     fun toCategory(value: ExerciseCategory?): String? = value?.name

@@ -1214,6 +1214,8 @@ fun SessionEditorBody(
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
     val activeCycle by viewModel.activeCycle.collectAsStateWithLifecycle()
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
+    val isometricLogs by viewModel.isometricLogs.collectAsStateWithLifecycle()
+    var selectedIsometricCardUiKey by remember { mutableStateOf<String?>(null) }
     val routines by viewModel.routines.collectAsStateWithLifecycle()
     val routinesWithBlocks by viewModel.routinesWithBlocks.collectAsStateWithLifecycle()
     val availableBlocks by viewModel.availableBlocks.collectAsStateWithLifecycle()
@@ -2644,6 +2646,113 @@ fun SessionEditorBody(
         }
     }
 
+    val markIsometricCardDone: (
+        LoadedAvailableBlockState,
+        LoadedAvailableBlockExerciseState,
+        Exercise
+    ) -> Unit = { availState, firstExState, isoExercise ->
+        firstExState.isIsometric = true
+        val logId = viewModel.logIsometric(
+            exerciseId = isoExercise.id,
+            sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE,
+            routineId = availState.sourceDailyRoutineId,
+            onError = {
+                scope.launch {
+                    snackbar.showSnackbar("Couldn't log isometric. Tap to retry.")
+                }
+            }
+        )
+        firstExState.rawIsCompleted = true
+        firstExState.weights.clear()
+        firstExState.repsInputs.clear()
+        firstExState.metricInputs.clear()
+        availState.rawIsCompleted = true
+        availState.mutationCount += 1
+        val nowStr = java.time.LocalTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        scope.launch {
+            val undone = snackbar.showUndoSnackbar("Logged ${isoExercise.name} · $nowStr")
+            if (undone) {
+                viewModel.softDeleteIsometricLog(logId)
+            }
+        }
+    }
+
+    val openIsometricTimerForCard: (
+        LoadedAvailableBlockState,
+        Exercise,
+        Int,
+        Int
+    ) -> Unit = { availState, isoExercise, workSec, restSec ->
+        val prefilled = com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig(
+            mode = com.fractanomics.crosstraining.ui.timer.TimerMode.TABATA,
+            workSeconds = workSec,
+            restSeconds = restSec,
+            totalRounds = com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS,
+            prepCountdownSeconds = 5,
+            soundEnabled = false,
+            vibrationEnabled = false,
+            workoutLabel = isoExercise.name
+        )
+        if (isTimerActive && timerSnapshot.phase != TimerPhase.FINISHED) {
+            // The conflict dialog rebuilds the session queue (not the isometric preset), so the
+            // isometric "Log Done" context is intentionally not set here to avoid a stale
+            // FINISHED banner if the user keeps the running timer.
+            val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == availState.uiKey }
+            if (entryIdx >= 0) {
+                pendingRebuildAnchorIndex = entryIdx
+                showConflictDialog = true
+            }
+        } else {
+            viewModel.setActiveIsometricTimerContext(
+                com.fractanomics.crosstraining.ui.ActiveIsometricTimerContext(
+                    exerciseId = isoExercise.id,
+                    exerciseName = isoExercise.name,
+                    sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE,
+                    routineId = availState.sourceDailyRoutineId
+                )
+            )
+            if (timerSnapshot.phase == TimerPhase.FINISHED) {
+                timerEngine.stopAndClearAll()
+            }
+            timerEngine.configureQueue(prefilled, emptyList())
+            showTimerSheet = true
+        }
+    }
+
+    val selectedIsoCardState = remember(selectedIsometricCardUiKey, loadedAvailableBlocks) {
+        selectedIsometricCardUiKey?.let { key -> loadedAvailableBlocks.firstOrNull { it.uiKey == key } }
+    }
+    val selectedIsoExState = selectedIsoCardState?.exerciseSections?.firstOrNull()
+    val selectedIsoExercise = remember(selectedIsoExState?.exerciseId, exercises) {
+        selectedIsoExState?.exerciseId?.let { id -> exercises.firstOrNull { it.id == id } }
+    }
+    if (selectedIsoCardState != null && selectedIsoExState != null && selectedIsoExercise != null) {
+        val routineNamesById = remember(dailyRoutines) {
+            dailyRoutines.associate { it.id to it.title }
+        }
+        IsometricDetailSheet(
+            exercise = selectedIsoExercise,
+            logs = isometricLogs,
+            routineNamesById = routineNamesById,
+            onDismiss = { selectedIsometricCardUiKey = null },
+            onLogDone = {
+                markIsometricCardDone(selectedIsoCardState, selectedIsoExState, selectedIsoExercise)
+            },
+            onDeleteLog = { log ->
+                viewModel.softDeleteIsometricLog(log.id)
+                scope.launch {
+                    val undone = snackbar.showUndoSnackbar("Removed isometric log")
+                    if (undone) viewModel.restoreIsometricLog(log.id)
+                }
+            },
+            onStartTimer = { workSec, restSec ->
+                selectedIsometricCardUiKey = null
+                openIsometricTimerForCard(selectedIsoCardState, selectedIsoExercise, workSec, restSec)
+            }
+        )
+    }
+
     val conflictTargetEntry = pendingRebuildAnchorIndex?.let { sessionTimerEntries.getOrNull(it) }
     if (showConflictDialog && conflictTargetEntry != null) {
         AlertDialog(
@@ -3290,6 +3399,48 @@ fun SessionEditorBody(
                         )
                     }
                     if (availState.itemKind == SessionItemKind.EXERCISE) {
+                        val firstExState = availState.exerciseSections.firstOrNull()
+                        val resolvedIsoExercise = remember(firstExState?.exerciseId, exercises) {
+                            firstExState?.exerciseId?.let { id ->
+                                exercises.firstOrNull { it.id == id && it.category == ExerciseCategory.ISOMETRIC }
+                            }
+                        }
+                        if (resolvedIsoExercise != null && firstExState != null) {
+                            firstExState.isIsometric = true
+                            val todayIsoLogs = remember(isometricLogs, resolvedIsoExercise.id, date) {
+                                val zoneId = java.time.ZoneId.systemDefault()
+                                isometricLogs
+                                    .filter { log ->
+                                        log.deletedAtMillis == null &&
+                                            log.exerciseId == resolvedIsoExercise.id &&
+                                            java.time.Instant.ofEpochMilli(log.completedAtMillis)
+                                                .atZone(zoneId).toLocalDate() == date
+                                    }
+                                    .sortedByDescending { it.completedAtMillis }
+                            }
+                            val lastTimeLabel = remember(todayIsoLogs) {
+                                todayIsoLogs.firstOrNull()?.let { log ->
+                                    java.time.Instant.ofEpochMilli(log.completedAtMillis)
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .toLocalTime()
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                                }
+                            }
+                            RoutineIsometricCard(
+                                exercise = resolvedIsoExercise,
+                                sessionLogCount = todayIsoLogs.size,
+                                lastLoggedTimeLabel = lastTimeLabel,
+                                isCompleted = availState.rawIsCompleted && todayIsoLogs.isNotEmpty(),
+                                onCardClick = { selectedIsometricCardUiKey = availState.uiKey },
+                                onOpenTimer = { workSec, restSec ->
+                                    openIsometricTimerForCard(availState, resolvedIsoExercise, workSec, restSec)
+                                },
+                                onMarkDone = {
+                                    markIsometricCardDone(availState, firstExState, resolvedIsoExercise)
+                                },
+                                modifier = cardModifier
+                            )
+                        } else {
                         SimplifiedExerciseLogCard(
                             blockState = availState,
                             exercises = exercises,
@@ -3312,6 +3463,7 @@ fun SessionEditorBody(
                             onRevertToPrimary = { handleApplySwapSelection(availState, SwapOptionSelection.RevertToPrimary) },
                             modifier = cardModifier
                         )
+                        }
                     } else {
                         SimplifiedBlockLogCard(
                             blockState = availState,

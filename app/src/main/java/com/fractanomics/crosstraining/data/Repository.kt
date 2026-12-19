@@ -212,6 +212,7 @@ class Repository(
     private val cycleGoalDao = db.cycleGoalDao()
     private val weightDao = db.weightDao()
     private val dailyLogDao = db.dailyLogDao()
+    private val isometricLogDao = db.isometricLogDao()
 
     // --- Cycles ---------------------------------------------------------------
     val cycles: Flow<List<Cycle>> = flow {
@@ -887,6 +888,9 @@ class Repository(
                         blockDao.updateBlock(sb.copy(mainExerciseId = newMainId, exerciseIdsCsv = newCsv))
                     }
                 }
+                // Isometric completion logs reference exercises by id; re-point them before the
+                // duplicate rows are deleted so history/Today counts are not orphaned.
+                isometricLogDao.remapExerciseIds(dupIds.toList(), primary.id)
 
                 duplicates.forEach { dup ->
                     exerciseDao.delete(dup)
@@ -1693,6 +1697,40 @@ class Repository(
     suspend fun importDailyLogs(entries: List<com.fractanomics.crosstraining.data.model.DailyLog>) =
         dailyLogDao.upsertAll(entries)
 
+    // --- Isometric Logs -------------------------------------------------------
+    val isometricLogs: Flow<List<com.fractanomics.crosstraining.data.model.IsometricLog>> =
+        isometricLogDao.observeAllActive()
+
+    fun observeIsometricLogsForExercise(
+        exerciseId: Long
+    ): Flow<List<com.fractanomics.crosstraining.data.model.IsometricLog>> =
+        isometricLogDao.observeForExercise(exerciseId)
+
+    suspend fun getActiveIsometricLogsOnce(): List<com.fractanomics.crosstraining.data.model.IsometricLog> =
+        isometricLogDao.getAllActiveOnce()
+
+    suspend fun getAllIsometricLogsIncludingTombstones(): List<com.fractanomics.crosstraining.data.model.IsometricLog> =
+        isometricLogDao.getAllIncludingTombstones()
+
+    suspend fun saveIsometricLog(log: com.fractanomics.crosstraining.data.model.IsometricLog) =
+        isometricLogDao.upsert(log)
+
+    suspend fun softDeleteIsometricLog(
+        id: String,
+        deletedAt: Long = System.currentTimeMillis()
+    ) = isometricLogDao.markDeleted(id, deletedAt, deletedAt)
+
+    suspend fun restoreIsometricLog(
+        id: String,
+        updatedAt: Long = System.currentTimeMillis()
+    ) = isometricLogDao.restore(id, updatedAt)
+
+    suspend fun purgeOldIsometricLogTombstones(cutoffMillis: Long) =
+        isometricLogDao.purgeOldTombstones(cutoffMillis)
+
+    suspend fun importIsometricLogs(logs: List<com.fractanomics.crosstraining.data.model.IsometricLog>) =
+        isometricLogDao.upsertAll(logs)
+
     // --- Cloud Sync Getters ---------------------------------------------------
     suspend fun getAllExercisesOnce(): List<Exercise> = exerciseDao.getAllOnce()
     suspend fun getAllRoutinesWithBlocksOnce(): List<RoutineWithBlocks> = routineDao.getAllWithBlocksOnce()
@@ -1710,17 +1748,19 @@ class Repository(
         blocks = blockDao.getAllBlocksOnce(),
         sets = blockDao.getAllSetsOnce(),
         repMaxes = repMaxDao.getAllOnce(),
-        weightEntries = weightDao.getAllEntriesIncludingTombstones()
+        weightEntries = weightDao.getAllEntriesIncludingTombstones(),
+        isometricLogs = isometricLogDao.getAllIncludingTombstones()
     )
 
     /**
      * Replace all data with [data]. Tables are cleared first, then rows are
      * inserted in foreign-key order (exercises/cycles → routines → routineBlocks →
-     * sessions → blocks → sets → rep-maxes → weight-entries) so relationships restore intact.
+     * sessions → blocks → sets → rep-maxes → weight-entries → isometric-logs) so relationships restore intact.
      */
     suspend fun importSnapshot(data: BackupData) {
         withDatabaseTransaction {
-            // Clear children before parents to respect foreign keys, and clear weight entries.
+            // Clear children before parents to respect foreign keys, and clear weight entries / isometric logs.
+            isometricLogDao.deleteAll()
             weightDao.deleteAll()
             repMaxDao.deleteAll()
             blockDao.deleteAllSets()
@@ -1754,6 +1794,9 @@ class Repository(
             blockDao.insertSets(data.sets)
             repMaxDao.insertAll(data.repMaxes)
             weightDao.upsertAll(data.weightEntries)
+            if (data.isometricLogs.isNotEmpty()) {
+                isometricLogDao.upsertAll(data.isometricLogs)
+            }
         }
     }
 
