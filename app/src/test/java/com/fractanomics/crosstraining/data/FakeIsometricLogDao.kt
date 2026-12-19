@@ -59,6 +59,11 @@ class FakeIsometricLogDao : IsometricLogDao {
         }
     }
 
+    override suspend fun remapExerciseIds(fromIds: List<Long>, toId: Long) {
+        val from = fromIds.toSet()
+        storage.value = storage.value.map { if (it.exerciseId in from) it.copy(exerciseId = toId) else it }
+    }
+
     override suspend fun purgeOldTombstones(cutoffMillis: Long) {
         storage.value = storage.value.filterNot {
             it.deletedAtMillis != null && it.deletedAtMillis < cutoffMillis

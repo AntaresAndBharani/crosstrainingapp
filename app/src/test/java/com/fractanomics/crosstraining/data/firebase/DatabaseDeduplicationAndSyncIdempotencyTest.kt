@@ -12,6 +12,7 @@ import com.fractanomics.crosstraining.data.model.CycleGoal
 import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
+import com.fractanomics.crosstraining.data.model.IsometricLog
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
@@ -247,6 +248,27 @@ class DatabaseDeduplicationAndSyncIdempotencyTest {
         assertEquals(exPrimaryId, repMaxes[0].exerciseId)
         assertEquals(cycleActivePrimaryId, repMaxes[0].cycleId)
         assertEquals(session1Id, repMaxes[0].sessionId)
+    }
+
+    @Test
+    fun cleanupDuplicateData_remapsIsometricLogsFromDuplicateExerciseToPrimary() = runTest {
+        val primaryId = db.exerciseDao().insert(
+            Exercise(name = "Wall Sit", category = ExerciseCategory.ISOMETRIC, metricType = MetricType.TIME, tracksRepMax = false)
+        )
+        val dupId = db.exerciseDao().insert(
+            Exercise(name = "  wall sit ", category = ExerciseCategory.ISOMETRIC, metricType = MetricType.TIME, tracksRepMax = false)
+        )
+        repo.saveIsometricLog(IsometricLog(id = "iso-primary", exerciseId = primaryId, completedAtMillis = 1_000L))
+        repo.saveIsometricLog(IsometricLog(id = "iso-dup", exerciseId = dupId, completedAtMillis = 2_000L))
+
+        repo.cleanupDuplicateData()
+
+        val exercises = repo.getAllExercisesOnce()
+        assertEquals(1, exercises.size)
+        assertEquals(primaryId, exercises[0].id)
+        val logs = repo.getAllIsometricLogsIncludingTombstones()
+        assertEquals(2, logs.size)
+        assertTrue(logs.all { it.exerciseId == primaryId })
     }
 
     @Test

@@ -1058,8 +1058,14 @@ internal class LoadedAvailableBlockState(
                 }
             }
             val allSkipped = exState.skippedFlags.isNotEmpty() && exState.skippedFlags.all { it }
+            // Resolve from the library category too, so a standalone isometric card persists 0 sets
+            // even if its composable never flagged the state (e.g. exercises loaded after first frame).
+            val isIsometricSection = exState.isIsometric || (
+                isStandaloneEx && idx == 0 && exState.exerciseId > 0L &&
+                    exercises.any { it.id == exState.exerciseId && it.category == ExerciseCategory.ISOMETRIC }
+                )
             val sets = when {
-                exState.isIsometric -> emptyList()
+                isIsometricSection -> emptyList()
                 mappedSets.isNotEmpty() -> mappedSets
                 isCompact && allSkipped -> emptyList()
                 isCompact && writeCompactGroupIndices -> {

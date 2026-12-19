@@ -36,6 +36,10 @@ interface IsometricLogDao {
     @Query("UPDATE isometric_logs SET deletedAtMillis = NULL, updatedAtMillis = :updatedAt WHERE id = :id")
     suspend fun restore(id: String, updatedAt: Long)
 
+    /** Re-points logs referencing any of [fromIds] to [toId] (used by duplicate-exercise cleanup). */
+    @Query("UPDATE isometric_logs SET exerciseId = :toId WHERE exerciseId IN (:fromIds)")
+    suspend fun remapExerciseIds(fromIds: List<Long>, toId: Long)
+
     @Query("DELETE FROM isometric_logs WHERE deletedAtMillis IS NOT NULL AND deletedAtMillis < :cutoffMillis")
     suspend fun purgeOldTombstones(cutoffMillis: Long)
 

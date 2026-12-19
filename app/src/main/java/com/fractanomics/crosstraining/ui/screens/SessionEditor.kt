@@ -2685,21 +2685,24 @@ fun SessionEditorBody(
             vibrationEnabled = false,
             workoutLabel = isoExercise.name
         )
-        viewModel.setActiveIsometricTimerContext(
-            com.fractanomics.crosstraining.ui.ActiveIsometricTimerContext(
-                exerciseId = isoExercise.id,
-                exerciseName = isoExercise.name,
-                sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE,
-                routineId = availState.sourceDailyRoutineId
-            )
-        )
         if (isTimerActive && timerSnapshot.phase != TimerPhase.FINISHED) {
+            // The conflict dialog rebuilds the session queue (not the isometric preset), so the
+            // isometric "Log Done" context is intentionally not set here to avoid a stale
+            // FINISHED banner if the user keeps the running timer.
             val entryIdx = sessionTimerEntries.indexOfFirst { it.blockKey == availState.uiKey }
             if (entryIdx >= 0) {
                 pendingRebuildAnchorIndex = entryIdx
                 showConflictDialog = true
             }
         } else {
+            viewModel.setActiveIsometricTimerContext(
+                com.fractanomics.crosstraining.ui.ActiveIsometricTimerContext(
+                    exerciseId = isoExercise.id,
+                    exerciseName = isoExercise.name,
+                    sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE,
+                    routineId = availState.sourceDailyRoutineId
+                )
+            )
             if (timerSnapshot.phase == TimerPhase.FINISHED) {
                 timerEngine.stopAndClearAll()
             }

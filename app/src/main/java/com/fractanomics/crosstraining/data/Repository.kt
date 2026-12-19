@@ -888,6 +888,9 @@ class Repository(
                         blockDao.updateBlock(sb.copy(mainExerciseId = newMainId, exerciseIdsCsv = newCsv))
                     }
                 }
+                // Isometric completion logs reference exercises by id; re-point them before the
+                // duplicate rows are deleted so history/Today counts are not orphaned.
+                isometricLogDao.remapExerciseIds(dupIds.toList(), primary.id)
 
                 duplicates.forEach { dup ->
                     exerciseDao.delete(dup)
