@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fractanomics.crosstraining.data.IsometricCatalog
 import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.ui.components.ExerciseIllustrationThumbnail
 
 /**
  * Compact completion-only card rendered inside an active workout session when a
@@ -108,31 +109,42 @@ fun RoutineIsometricCard(
             }
 
             if (stackActions) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onCardClick)
                         .semantics(mergeDescendants = true) { contentDescription = infoA11y },
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = exercise.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    ExerciseIllustrationThumbnail(
+                        exercise = exercise,
+                        size = 48.dp,
+                        cornerRadius = 8.dp
                     )
-                    Text(
-                        text = meta.formattedInlineCue,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (logged) cs.primary else cs.onSurfaceVariant,
-                        fontWeight = if (logged) FontWeight.Medium else FontWeight.Normal
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = exercise.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = meta.formattedInlineCue,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (logged) cs.primary else cs.onSurfaceVariant,
+                            fontWeight = if (logged) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,31 +175,42 @@ fun RoutineIsometricCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
                             .clickable(onClick = onCardClick)
                             .semantics(mergeDescendants = true) { contentDescription = infoA11y },
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = exercise.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                        ExerciseIllustrationThumbnail(
+                            exercise = exercise,
+                            size = 48.dp,
+                            cornerRadius = 8.dp
                         )
-                        Text(
-                            text = meta.formattedInlineCue,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (logged) cs.primary else cs.onSurfaceVariant,
-                            fontWeight = if (logged) FontWeight.Medium else FontWeight.Normal
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = exercise.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = meta.formattedInlineCue,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (logged) cs.primary else cs.onSurfaceVariant,
+                                fontWeight = if (logged) FontWeight.Medium else FontWeight.Normal
+                            )
+                        }
                     }
                     OutlinedIconButton(
                         onClick = { onOpenTimer(meta.referenceTensionSec, meta.referenceRestSec) },

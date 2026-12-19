@@ -37,6 +37,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +55,8 @@ import com.fractanomics.crosstraining.data.IsometricCatalog
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.IsometricLog
 import com.fractanomics.crosstraining.data.model.IsometricLogSource
+import com.fractanomics.crosstraining.ui.components.ExerciseIllustrationHeroCard
+import com.fractanomics.crosstraining.ui.components.ExerciseIllustrationZoomDialog
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -100,6 +103,7 @@ fun IsometricDetailSheet(
     }
 
     var visibleCount by remember(exercise.id) { mutableIntStateOf(INITIAL_HISTORY_LIMIT) }
+    var showZoomDialog by remember(exercise.id) { mutableStateOf(false) }
     val is24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
     val timeFmt = remember(is24Hour) {
         DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
@@ -162,6 +166,12 @@ fun IsometricDetailSheet(
                         }
                     }
                 }
+
+                // Hero Illustration (Tap to Zoom)
+                ExerciseIllustrationHeroCard(
+                    exercise = exercise,
+                    onClick = { showZoomDialog = true }
+                )
 
                 // Static Reference Cue Card (Read-only, untracked)
                 Surface(
@@ -449,6 +459,14 @@ fun IsometricDetailSheet(
                 }
             }
         }
+    }
+
+    if (showZoomDialog) {
+        ExerciseIllustrationZoomDialog(
+            exercise = exercise,
+            subtitle = meta.formattedInlineCue,
+            onDismiss = { showZoomDialog = false }
+        )
     }
 }
 
