@@ -129,6 +129,7 @@ object ExerciseIllustrationCatalog {
         "fs" to R.drawable.ex_std_front_squat,
         "bs" to R.drawable.ex_std_back_squat,
         "squat" to R.drawable.ex_std_back_squat,
+        "squats" to R.drawable.ex_std_back_squat,
         "barbell squat" to R.drawable.ex_std_back_squat,
         "dl" to R.drawable.ex_std_deadlift,
         "rdl" to R.drawable.ex_std_deadlift,
@@ -259,13 +260,18 @@ object ExerciseIllustrationCatalog {
     internal val registeredStandardDrawables: Set<Int>
         get() = standardByNormalizedName.values.toSet()
 
+    // Precompiled once: resolve() runs per list row during recomposition.
+    private val separatorRegex = Regex("[-_/]")
+    private val nonAlphanumericRegex = Regex("[^a-z0-9\\s]")
+    private val whitespaceRegex = Regex("\\s+")
+
     internal fun normalizeStandardName(name: String): String = name
         .lowercase()
         .replace("&", " and ")
         .replace("+", " and ")
-        .replace(Regex("[-_/]"), " ")
-        .replace(Regex("[^a-z0-9\\s]"), "")
-        .replace(Regex("\\s+"), " ")
+        .replace(separatorRegex, " ")
+        .replace(nonAlphanumericRegex, "")
+        .replace(whitespaceRegex, " ")
         .trim()
 
     fun resolve(exercise: Exercise): ExerciseIllustration {
@@ -310,7 +316,7 @@ object ExerciseIllustrationCatalog {
     @DrawableRes
     private fun resolveStandardVariant(normalized: String, tokens: Set<String>): Int? {
         // 1. Deadlift (evaluated before Snatch so "Snatch Grip Deadlift" resolves to Deadlift)
-        if ("deadlift" in tokens || "rdl" in tokens) {
+        if ("deadlift" in tokens || "deadlifts" in tokens || "rdl" in tokens || "rdls" in tokens) {
             return R.drawable.ex_std_deadlift
         }
         // 2. Muscle-ups (evaluated before Pull-ups, Toes to Bar, and Dips)
@@ -348,15 +354,20 @@ object ExerciseIllustrationCatalog {
         if ("dip" in tokens || "dips" in tokens) {
             return R.drawable.ex_std_dips
         }
-        // 7. Bench Press
+        // 7. Bench Press (the bare-"bench" variant clause requires a press token or a trailing
+        //    "bench" so "Decline Bench Sit-ups" / "Incline Bench Dumbbell Curl" never match)
+        val benchModifier = "incline" in tokens || "decline" in tokens || "close" in tokens ||
+            "dumbbell" in tokens || "db" in tokens
+        val benchIsPressTarget = "press" in tokens || "presses" in tokens || normalized.endsWith(" bench")
         if (containsPhrase(normalized, "bench press") ||
+            containsPhrase(normalized, "bench presses") ||
             containsPhrase(normalized, "floor press") ||
-            ("bench" in tokens && ("incline" in tokens || "decline" in tokens || "close" in tokens || "dumbbell" in tokens || "db" in tokens))
+            ("bench" in tokens && benchModifier && benchIsPressTarget)
         ) {
             return R.drawable.ex_std_bench_press
         }
         // 8. Push Press
-        if (containsPhrase(normalized, "push press")) {
+        if (containsPhrase(normalized, "push press") || containsPhrase(normalized, "push presses")) {
             return R.drawable.ex_std_push_press
         }
         // 9. Strict / Overhead Press (never bare "* press" so Leg Press / Pallof Press stay on fallback)
@@ -476,25 +487,33 @@ object ExerciseIllustrationCatalog {
         if ("pistol" in tokens || "pistols" in tokens || containsPhrase(normalized, "single leg squat")) {
             return R.drawable.ex_std_pistol_squat
         }
-        if (containsPhrase(normalized, "overhead squat") || "ohs" in tokens) {
+        if (containsPhrase(normalized, "overhead squat") || containsPhrase(normalized, "overhead squats") || "ohs" in tokens) {
             return R.drawable.ex_std_overhead_squat
         }
-        if (containsPhrase(normalized, "front squat") || "fs" in tokens) {
+        if (containsPhrase(normalized, "front squat") || containsPhrase(normalized, "front squats") || "fs" in tokens) {
             return R.drawable.ex_std_front_squat
         }
         if (containsPhrase(normalized, "air squat") ||
             containsPhrase(normalized, "air squats") ||
             containsPhrase(normalized, "bodyweight squat") ||
-            containsPhrase(normalized, "bw squat")
+            containsPhrase(normalized, "bodyweight squats") ||
+            containsPhrase(normalized, "bw squat") ||
+            containsPhrase(normalized, "bw squats")
         ) {
             return R.drawable.ex_std_air_squat
         }
         if (containsPhrase(normalized, "back squat") ||
+            containsPhrase(normalized, "back squats") ||
             containsPhrase(normalized, "box squat") ||
+            containsPhrase(normalized, "box squats") ||
             containsPhrase(normalized, "pause squat") ||
+            containsPhrase(normalized, "pause squats") ||
             containsPhrase(normalized, "tempo squat") ||
+            containsPhrase(normalized, "tempo squats") ||
             containsPhrase(normalized, "pin squat") ||
+            containsPhrase(normalized, "pin squats") ||
             containsPhrase(normalized, "safety bar squat") ||
+            containsPhrase(normalized, "safety bar squats") ||
             "bs" in tokens
         ) {
             return R.drawable.ex_std_back_squat

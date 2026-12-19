@@ -185,7 +185,18 @@ class ExerciseIllustrationCatalogTest {
             "Hollow Rock" to R.drawable.ex_std_hollow_hold,
             "Strict Pull-ups" to R.drawable.ex_std_pull_ups,
             "Chin-ups" to R.drawable.ex_std_pull_ups,
-            "Deficit HSPU" to R.drawable.ex_std_handstand_push_up
+            "Deficit HSPU" to R.drawable.ex_std_handstand_push_up,
+            // Plural & bare-bench variants
+            "Deadlifts" to R.drawable.ex_std_deadlift,
+            "Sumo Deadlifts" to R.drawable.ex_std_deadlift,
+            "Front Squats" to R.drawable.ex_std_front_squat,
+            "Back Squats" to R.drawable.ex_std_back_squat,
+            "Overhead Squats" to R.drawable.ex_std_overhead_squat,
+            "Squats" to R.drawable.ex_std_back_squat,
+            "Close Grip Bench" to R.drawable.ex_std_bench_press,
+            "Incline Bench" to R.drawable.ex_std_bench_press,
+            "DB Bench Press" to R.drawable.ex_std_bench_press,
+            "Decline Bench Sit-ups" to R.drawable.ex_std_sit_ups
         )
 
         expectations.forEach { (name, expectedResId) ->
@@ -215,7 +226,9 @@ class ExerciseIllustrationCatalogTest {
             "L-Sit Hold" to ExerciseCategory.GYMNASTICS,
             "Face Pull" to ExerciseCategory.ACCESSORY,
             "Lat Pulldown" to ExerciseCategory.MACHINE,
-            "Hip Abduction" to ExerciseCategory.MACHINE
+            "Hip Abduction" to ExerciseCategory.MACHINE,
+            "Incline Bench Dumbbell Curl" to ExerciseCategory.ACCESSORY,
+            "Dumbbell Bench Row" to ExerciseCategory.ACCESSORY
         )
 
         unmatched.forEach { (name, category) ->
