@@ -72,6 +72,7 @@ import com.fractanomics.crosstraining.data.IsometricPurpose
 import com.fractanomics.crosstraining.data.IsometricSubTarget
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.IsometricLog
+import com.fractanomics.crosstraining.ui.components.ExerciseIllustrationThumbnail
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -530,57 +531,70 @@ private fun IsometricRowInfoBlock(
     todayCount: Int
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = exercise.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = cs.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        ExerciseIllustrationThumbnail(
+            exercise = exercise,
+            size = 58.dp,
+            cornerRadius = 10.dp
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            IsometricPurposeBadge(purpose = meta.purpose)
-            if (todayCount > 0) {
-                Surface(
-                    color = cs.surfaceContainerHigh,
-                    contentColor = cs.primary,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            Text(
+                text = exercise.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IsometricPurposeBadge(purpose = meta.purpose)
+                if (todayCount > 0) {
+                    Surface(
+                        color = cs.surfaceContainerHigh,
+                        contentColor = cs.primary,
+                        shape = RoundedCornerShape(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "Today ($todayCount×)",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "Today ($todayCount×)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
+            val subtitleParts = buildList {
+                add(meta.pattern.label)
+                if (meta.subTargets.isNotEmpty()) add(meta.subTargetsLabel)
+                add(meta.equipment.label)
+            }
+            Text(
+                text = subtitleParts.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        val subtitleParts = buildList {
-            add(meta.pattern.label)
-            if (meta.subTargets.isNotEmpty()) add(meta.subTargetsLabel)
-            add(meta.equipment.label)
-        }
-        Text(
-            text = subtitleParts.joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -137,6 +136,7 @@ import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialo
 import com.fractanomics.crosstraining.ui.components.DiscardLibraryDraftDialog
 import com.fractanomics.crosstraining.ui.components.Dropdown
 import com.fractanomics.crosstraining.ui.components.EmptyState
+import com.fractanomics.crosstraining.ui.components.ExerciseIllustrationThumbnail
 import com.fractanomics.crosstraining.ui.components.LibraryDraftBanner
 import com.fractanomics.crosstraining.ui.components.LibraryDraftConflictDialog
 import com.fractanomics.crosstraining.ui.components.OrderAndRecoveryChipBar
@@ -1281,6 +1281,7 @@ fun LibraryScreen(
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selectedIsometricExerciseId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedStandardExerciseId by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(pendingLibraryTab) {
         val target = viewModel.consumePendingLibraryTab()
         if (target != null && target in 0..3) {
@@ -1303,6 +1304,8 @@ fun LibraryScreen(
             lastSeenDemoMode = demoMode
             openEditorKindName = null
             openEditorTargetId = null
+            selectedIsometricExerciseId = null
+            selectedStandardExerciseId = null
             pendingConflict = null
             pendingBannerDiscard = null
         }
@@ -1842,6 +1845,7 @@ fun LibraryScreen(
                                 CompactExerciseCard(
                                     exercise = ex,
                                     hasUnsavedDraft = libraryDraftsSummary.editingExerciseId == ex.id,
+                                    onClick = { selectedStandardExerciseId = ex.id },
                                     onEdit = { openExerciseEditor(ex) },
                                     onDelete = {
                                         val impact = computeExerciseDeleteImpact(
@@ -1954,6 +1958,22 @@ fun LibraryScreen(
                 )
                 selectedIsometricExerciseId = null
                 onOpenTimer()
+            }
+        )
+    }
+
+    val activeStandardExercise = remember(selectedStandardExerciseId, exercises) {
+        selectedStandardExerciseId?.let { id -> exercises.firstOrNull { it.id == id } }
+    }
+    if (activeStandardExercise != null) {
+        ExerciseDetailSheet(
+            exercise = activeStandardExercise,
+            repMaxes = repMaxes,
+            onDismiss = { selectedStandardExerciseId = null },
+            onEdit = {
+                val target = activeStandardExercise
+                selectedStandardExerciseId = null
+                openExerciseEditor(target)
             }
         )
     }
@@ -2468,10 +2488,12 @@ private fun LibrarySheetHeader(
 private fun CompactExerciseCard(
     exercise: Exercise,
     hasUnsavedDraft: Boolean = false,
+    onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     ElevatedCard(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
     ) {
@@ -2482,21 +2504,11 @@ private fun CompactExerciseCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Exercise Category Icon Box
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.FitnessCenter,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+            ExerciseIllustrationThumbnail(
+                exercise = exercise,
+                size = 48.dp,
+                cornerRadius = 8.dp
+            )
 
             // Exercise Title & Details
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
