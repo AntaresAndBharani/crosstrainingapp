@@ -181,11 +181,13 @@ internal const val DAILY_ROUTINE_VISIBLE_CHIPS_LIMIT = 6
 internal fun formatLibraryTabLabels(
     routinesCount: Int,
     blocksCount: Int,
-    exercisesCount: Int
+    exercisesCount: Int,
+    isometricsCount: Int = 0
 ): List<String> = listOf(
     "Routines ($routinesCount)",
     "Complexes ($blocksCount)",
-    "Exercises ($exercisesCount)"
+    "Exercises ($exercisesCount)",
+    "Isometrics ($isometricsCount)"
 )
 
 internal fun formatLibraryTabContentDescription(
@@ -194,9 +196,10 @@ internal fun formatLibraryTabContentDescription(
     hasDraft: Boolean = false
 ): String {
     val base = when (index) {
-        0 -> "Routines, $count items, Tab 1 of 3"
-        1 -> "Complexes, $count items, Tab 2 of 3"
-        else -> "Exercises, $count items, Tab 3 of 3"
+        0 -> "Routines, $count items, Tab 1 of 4"
+        1 -> "Complexes, $count items, Tab 2 of 4"
+        2 -> "Exercises, $count items, Tab 3 of 4"
+        else -> "Isometrics, $count items, Tab 4 of 4"
     }
     return if (hasDraft) "$base, unsaved draft" else base
 }
@@ -208,7 +211,8 @@ internal fun shouldStackCompactActions(fontScale: Float): Boolean = fontScale >=
 internal fun librarySearchPlaceholder(tabIndex: Int): String = when (tabIndex) {
     0 -> "Search routines..."
     1 -> "Search complexes..."
-    else -> "Search exercises..."
+    2 -> "Search exercises..."
+    else -> "Search isometric exercises..."
 }
 
 /**
@@ -1262,6 +1266,7 @@ fun LibraryScreen(
     onLogRoutine: (Long) -> Unit = {}
 ) {
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
+    val isometricLogs by viewModel.isometricLogs.collectAsStateWithLifecycle()
     val availableBlocks by viewModel.availableBlocks.collectAsStateWithLifecycle()
     val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
     val routinesWithBlocks by viewModel.routinesWithBlocks.collectAsStateWithLifecycle()
@@ -1275,9 +1280,10 @@ fun LibraryScreen(
     val libraryDraftsSummary by viewModel.libraryDraftsSummary.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedIsometricExerciseId by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(pendingLibraryTab) {
         val target = viewModel.consumePendingLibraryTab()
-        if (target != null && target in 0..2) {
+        if (target != null && target in 0..3) {
             tab = target
         }
     }
@@ -1442,8 +1448,14 @@ fun LibraryScreen(
     val filteredDailyRoutines = remember(dailyRoutines, routineSearch) {
         DailyRoutineCodec.filterDailyRoutines(dailyRoutines, routineSearch)
     }
-    val filteredExercises = remember(exercises, exerciseSearch, exerciseCategoryFilter) {
-        exercises.filter { ex ->
+    val standardExercises = remember(exercises) {
+        exercises.filter { it.category != ExerciseCategory.ISOMETRIC }
+    }
+    val isometricExercises = remember(exercises) {
+        exercises.filter { it.category == ExerciseCategory.ISOMETRIC }
+    }
+    val filteredExercises = remember(standardExercises, exerciseSearch, exerciseCategoryFilter) {
+        standardExercises.filter { ex ->
             val matchesCategory = exerciseCategoryFilter == null || ex.category == exerciseCategoryFilter
             val matchesSearch = exerciseSearch.isBlank() || ex.name.lowercase().contains(exerciseSearch.trim().lowercase())
             matchesCategory && matchesSearch
@@ -1454,8 +1466,8 @@ fun LibraryScreen(
     }
 
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
-    val tabLabels = remember(dailyRoutines.size, availableBlocks.size, exercises.size) {
-        formatLibraryTabLabels(dailyRoutines.size, availableBlocks.size, exercises.size)
+    val tabLabels = remember(dailyRoutines.size, availableBlocks.size, standardExercises.size, isometricExercises.size) {
+        formatLibraryTabLabels(dailyRoutines.size, availableBlocks.size, standardExercises.size, isometricExercises.size)
     }
 
     Scaffold(
@@ -1540,18 +1552,19 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                when (tab) {
-                    0 -> openRoutineEditor(null)
-                    1 -> openComplexEditor(null)
-                    else -> openExerciseEditor(null)
-                }
-            }) { Icon(Icons.Filled.Add, contentDescription = "Add") }
+            if (tab != 3) {
+                FloatingActionButton(onClick = {
+                    when (tab) {
+                        0 -> openRoutineEditor(null)
+                        1 -> openComplexEditor(null)
+                        else -> openExerciseEditor(null)
+                    }
+                }) { Icon(Icons.Filled.Add, contentDescription = "Add") }
+            }
         }
     ) { pad ->
         Column(modifier = Modifier.padding(pad)) {
-            val fontScale = LocalDensity.current.fontScale
-            val tabCounts = listOf(dailyRoutines.size, availableBlocks.size, exercises.size)
+            val tabCounts = listOf(dailyRoutines.size, availableBlocks.size, standardExercises.size, isometricExercises.size)
             val renderTab: @Composable (Int, String) -> Unit = { index, label ->
                 val tabHasDraft = libraryDraftsSummary.hasDraftForTab(index)
                 val tabSemantics = formatLibraryTabContentDescription(index, tabCounts[index], hasDraft = tabHasDraft)
@@ -1589,14 +1602,9 @@ fun LibraryScreen(
                     }
                 )
             }
-            if (shouldUseScrollableLibraryTabs(fontScale)) {
-                ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
-                    tabLabels.forEachIndexed { index, label -> renderTab(index, label) }
-                }
-            } else {
-                TabRow(selectedTabIndex = tab) {
-                    tabLabels.forEachIndexed { index, label -> renderTab(index, label) }
-                }
+            // Always use ScrollableTabRow for 4 tabs so labels never clip on narrow phones
+            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
+                tabLabels.forEachIndexed { index, label -> renderTab(index, label) }
             }
             val currentTabBanner = libraryDraftsSummary.bannerForTab(tab)
             var lastTabBanner by remember(tab) { mutableStateOf<LibraryDraftBannerItem?>(null) }
@@ -1784,7 +1792,7 @@ fun LibraryScreen(
                     }
                 }
 
-                else -> {
+                2 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1809,7 +1817,9 @@ fun LibraryScreen(
                                 onClick = { exerciseCategoryFilter = null },
                                 label = { Text("All", style = MaterialTheme.typography.labelSmall) }
                             )
-                            ExerciseCategory.entries.forEach { cat ->
+                            ExerciseCategory.entries
+                                .filter { it != ExerciseCategory.ISOMETRIC }
+                                .forEach { cat ->
                                 FilterChip(
                                     selected = exerciseCategoryFilter == cat,
                                     onClick = {
@@ -1859,8 +1869,93 @@ fun LibraryScreen(
                         }
                     }
                 }
+                3 -> {
+                    IsometricsLibraryTab(
+                        exercises = isometricExercises,
+                        isometricLogs = isometricLogs,
+                        onExerciseClick = { ex -> selectedIsometricExerciseId = ex.id },
+                        onQuickLog = { ex ->
+                            val logId = viewModel.logIsometric(
+                                exerciseId = ex.id,
+                                sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE,
+                                onError = {
+                                    scope.launch {
+                                        snackbar.showSnackbar("Couldn't save log. Try again.")
+                                    }
+                                }
+                            )
+                            val nowTime = java.time.LocalTime.now().format(
+                                java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                            )
+                            scope.launch {
+                                val undone = snackbar.showUndoSnackbar("Logged ${ex.name} · $nowTime")
+                                if (undone) {
+                                    viewModel.softDeleteIsometricLog(logId)
+                                }
+                            }
+                        }
+                    )
+                }
             }
         }
+    }
+
+    val activeIsometricExercise = remember(selectedIsometricExerciseId, exercises) {
+        selectedIsometricExerciseId?.let { id -> exercises.firstOrNull { it.id == id } }
+    }
+    if (activeIsometricExercise != null) {
+        val routineNamesById = remember(dailyRoutines) {
+            dailyRoutines.associate { it.id to it.title }
+        }
+        IsometricDetailSheet(
+            exercise = activeIsometricExercise,
+            logs = isometricLogs,
+            routineNamesById = routineNamesById,
+            onDismiss = { selectedIsometricExerciseId = null },
+            onLogDone = {
+                val logId = viewModel.logIsometric(
+                    exerciseId = activeIsometricExercise.id,
+                    sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE,
+                    onError = {
+                        scope.launch {
+                            snackbar.showSnackbar("Couldn't save log. Try again.")
+                        }
+                    }
+                )
+                val nowTime = java.time.LocalTime.now().format(
+                    java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                )
+                scope.launch {
+                    val undone = snackbar.showUndoSnackbar("Logged ${activeIsometricExercise.name} · $nowTime")
+                    if (undone) {
+                        viewModel.softDeleteIsometricLog(logId)
+                    }
+                }
+            },
+            onDeleteLog = { log ->
+                viewModel.softDeleteIsometricLog(log.id)
+                scope.launch {
+                    val undone = snackbar.showUndoSnackbar("Removed isometric log")
+                    if (undone) {
+                        viewModel.restoreIsometricLog(log.id)
+                    }
+                }
+            },
+            onStartTimer = { workSec, restSec ->
+                viewModel.requestIsometricTimerLaunch(
+                    com.fractanomics.crosstraining.ui.IsometricTimerLaunchRequest(
+                        exerciseId = activeIsometricExercise.id,
+                        exerciseName = activeIsometricExercise.name,
+                        workSeconds = workSec,
+                        restSeconds = restSec,
+                        totalRounds = com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS,
+                        sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.STANDALONE
+                    )
+                )
+                selectedIsometricExerciseId = null
+                onOpenTimer()
+            }
+        )
     }
 
     if (activeShareCode != null) {
@@ -5548,7 +5643,7 @@ private fun ExerciseEditorSheet(
                 )
                 Dropdown(
                     label = "Category",
-                    options = ExerciseCategory.entries,
+                    options = ExerciseCategory.entries.filter { it != ExerciseCategory.ISOMETRIC },
                     selected = category,
                     labelOf = { it.label },
                     onSelect = { category = it }

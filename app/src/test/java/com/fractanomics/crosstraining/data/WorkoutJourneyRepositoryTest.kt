@@ -717,6 +717,8 @@ private class FakeTestAppDatabase : AppDatabase() {
     override fun cycleGoalDao(): CycleGoalDao = cycleGoalDaoImpl
     override fun weightDao(): WeightDao = weightDaoImpl
     override fun dailyLogDao(): com.fractanomics.crosstraining.data.dao.DailyLogDao = dailyLogDaoImpl
+    private val isometricLogDaoImpl = FakeIsometricLogDao()
+    override fun isometricLogDao(): com.fractanomics.crosstraining.data.dao.IsometricLogDao = isometricLogDaoImpl
     override fun clearAllTables() {}
     override fun createInvalidationTracker(): androidx.room.InvalidationTracker {
         return object : androidx.room.InvalidationTracker(this@FakeTestAppDatabase, "sessions") {}

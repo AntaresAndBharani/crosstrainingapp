@@ -629,6 +629,7 @@ class CrossScreenCascadeAndRestoreRepositoryTest {
         override fun cycleGoalDao(): CycleGoalDao = base.cycleGoalDao()
         override fun weightDao(): WeightDao = base.weightDao()
         override fun dailyLogDao(): DailyLogDao = base.dailyLogDao()
+        override fun isometricLogDao(): com.fractanomics.crosstraining.data.dao.IsometricLogDao = base.isometricLogDao()
         override fun routineDao(): RoutineDao = routineDaoImpl
         override fun sessionDao(): SessionDao = sessionDaoImpl
         override fun blockDao(): BlockDao = blockDaoImpl

@@ -6,6 +6,8 @@ import com.fractanomics.crosstraining.data.model.Cycle
 import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
+import com.fractanomics.crosstraining.data.model.IsometricLog
+import com.fractanomics.crosstraining.data.model.IsometricLogSource
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
@@ -25,7 +27,8 @@ data class BackupData(
     val blocks: List<SessionBlock> = emptyList(),
     val sets: List<BlockSet> = emptyList(),
     val repMaxes: List<RepMax> = emptyList(),
-    val weightEntries: List<WeightEntry> = emptyList()
+    val weightEntries: List<WeightEntry> = emptyList(),
+    val isometricLogs: List<IsometricLog> = emptyList()
 )
 
 /**
@@ -53,7 +56,7 @@ object BackupCsv {
 
     fun encode(data: BackupData): String {
         val sb = StringBuilder()
-        sb.append("#crosstraining-backup-v5\n")
+        sb.append("#crosstraining-backup-v6\n")
 
         sb.append("#cycles\n")
         sb.append(row(listOf("id", "name", "startDate", "endDate", "goal", "isActive", "type", "startingWeightKg", "targetWeightKg", "isBaselineAutoDerived")))
@@ -146,6 +149,15 @@ object BackupCsv {
             )))
         }
 
+        sb.append("#isometricLogs\n")
+        sb.append(row(listOf("id", "exerciseId", "completedAtMillis", "sourceType", "routineId", "updatedAtMillis", "deletedAtMillis")))
+        data.isometricLogs.forEach {
+            sb.append(row(listOf(
+                it.id, it.exerciseId.toString(), it.completedAtMillis.toString(), it.sourceType,
+                s(it.routineId), it.updatedAtMillis.toString(), s(it.deletedAtMillis)
+            )))
+        }
+
         return sb.toString()
     }
 
@@ -160,6 +172,7 @@ object BackupCsv {
         val sets = mutableListOf<BlockSet>()
         val repMaxes = mutableListOf<RepMax>()
         val weightEntries = mutableListOf<WeightEntry>()
+        val isometricLogs = mutableListOf<IsometricLog>()
 
         var section = ""
         var skipHeader = false
@@ -294,9 +307,31 @@ object BackupCsv {
                         )
                     }
                 }
+                "isometricLogs" -> {
+                    val logId = rec.str(0)
+                    val exId = rec.lng(1)
+                    val completedAt = rec.lng(2)
+                    if (logId.isNotEmpty() && exId > 0L && completedAt > 0L) {
+                        val rawSource = rec.str(3).uppercase()
+                        val source = if (rawSource == IsometricLogSource.ROUTINE) {
+                            IsometricLogSource.ROUTINE
+                        } else {
+                            IsometricLogSource.STANDALONE
+                        }
+                        isometricLogs += IsometricLog(
+                            id = logId,
+                            exerciseId = exId,
+                            completedAtMillis = completedAt,
+                            sourceType = source,
+                            routineId = rec.lngOrNull(4),
+                            updatedAtMillis = rec.lngOrNull(5) ?: completedAt,
+                            deletedAtMillis = rec.lngOrNull(6)
+                        )
+                    }
+                }
             }
         }
-        return BackupData(cycles, exercises, routines, routineBlocks, sessions, blocks, sets, repMaxes, weightEntries)
+        return BackupData(cycles, exercises, routines, routineBlocks, sessions, blocks, sets, repMaxes, weightEntries, isometricLogs)
     }
 
     // --- field accessors (tolerant of short rows) -----------------------------

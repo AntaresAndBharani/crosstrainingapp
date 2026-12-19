@@ -441,7 +441,7 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
         openWorldHint?: boolean;
       };
     }>;
-    assert.equal(tools.length, 45, `Expected 45 registered tools, got ${tools.length}`);
+    assert.equal(tools.length, 48, `Expected 48 registered tools, got ${tools.length}`);
     const toolsJson = JSON.stringify(tools);
     assert.equal(toolsJson.includes('"$ref"'), false, "Tool schemas must never contain $ref (rejected by Gemini)");
     assert.equal(
@@ -462,6 +462,7 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
       "get_weight_momentum_analytics",
       "list_weight_entries",
       "list_daily_logs",
+      "list_isometric_logs",
       "list_complexes",
       "list_available_blocks",
       "list_daily_routines",
@@ -473,6 +474,7 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
       "delete_cycle_goal",
       "delete_weight_entry",
       "delete_daily_log",
+      "delete_isometric_log",
       "delete_complex",
       "delete_available_block",
       "delete_daily_routine",

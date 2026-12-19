@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion12() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion13() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 12", Regex("""version\s*=\s*12""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 13", Regex("""version\s*=\s*13""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -209,5 +209,22 @@ class RoomSchemaExportTest {
         assertTrue("Schema 12.json must contain dailyRoutineId columns", content12.contains("\"columnName\": \"dailyRoutineId\""))
         assertTrue("Schema 12.json must contain index_sessions_dailyRoutineId", content12.contains("\"name\": \"index_sessions_dailyRoutineId\""))
         assertTrue("Schema 12.json must contain index_session_blocks_dailyRoutineId", content12.contains("\"name\": \"index_session_blocks_dailyRoutineId\""))
+
+        // Now verify 13.json
+        val candidatePaths13 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/13.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/13.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/13.json")
+        )
+        val schemaFile13 = candidatePaths13.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 13.json must exist in schemas directory", schemaFile13)
+
+        val content13 = schemaFile13!!.readText()
+        assertTrue("Schema 13.json must have formatVersion 1", content13.contains("\"formatVersion\": 1"))
+        assertTrue("Schema 13.json must specify database version 13", content13.contains("\"version\": 13"))
+        assertTrue("Schema 13.json must contain identityHash", content13.contains("\"identityHash\":"))
+        assertTrue("Schema 13.json must contain isometric_logs table", content13.contains("\"tableName\": \"isometric_logs\""))
+        assertTrue("Schema 13.json must contain index_isometric_logs_exerciseId", content13.contains("\"name\": \"index_isometric_logs_exerciseId\""))
+        assertTrue("Schema 13.json must contain index_isometric_logs_completedAtMillis", content13.contains("\"name\": \"index_isometric_logs_completedAtMillis\""))
     }
 }

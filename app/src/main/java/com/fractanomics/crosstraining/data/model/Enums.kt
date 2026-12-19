@@ -8,6 +8,7 @@ enum class ExerciseCategory(val label: String) {
     GYMNASTICS("Gymnastics"),
     MACHINE("Machine"),
     ACCESSORY("Accessory"),
+    ISOMETRIC("Isometric"),
     OTHER("Other")
 }
 

@@ -60,7 +60,16 @@ object SeedData {
         machine("Rower", MetricType.CALORIES),
         machine("SkiErg", MetricType.CALORIES),
         machine("Run", MetricType.DISTANCE)
-    )
+    ) + IsometricCatalog.entries.map { meta ->
+        Exercise(
+            name = meta.name,
+            category = ExerciseCategory.ISOMETRIC,
+            metricType = MetricType.TIME,
+            unit = MetricType.TIME.defaultUnit,
+            tracksRepMax = false,
+            notes = meta.cueText
+        )
+    }
 
     suspend fun populate(
         exerciseDao: ExerciseDao,

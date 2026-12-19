@@ -42,12 +42,13 @@ class LibraryDailyRoutinesTest {
     )
 
     @Test
-    fun `formatLibraryTabLabels produces concise 3-tab labels in Routines Complexes Exercises order`() {
-        val labels = formatLibraryTabLabels(routinesCount = 3, blocksCount = 2, exercisesCount = 36)
-        assertEquals(listOf("Routines (3)", "Complexes (2)", "Exercises (36)"), labels)
-        assertEquals("Routines, 3 items, Tab 1 of 3", formatLibraryTabContentDescription(0, 3))
-        assertEquals("Complexes, 2 items, Tab 2 of 3", formatLibraryTabContentDescription(1, 2))
-        assertEquals("Exercises, 36 items, Tab 3 of 3", formatLibraryTabContentDescription(2, 36))
+    fun `formatLibraryTabLabels produces concise 4-tab labels in Routines Complexes Exercises Isometrics order`() {
+        val labels = formatLibraryTabLabels(routinesCount = 3, blocksCount = 2, exercisesCount = 23, isometricsCount = 34)
+        assertEquals(listOf("Routines (3)", "Complexes (2)", "Exercises (23)", "Isometrics (34)"), labels)
+        assertEquals("Routines, 3 items, Tab 1 of 4", formatLibraryTabContentDescription(0, 3))
+        assertEquals("Complexes, 2 items, Tab 2 of 4", formatLibraryTabContentDescription(1, 2))
+        assertEquals("Exercises, 23 items, Tab 3 of 4", formatLibraryTabContentDescription(2, 23))
+        assertEquals("Isometrics, 34 items, Tab 4 of 4", formatLibraryTabContentDescription(3, 34))
     }
 
     @Test
@@ -64,6 +65,7 @@ class LibraryDailyRoutinesTest {
         assertEquals("Search routines...", librarySearchPlaceholder(0))
         assertEquals("Search complexes...", librarySearchPlaceholder(1))
         assertEquals("Search exercises...", librarySearchPlaceholder(2))
+        assertEquals("Search isometric exercises...", librarySearchPlaceholder(3))
 
         assertFalse(canSaveComplexEditor("   ", 0))
         assertFalse(canSaveComplexEditor("Clean Complex", 0))
@@ -237,16 +239,20 @@ class LibraryDailyRoutinesTest {
     @Test
     fun `formatLibraryTabContentDescription includes unsaved draft indicator and DailyRoutineItem round-trips via draft snapshot`() {
         assertEquals(
-            "Routines, 3 items, Tab 1 of 3, unsaved draft",
+            "Routines, 3 items, Tab 1 of 4, unsaved draft",
             formatLibraryTabContentDescription(0, 3, hasDraft = true)
         )
         assertEquals(
-            "Complexes, 2 items, Tab 2 of 3, unsaved draft",
+            "Complexes, 2 items, Tab 2 of 4, unsaved draft",
             formatLibraryTabContentDescription(1, 2, hasDraft = true)
         )
         assertEquals(
-            "Exercises, 36 items, Tab 3 of 3, unsaved draft",
+            "Exercises, 36 items, Tab 3 of 4, unsaved draft",
             formatLibraryTabContentDescription(2, 36, hasDraft = true)
+        )
+        assertEquals(
+            "Isometrics, 34 items, Tab 4 of 4",
+            formatLibraryTabContentDescription(3, 34, hasDraft = false)
         )
 
         val blockTarget = RoutineExerciseTargetSpec(

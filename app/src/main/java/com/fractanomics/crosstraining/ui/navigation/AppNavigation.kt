@@ -490,10 +490,24 @@ fun AppNavigation(
                     }
                     composable(DrawerItem.TIMER.route) {
                         val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
+                        val pendingIsoLaunch by viewModel.pendingIsometricTimerLaunch.collectAsStateWithLifecycle()
+                        val activeIsoCtx by viewModel.activeIsometricTimerContext.collectAsStateWithLifecycle()
                         TimerScreen(
                             outerPadding = innerPadding,
                             onOpenDrawer = openDrawer,
-                            defaultTransitionSeconds = defaultTransitionSeconds
+                            defaultTransitionSeconds = defaultTransitionSeconds,
+                            pendingIsometricLaunch = pendingIsoLaunch,
+                            activeIsometricContext = activeIsoCtx,
+                            onConsumeIsometricLaunch = { viewModel.consumePendingIsometricTimerLaunch() },
+                            onSetActiveIsometricContext = { viewModel.setActiveIsometricTimerContext(it) },
+                            onLogIsometricDone = { ctx ->
+                                viewModel.logIsometric(
+                                    exerciseId = ctx.exerciseId,
+                                    sourceType = ctx.sourceType,
+                                    routineId = ctx.routineId
+                                )
+                                viewModel.clearActiveIsometricTimerContext()
+                            }
                         )
                     }
                     composable(DrawerItem.PROFILE.route) {

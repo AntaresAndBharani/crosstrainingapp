@@ -226,7 +226,7 @@ internal class LoadedAvailableBlockExerciseState(
     val rawScheme: String = "",
     val rawSection: String = "",
     val rawKind: BlockKind = BlockKind.STRENGTH,
-    val rawIsCompleted: Boolean = true,
+    var rawIsCompleted: Boolean = true,
     val subBlockTitle: String = "",
     initialMetric: ExerciseTargetMetric = ExerciseTargetMetric.REPS,
     initialRepsInputs: List<String>? = null,
@@ -235,7 +235,8 @@ internal class LoadedAvailableBlockExerciseState(
     val targetBanner: String? = null,
     val rawNotes: String = "",
     val libraryMetricType: MetricType = MetricType.WEIGHT,
-    initialSkippedFlags: List<Boolean> = List(initialWeights.size.coerceAtLeast(1)) { false }
+    initialSkippedFlags: List<Boolean> = List(initialWeights.size.coerceAtLeast(1)) { false },
+    var isIsometric: Boolean = false
 ) {
     var activeMetric by mutableStateOf(initialMetric)
     val weights: SnapshotStateList<String> = initialWeights.ifEmpty { listOf("") }.toMutableStateList()
@@ -1058,6 +1059,7 @@ internal class LoadedAvailableBlockState(
             }
             val allSkipped = exState.skippedFlags.isNotEmpty() && exState.skippedFlags.all { it }
             val sets = when {
+                exState.isIsometric -> emptyList()
                 mappedSets.isNotEmpty() -> mappedSets
                 isCompact && allSkipped -> emptyList()
                 isCompact && writeCompactGroupIndices -> {

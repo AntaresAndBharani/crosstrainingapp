@@ -64,7 +64,16 @@ import com.fractanomics.crosstraining.ui.timer.asStandaloneQuickTimer
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerService
+import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import com.fractanomics.crosstraining.ui.ActiveIsometricTimerContext
+import com.fractanomics.crosstraining.ui.IsometricTimerLaunchRequest
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -72,7 +81,12 @@ import kotlinx.coroutines.launch
 fun TimerScreen(
     outerPadding: PaddingValues,
     onOpenDrawer: () -> Unit = {},
-    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+    pendingIsometricLaunch: IsometricTimerLaunchRequest? = null,
+    activeIsometricContext: ActiveIsometricTimerContext? = null,
+    onConsumeIsometricLaunch: () -> IsometricTimerLaunchRequest? = { null },
+    onSetActiveIsometricContext: (ActiveIsometricTimerContext?) -> Unit = {},
+    onLogIsometricDone: (ActiveIsometricTimerContext) -> Unit = {}
 ) {
     val context = LocalContext.current
     val timerEngine = remember { TimerEngineProvider.get(context) }
@@ -88,18 +102,67 @@ fun TimerScreen(
             )
         )
     }
+    var conflictIsometricRequest by remember { mutableStateOf<IsometricTimerLaunchRequest?>(null) }
     var editingStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var editingTransitionStage by remember { mutableStateOf<QueuedTimerStage?>(null) }
     var showNextModeSheet by remember { mutableStateOf(false) }
     var continueFromFinishedMode by remember { mutableStateOf(false) }
     var showReorderQueueSheet by remember { mutableStateOf(false) }
 
+    fun applyIsometricPreset(req: IsometricTimerLaunchRequest, forceReplace: Boolean) {
+        val prefilled = WorkoutTimerConfig(
+            mode = TimerMode.TABATA,
+            workSeconds = req.workSeconds,
+            restSeconds = req.restSeconds,
+            totalRounds = req.totalRounds,
+            prepCountdownSeconds = 5,
+            soundEnabled = false,
+            vibrationEnabled = false,
+            workoutLabel = req.exerciseName
+        )
+        draftConfig = prefilled
+        onSetActiveIsometricContext(
+            ActiveIsometricTimerContext(
+                exerciseId = req.exerciseId,
+                exerciseName = req.exerciseName,
+                sourceType = req.sourceType,
+                routineId = req.routineId
+            )
+        )
+        if (forceReplace) {
+            timerEngine.replaceTimerQueue(prefilled, emptyList())
+        } else {
+            if (timerEngine.snapshot.value.phase == TimerPhase.FINISHED) {
+                timerEngine.stopAndClearAll()
+            }
+            timerEngine.configureQueue(prefilled, emptyList())
+        }
+    }
+
+    LaunchedEffect(pendingIsometricLaunch) {
+        if (pendingIsometricLaunch != null) {
+            val req = onConsumeIsometricLaunch() ?: return@LaunchedEffect
+            val phase = timerEngine.snapshot.value.phase
+            if (phase != TimerPhase.IDLE && phase != TimerPhase.FINISHED) {
+                conflictIsometricRequest = req
+            } else {
+                applyIsometricPreset(req, forceReplace = false)
+            }
+        }
+    }
+
     LaunchedEffect(snapshot.phase) {
         if (snapshot.phase == TimerPhase.IDLE) {
-            draftConfig = timerEngine.currentConfig.asStandaloneQuickTimer().copy(
+            val base = timerEngine.currentConfig.asStandaloneQuickTimer().copy(
                 soundEnabled = false,
                 vibrationEnabled = false
             )
+            // Preserve workoutLabel when an isometric preset is active
+            draftConfig = if (activeIsometricContext != null && timerEngine.currentConfig.workoutLabel.isNotBlank()) {
+                base.copy(workoutLabel = timerEngine.currentConfig.workoutLabel)
+            } else {
+                base
+            }
         }
     }
 
@@ -220,8 +283,13 @@ fun TimerScreen(
 
                         Button(
                             onClick = {
+                                val startCfg = draftConfig.asStandaloneQuickTimer().let { base ->
+                                    if (activeIsometricContext != null && draftConfig.workoutLabel.isNotBlank()) {
+                                        base.copy(workoutLabel = draftConfig.workoutLabel)
+                                    } else base
+                                }
                                 timerEngine.configureQueue(
-                                    draftConfig.asStandaloneQuickTimer(),
+                                    startCfg,
                                     // A drawer Quick Timer never records into the Log Session, queued stages included.
                                     timerEngine.snapshot.value.queuedStages.map {
                                         it.copy(config = it.config.asStandaloneQuickTimer())
@@ -269,8 +337,74 @@ fun TimerScreen(
                     onOpenReorderQueue = { showReorderQueueSheet = true },
                     defaultTransitionSeconds = defaultTransitionSeconds
                 )
+                if (snapshot.phase == TimerPhase.FINISHED && activeIsometricContext != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Interval complete — log ${activeIsometricContext.exerciseName}?",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onLogIsometricDone(activeIsometricContext)
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Logged ${activeIsometricContext.exerciseName}")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.Check, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Log Done Now")
+                                }
+                                TextButton(onClick = { onSetActiveIsometricContext(null) }) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    val pendingConflict = conflictIsometricRequest
+    if (pendingConflict != null) {
+        AlertDialog(
+            onDismissRequest = { conflictIsometricRequest = null },
+            title = { Text("Replace active timer?") },
+            text = {
+                Text(
+                    "Another timer is currently running. Replace it with ${pendingConflict.exerciseName} (${pendingConflict.workSeconds}s hold / ${pendingConflict.restSeconds}s rest)?"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    conflictIsometricRequest = null
+                    applyIsometricPreset(pendingConflict, forceReplace = true)
+                    requestNotificationAndStartService()
+                }) {
+                    Text("Replace Timer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { conflictIsometricRequest = null }) {
+                    Text("Keep Running")
+                }
+            }
+        )
     }
 
     if (showNextModeSheet) {

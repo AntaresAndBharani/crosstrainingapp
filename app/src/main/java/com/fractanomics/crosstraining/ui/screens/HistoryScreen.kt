@@ -76,6 +76,8 @@ import com.fractanomics.crosstraining.data.analytics.ResolvedBodyWeight
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.data.model.IsometricLog
+import com.fractanomics.crosstraining.data.model.IsometricLogSource
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.components.EmptyState
@@ -92,7 +94,57 @@ import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
 import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.ui.trimmed
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+/** Compact daily summary of deduplicated isometric logs rendered in [HistoryScreen]. */
+internal data class DailyIsometricSummary(
+    val date: LocalDate,
+    val logs: List<IsometricLog>
+)
+
+/**
+ * Pure, unit-testable helper that groups active [isometricLogs] by local calendar date
+ * and deduplicates [IsometricLogSource.ROUTINE] logs whose `exerciseId` is already
+ * represented by a [com.fractanomics.crosstraining.data.model.SessionBlock] on that same date.
+ */
+internal fun buildDailyIsometricSummaries(
+    isometricLogs: List<IsometricLog>,
+    sessions: List<SessionWithBlocks>,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): List<DailyIsometricSummary> {
+    val sessionExerciseIdsByDate: Map<LocalDate, Set<Long>> = sessions
+        .groupBy { it.session.date }
+        .mapValues { (_, daySessions) ->
+            buildSet {
+                daySessions.forEach { swb ->
+                    swb.blocks.forEach { bws ->
+                        bws.block.mainExerciseId?.let { add(it) }
+                        bws.block.exerciseIdsCsv
+                            .split(",")
+                            .mapNotNull { it.trim().toLongOrNull() }
+                            .forEach { add(it) }
+                    }
+                }
+            }
+        }
+
+    return isometricLogs
+        .filter { it.deletedAtMillis == null }
+        .groupBy { Instant.ofEpochMilli(it.completedAtMillis).atZone(zoneId).toLocalDate() }
+        .mapNotNull { (date, dayLogs) ->
+            val coveredExerciseIds = sessionExerciseIdsByDate[date].orEmpty()
+            val visibleLogs = dayLogs
+                .filter { log ->
+                    !(log.sourceType == IsometricLogSource.ROUTINE && log.exerciseId in coveredExerciseIds)
+                }
+                .sortedByDescending { it.completedAtMillis }
+            if (visibleLogs.isEmpty()) null else DailyIsometricSummary(date = date, logs = visibleLogs)
+        }
+        .sortedByDescending { it.date }
+}
 
 internal fun resolveSessionRoutineTitles(
     item: SessionWithBlocks,
@@ -134,6 +186,7 @@ fun HistoryScreen(
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
+    val isometricLogs by viewModel.isometricLogs.collectAsStateWithLifecycle()
     val dailyRoutineTitlesById = remember(dailyRoutines) {
         dailyRoutines.associate { it.id to it.title }
     }
@@ -239,7 +292,34 @@ fun HistoryScreen(
                 }
             }
 
-            if (filteredSessions.isEmpty()) {
+            val dailyIsometricSummaries = remember(isometricLogs, sessions, searchQuery, selectedCycleFilter, exerciseNames) {
+                if (selectedCycleFilter != null) {
+                    emptyList()
+                } else {
+                    val query = searchQuery.trim().lowercase()
+                    val filteredLogs = if (query.isBlank()) isometricLogs else {
+                        isometricLogs.filter { log ->
+                            exerciseNames[log.exerciseId]?.lowercase()?.contains(query) == true
+                        }
+                    }
+                    buildDailyIsometricSummaries(filteredLogs, sessions)
+                }
+            }
+            var selectedIsometricExerciseId by remember { mutableStateOf<Long?>(null) }
+
+            val combinedDates = remember(filteredSessions, dailyIsometricSummaries) {
+                (filteredSessions.map { it.session.date } + dailyIsometricSummaries.map { it.date })
+                    .distinct()
+                    .sortedDescending()
+            }
+            val sessionsByDate = remember(filteredSessions) {
+                filteredSessions.groupBy { it.session.date }
+            }
+            val isoByDate = remember(dailyIsometricSummaries) {
+                dailyIsometricSummaries.associateBy { it.date }
+            }
+
+            if (combinedDates.isEmpty()) {
                 EmptyState(
                     if (searchQuery.isNotBlank() || selectedCycleFilter != null) "No workouts match your filter."
                     else "No sessions logged yet.\nUse the Log tab to add your first one.",
@@ -247,50 +327,183 @@ fun HistoryScreen(
                 )
             } else {
                 ScreenList {
-                    items(filteredSessions, key = { it.session.id }) { item ->
-                        val resolvedBw = remember(item.session.date, activeWeightIndex) {
-                            RelativeStrengthAnalytics.resolveBodyWeightForDate(
-                                targetDate = item.session.date,
-                                weightIndex = activeWeightIndex
-                            )
+                    combinedDates.forEach { date ->
+                        val isoSummary = isoByDate[date]
+                        if (isoSummary != null) {
+                            item(key = "iso_${date.toEpochDay()}") {
+                                DailyIsometricHistoryCard(
+                                    summary = isoSummary,
+                                    exerciseNames = exerciseNames,
+                                    onExerciseClick = { exId -> selectedIsometricExerciseId = exId }
+                                )
+                            }
                         }
-                        CompactSessionCard(
-                            item = item,
-                            exerciseNames = exerciseNames,
-                            exercisesById = exercisesById,
-                            cycleName = cycleNames[item.session.cycleId],
-                            routineBadgeLabel = resolveSessionRoutineBadgeLabel(item, dailyRoutineTitlesById),
-                            resolvedBw = resolvedBw,
-                            weightUnit = weightUnit,
-                            onEdit = { onOpenEditor(item.session.id, false) },
-                            onCopy = { onOpenEditor(item.session.id, true) },
-                            onDelete = {
-                                val deletedLabel = item.session.title.ifBlank { item.session.date.formatLong() }
-                                pendingCloudDeletes += 1
-                                coroutineScope.launch {
-                                    var completedNormally = false
-                                    try {
-                                        val backup = viewModel.deleteSessionWithUndo(item.session.id)
-                                        if (backup == null) {
+                        val daySessions = sessionsByDate[date].orEmpty()
+                        items(daySessions, key = { it.session.id }) { item ->
+                            val resolvedBw = remember(item.session.date, activeWeightIndex) {
+                                RelativeStrengthAnalytics.resolveBodyWeightForDate(
+                                    targetDate = item.session.date,
+                                    weightIndex = activeWeightIndex
+                                )
+                            }
+                            CompactSessionCard(
+                                item = item,
+                                exerciseNames = exerciseNames,
+                                exercisesById = exercisesById,
+                                cycleName = cycleNames[item.session.cycleId],
+                                routineBadgeLabel = resolveSessionRoutineBadgeLabel(item, dailyRoutineTitlesById),
+                                resolvedBw = resolvedBw,
+                                weightUnit = weightUnit,
+                                onEdit = { onOpenEditor(item.session.id, false) },
+                                onCopy = { onOpenEditor(item.session.id, true) },
+                                onDelete = {
+                                    val deletedLabel = item.session.title.ifBlank { item.session.date.formatLong() }
+                                    pendingCloudDeletes += 1
+                                    coroutineScope.launch {
+                                        var completedNormally = false
+                                        try {
+                                            val backup = viewModel.deleteSessionWithUndo(item.session.id)
+                                            if (backup == null) {
+                                                completedNormally = true
+                                                return@launch
+                                            }
+                                            val undone = snackbarHostState.showUndoSnackbar("Deleted \"$deletedLabel\"")
                                             completedNormally = true
-                                            return@launch
-                                        }
-                                        val undone = snackbarHostState.showUndoSnackbar("Deleted \"$deletedLabel\"")
-                                        completedNormally = true
-                                        if (undone) {
-                                            viewModel.restoreDeletedSession(backup)
-                                        } else {
-                                            viewModel.commitDeferredCloudUpload()
-                                        }
-                                    } finally {
-                                        if (completedNormally) {
-                                            pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
+                                            if (undone) {
+                                                viewModel.restoreDeletedSession(backup)
+                                            } else {
+                                                viewModel.commitDeferredCloudUpload()
+                                            }
+                                        } finally {
+                                            if (completedNormally) {
+                                                pendingCloudDeletes = (pendingCloudDeletes - 1).coerceAtLeast(0)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
+                }
+            }
+
+            val selectedIsoExercise = remember(selectedIsometricExerciseId, exercisesById) {
+                selectedIsometricExerciseId?.let { exercisesById[it] }
+            }
+            if (selectedIsoExercise != null) {
+                IsometricDetailSheet(
+                    exercise = selectedIsoExercise,
+                    logs = isometricLogs,
+                    routineNamesById = dailyRoutineTitlesById,
+                    onDismiss = { selectedIsometricExerciseId = null },
+                    onLogDone = {
+                        val logId = viewModel.logIsometric(
+                            exerciseId = selectedIsoExercise.id,
+                            sourceType = IsometricLogSource.STANDALONE
+                        )
+                        coroutineScope.launch {
+                            val undone = snackbarHostState.showUndoSnackbar("Logged ${selectedIsoExercise.name}")
+                            if (undone) viewModel.softDeleteIsometricLog(logId)
+                        }
+                    },
+                    onDeleteLog = { log ->
+                        viewModel.softDeleteIsometricLog(log.id)
+                        coroutineScope.launch {
+                            val undone = snackbarHostState.showUndoSnackbar("Removed isometric log")
+                            if (undone) viewModel.restoreIsometricLog(log.id)
+                        }
+                    },
+                    onStartTimer = { workSec, restSec ->
+                        viewModel.requestIsometricTimerLaunch(
+                            com.fractanomics.crosstraining.ui.IsometricTimerLaunchRequest(
+                                exerciseId = selectedIsoExercise.id,
+                                exerciseName = selectedIsoExercise.name,
+                                workSeconds = workSec,
+                                restSeconds = restSec,
+                                sourceType = IsometricLogSource.STANDALONE
+                            )
+                        )
+                        selectedIsometricExerciseId = null
+                        onOpenTimer()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyIsometricHistoryCard(
+    summary: DailyIsometricSummary,
+    exerciseNames: Map<Long, String>,
+    onExerciseClick: (Long) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val zoneId = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zoneId) }
+    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val dateLabel = when (summary.date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> summary.date.formatLong()
+    }
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = cs.surfaceContainer),
+        border = BorderStroke(1.dp, cs.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$dateLabel · Isometrics",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.primary
+                )
+                Text(
+                    text = "${summary.logs.size} ${if (summary.logs.size == 1) "log" else "logs"}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = cs.onSurfaceVariant
+                )
+            }
+            summary.logs.forEachIndexed { idx, log ->
+                val exName = exerciseNames[log.exerciseId] ?: "Isometric Exercise"
+                val timeStr = Instant.ofEpochMilli(log.completedAtMillis).atZone(zoneId).toLocalTime().format(timeFmt)
+                if (idx > 0) HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onExerciseClick(log.exerciseId) }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = exName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = timeStr,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = cs.onSurfaceVariant
+                    )
                 }
             }
         }

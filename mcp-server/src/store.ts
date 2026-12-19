@@ -61,7 +61,8 @@ export type CollectionName =
   | "cycle_goals"
   | "rep_maxes"
   | "weight_entries"
-  | "daily_logs";
+  | "daily_logs"
+  | "isometric_logs";
 
 export interface UserContext {
   uid: string;
@@ -1054,6 +1055,17 @@ export interface DailyLogRecord {
   carbsGrams: number | null;
   fatGrams: number | null;
   notes: string;
+  updatedAtMillis: number;
+  deletedAtMillis: number | null;
+}
+
+export interface IsometricLogRecord {
+  id: string;
+  exerciseId: number;
+  exerciseName: string;
+  completedAtMillis: number;
+  sourceType: "STANDALONE" | "ROUTINE";
+  routineId: number | null;
   updatedAtMillis: number;
   deletedAtMillis: number | null;
 }
@@ -5203,6 +5215,115 @@ export class WorkoutDomainService {
         deletedAtMillis: now,
       };
       await tx.writeCollection(ctx, "daily_logs", logs);
+      return true;
+    });
+  }
+
+  // ==========================================================================
+  // Isometric Logs (Completion-only timestamp tracking)
+  // ==========================================================================
+
+  async listIsometricLogs(
+    ctx: UserContext,
+    filters: {
+      exerciseName?: string;
+      exerciseId?: number;
+      startMillis?: number;
+      endMillis?: number;
+      limit?: number;
+    } = {}
+  ): Promise<IsometricLogRecord[]> {
+    const logs = await this.backing.readCollection<IsometricLogRecord>(ctx, "isometric_logs");
+    const nameNeedle = filters.exerciseName?.trim().toLowerCase();
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 500);
+    return logs
+      .filter((l) => !isDeletedTombstone(l.deletedAtMillis))
+      .filter((l) => (filters.exerciseId != null ? Number(l.exerciseId) === filters.exerciseId : true))
+      .filter((l) => (nameNeedle ? (l.exerciseName ?? "").trim().toLowerCase().includes(nameNeedle) : true))
+      .filter((l) => (filters.startMillis != null ? Number(l.completedAtMillis) >= filters.startMillis : true))
+      .filter((l) => (filters.endMillis != null ? Number(l.completedAtMillis) <= filters.endMillis : true))
+      .sort((a, b) => Number(b.completedAtMillis) - Number(a.completedAtMillis))
+      .slice(0, limit);
+  }
+
+  async logIsometric(
+    ctx: UserContext,
+    input: {
+      id?: string;
+      exerciseName: string;
+      completedAtMillis?: number;
+      sourceType?: "STANDALONE" | "ROUTINE";
+      routineId?: number;
+    }
+  ): Promise<IsometricLogRecord> {
+    const cleanName = input.exerciseName.trim();
+    if (!cleanName) {
+      throw new Error("exerciseName must not be empty.");
+    }
+    return this.runWithUserMutationLock(ctx, ["exercises", "isometric_logs"], async (tx) => {
+      const exercises = await tx.readCollection<ExerciseRecord>(ctx, "exercises");
+      let resolvedExercise = exercises.find(
+        (e) => (e.name ?? "").trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (!resolvedExercise) {
+        const nextId =
+          exercises.reduce((max, e) => Math.max(max, Number(e.id) || 0), 0) + 1;
+        const created: ExerciseRecord = {
+          id: nextId,
+          name: cleanName,
+          category: "ISOMETRIC",
+          metricType: "TIME",
+          unit: "sec",
+          tracksRepMax: false,
+        };
+        exercises.push(created);
+        await tx.writeCollection(ctx, "exercises", exercises);
+        resolvedExercise = created;
+      }
+
+      const logs = await tx.readCollection<IsometricLogRecord>(ctx, "isometric_logs");
+      const now = Date.now();
+      const id = input.id?.trim() || `iso-${now}-${Math.random().toString(36).slice(2, 10)}`;
+      const completedAtMillis = input.completedAtMillis ?? now;
+      const record: IsometricLogRecord = {
+        id,
+        exerciseId: Number(resolvedExercise.id),
+        exerciseName: resolvedExercise.name,
+        completedAtMillis,
+        sourceType: input.sourceType ?? "STANDALONE",
+        routineId: input.routineId ?? null,
+        updatedAtMillis: now,
+        deletedAtMillis: null,
+      };
+      const existingIdx = logs.findIndex((l) => l.id === id);
+      if (existingIdx >= 0) {
+        logs[existingIdx] = record;
+      } else {
+        logs.push(record);
+      }
+      await tx.writeCollection(ctx, "isometric_logs", logs);
+      return record;
+    });
+  }
+
+  async deleteIsometricLog(ctx: UserContext, id: string): Promise<boolean> {
+    const cleanId = id.trim();
+    if (!cleanId) return false;
+    return this.runWithUserMutationLock(ctx, ["isometric_logs"], async (tx) => {
+      const logs = await tx.readCollection<IsometricLogRecord>(ctx, "isometric_logs");
+      const existingIdx = logs.findIndex(
+        (l) => l.id === cleanId && !isDeletedTombstone(l.deletedAtMillis)
+      );
+      if (existingIdx < 0) {
+        return false;
+      }
+      const now = Date.now();
+      logs[existingIdx] = {
+        ...logs[existingIdx],
+        updatedAtMillis: now,
+        deletedAtMillis: now,
+      };
+      await tx.writeCollection(ctx, "isometric_logs", logs);
       return true;
     });
   }
