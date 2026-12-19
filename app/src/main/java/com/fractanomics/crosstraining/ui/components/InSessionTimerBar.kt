@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,14 +30,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft
+import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
+import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
+import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.ui.timer.ContinuousTimerUiResolver
 import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
+import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaResolver
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Compact docked in-session timer bar.
@@ -57,13 +66,33 @@ fun InSessionTimerBar(
     timerEngine: TimerEngine,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
-    onStartService: () -> Unit = {}
+    onStartService: () -> Unit = {},
+    lastRoutineDurationSeconds: Int? = null,
+    activeSessionTimingFlow: StateFlow<ActiveSessionTimingDraft>? = null
 ) {
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
 
     if (snapshot.phase == TimerPhase.IDLE) {
         return
     }
+
+    val sessionStartedAtEpochMillis = activeSessionTimingFlow
+        ?.collectAsStateWithLifecycle()
+        ?.value
+        ?.startedAtEpochMillis
+    val needsMinuteWallClock = !snapshot.isRunning && snapshot.phase != TimerPhase.FINISHED
+    val minuteWallClockMillis = rememberMinuteWallClockMillis(active = needsMinuteWallClock)
+    val currentWallClockMillis = if (snapshot.isRunning) {
+        System.currentTimeMillis()
+    } else {
+        minuteWallClockMillis
+    }
+    val liveFinishEta = WorkoutFinishEtaResolver.resolveLiveEta(
+        snapshot = snapshot,
+        lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+        sessionStartedAtEpochMillis = sessionStartedAtEpochMillis,
+        nowMillis = currentWallClockMillis
+    )
 
     val nonFocusInteractionSource = remember { MutableInteractionSource() }
 
@@ -93,6 +122,7 @@ fun InSessionTimerBar(
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 6.dp)
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -230,6 +260,78 @@ fun InSessionTimerBar(
                     )
                 }
             }
+        }
+
+        if (liveFinishEta != null) {
+            val a11yEta = WorkoutFinishEtaResolver.formatAccessibilityDescription(liveFinishEta)
+            val lastEta = liveFinishEta.lastRoutineEta
+            val overtimeColor = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+            val overtimeBg = resolveTransitionContainerColor()
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = a11yEta
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = WorkoutFinishEtaResolver.formatCompactBarTimerPart(liveFinishEta),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                    if (lastEta != null) {
+                        Text(
+                            text = "\u00B7",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (lastEta.isOvertime && lastEta.overtimeDeltaLabel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = overtimeBg
+                            ) {
+                                Text(
+                                    text = WorkoutFinishEtaResolver.formatCompactBarLastPart(lastEta),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = overtimeColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = WorkoutFinishEtaResolver.formatCompactBarLastPart(lastEta),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (liveFinishEta.isPaused) {
+                    Text(
+                        text = "Paused",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
         }
     }
 }

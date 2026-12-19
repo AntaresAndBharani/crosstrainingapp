@@ -80,9 +80,12 @@ import com.fractanomics.crosstraining.ui.timer.TimerOrigin
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
+import com.fractanomics.crosstraining.data.model.ActiveSessionTimingDraft
+import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaResolver
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private sealed class QueueSheetEditTarget {
@@ -123,12 +126,25 @@ fun InSessionTimerSheet(
     onSaveDefaultTransitionSeconds: (Int) -> Unit = {},
     onResetDefaultTransitionSeconds: () -> Unit = {},
     onStartService: () -> Unit = {},
-    timerOrigin: TimerOrigin = TimerOrigin.LOG_SESSION
+    timerOrigin: TimerOrigin = TimerOrigin.LOG_SESSION,
+    lastRoutineDurationSeconds: Int? = null,
+    activeSessionTimingFlow: StateFlow<ActiveSessionTimingDraft>? = null
 ) {
     fun WorkoutTimerConfig.stamped(): WorkoutTimerConfig = copy(origin = timerOrigin)
     fun QueuedTimerStage.stamped(): QueuedTimerStage = copy(config = config.stamped())
     val snapshot by timerEngine.snapshot.collectAsStateWithLifecycle()
     val isEngineActive = snapshot.phase != TimerPhase.IDLE
+    val sessionStartedAtEpochMillis = activeSessionTimingFlow
+        ?.collectAsStateWithLifecycle()
+        ?.value
+        ?.startedAtEpochMillis
+    val needsMinuteWallClock = !isEngineActive || (!snapshot.isRunning && snapshot.phase != TimerPhase.FINISHED)
+    val minuteWallClockMillis = rememberMinuteWallClockMillis(active = needsMinuteWallClock)
+    val currentWallClockMillis = if (isEngineActive && snapshot.isRunning) {
+        System.currentTimeMillis()
+    } else {
+        minuteWallClockMillis
+    }
     var editTarget by remember { mutableStateOf<QueueSheetEditTarget?>(null) }
     var preStartTransitionDialog by remember { mutableStateOf<PreStartTransitionDialogTarget?>(null) }
     val coroutineScope = rememberCoroutineScope()
@@ -384,6 +400,12 @@ fun InSessionTimerSheet(
             }
 
             if (isEngineActive) {
+                val liveFinishEta = WorkoutFinishEtaResolver.resolveLiveEta(
+                    snapshot = snapshot,
+                    lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+                    sessionStartedAtEpochMillis = sessionStartedAtEpochMillis,
+                    nowMillis = currentWallClockMillis
+                )
                 ActiveContinuousTimerCard(
                     snapshot = snapshot,
                     timerEngine = timerEngine,
@@ -411,7 +433,8 @@ fun InSessionTimerSheet(
                         timerEngine.moveQueuedStage(stageId, delta)
                     },
                     onOpenReorderQueue = { showReorderQueueSheet = true },
-                    defaultTransitionSeconds = cleanDefaultTransition
+                    defaultTransitionSeconds = cleanDefaultTransition,
+                    finishEtaState = liveFinishEta
                 )
             } else if (hasSessionBlocks) {
                 // Routine-aware Block Anchor Strip + Starting Configurator + Extrapolated Queue Timeline
@@ -706,6 +729,17 @@ fun InSessionTimerSheet(
                         }
                     )
 
+                    val preStartEta = WorkoutFinishEtaResolver.resolvePreStartEta(
+                        startingConfig = draftConfig,
+                        queuedStages = draftQueuedStages,
+                        lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+                        sessionStartedAtEpochMillis = sessionStartedAtEpochMillis,
+                        nowMillis = currentWallClockMillis
+                    )
+                    if (preStartEta != null) {
+                        WorkoutFinishEtaStrip(etaState = preStartEta)
+                    }
+
                     val totalBlocksCount = 1 + draftQueuedStages.size
                     val totalQueueSecs = WorkoutTimerQueueBuilder.calculateQueueTotalSeconds(
                         startingConfig = draftConfig,
@@ -850,6 +884,19 @@ fun InSessionTimerSheet(
                             preStartTransitionDialog = PreStartTransitionDialogTarget.SingleStage(stage)
                         }
                     )
+
+                    if (timerOrigin == TimerOrigin.LOG_SESSION) {
+                        val fallbackPreStartEta = WorkoutFinishEtaResolver.resolvePreStartEta(
+                            startingConfig = draftConfig,
+                            queuedStages = draftQueuedStages,
+                            lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+                            sessionStartedAtEpochMillis = sessionStartedAtEpochMillis,
+                            nowMillis = currentWallClockMillis
+                        )
+                        if (fallbackPreStartEta != null) {
+                            WorkoutFinishEtaStrip(etaState = fallbackPreStartEta)
+                        }
+                    }
 
                     Button(
                         onClick = {
