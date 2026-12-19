@@ -103,8 +103,11 @@ import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerMode
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.TimerSnapshot
+import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaResolver
+import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaUiState
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerConfig
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
@@ -152,6 +155,134 @@ fun resolveTimerPhaseBadgeContent(phase: TimerPhase, isWarmupStage: Boolean = fa
 @Composable
 private fun tabularStyle(base: TextStyle = LocalTextStyle.current): TextStyle =
     base.copy(fontFeatureSettings = "tnum")
+
+/**
+ * Tracks wall-clock epoch millis, refreshing on each minute boundary while [active] is true.
+ * Used for pre-start and paused timer states where `TimerEngine.snapshot` stops emitting 1Hz ticks.
+ */
+@Composable
+fun rememberMinuteWallClockMillis(active: Boolean): Long {
+    // Keyed on [active] so a running -> paused switch never renders a stale cached timestamp for one frame.
+    var nowMillis by remember(active) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        nowMillis = System.currentTimeMillis()
+        while (true) {
+            val current = System.currentTimeMillis()
+            nowMillis = current
+            val waitMs = (60_000L - (current % 60_000L)).coerceIn(250L, 60_000L) + 50L
+            delay(waitMs)
+        }
+    }
+    return nowMillis
+}
+
+/**
+ * Reusable read-only strip showing projected finish clock time (`Est. Finish`) and, when routine
+ * history exists, the whole-workout benchmark (`Last Time`, with Ochre overtime styling).
+ */
+@Composable
+fun WorkoutFinishEtaStrip(
+    etaState: WorkoutFinishEtaUiState,
+    modifier: Modifier = Modifier
+) {
+    val lastEta = etaState.lastRoutineEta
+    val a11yDescription = WorkoutFinishEtaResolver.formatAccessibilityDescription(etaState)
+    val transitionAccent = resolveTransitionAccentColor()
+    val transitionContainer = resolveTransitionContainerColor()
+    val transitionContent = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = a11yDescription
+            },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (etaState.isPaused) "Est. Finish (Paused)" else "Est. Finish",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "~${etaState.timerFinishFormatted}",
+                    style = tabularStyle(MaterialTheme.typography.titleSmall),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+            }
+
+            if (lastEta != null) {
+                if (lastEta.isOvertime && lastEta.overtimeDeltaLabel != null) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = transitionContainer,
+                        border = BorderStroke(1.dp, transitionAccent.copy(alpha = 0.65f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Last Time",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = transitionContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${lastEta.formattedClockTime} (${lastEta.overtimeDeltaLabel})",
+                                style = tabularStyle(MaterialTheme.typography.titleSmall),
+                                fontWeight = FontWeight.Bold,
+                                color = transitionContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Last Time",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "~${lastEta.formattedClockTime}",
+                            style = tabularStyle(MaterialTheme.typography.titleSmall),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Shared 6-mode configuration form supporting unified `Total Rounds`, presets, and numeric fields.
@@ -1469,7 +1600,8 @@ fun ActiveContinuousTimerCard(
     onAddQueuedStage: ((continueFromFinished: Boolean) -> Unit)? = null,
     onMoveQueuedStage: ((String, Int) -> Unit)? = null,
     onOpenReorderQueue: (() -> Unit)? = null,
-    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    defaultTransitionSeconds: Int = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS,
+    finishEtaState: WorkoutFinishEtaUiState? = null
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var dialogTarget by remember { mutableStateOf<NumericDialogTarget?>(null) }
@@ -2287,6 +2419,10 @@ fun ActiveContinuousTimerCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+
+                if (finishEtaState != null) {
+                    WorkoutFinishEtaStrip(etaState = finishEtaState)
                 }
 
                 HorizontalDivider()

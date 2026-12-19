@@ -193,6 +193,7 @@ import com.fractanomics.crosstraining.ui.timer.SessionTimerBlockEntry
 import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
+import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaResolver
 import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.TimerService
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
@@ -2129,6 +2130,14 @@ fun SessionEditorBody(
     val isTimerActive by remember {
         derivedStateOf { timerSnapshot.phase != TimerPhase.IDLE }
     }
+    val lastRoutineDurationSeconds = remember(sessions, loadedRoutineId, editingSessionId) {
+        WorkoutFinishEtaResolver.resolveLastRoutineDurationSeconds(
+            sessions = sessions,
+            loadedRoutineId = loadedRoutineId,
+            excludeSessionId = editingSessionId
+        )
+    }
+    val activeTimingFlowForTimer = if (isActiveLogTab) viewModel.activeSessionTiming else null
 
     var showTimerSheet by remember { mutableStateOf(false) }
     var timerSheetAnchorIndex by remember { mutableIntStateOf(0) }
@@ -2816,7 +2825,9 @@ fun SessionEditorBody(
             defaultTransitionSeconds = defaultTransitionSeconds,
             onSaveDefaultTransitionSeconds = { viewModel.setDefaultTransitionSeconds(it) },
             onResetDefaultTransitionSeconds = { viewModel.resetDefaultTransitionSeconds() },
-            onStartService = requestNotificationPermissionAndStartService
+            onStartService = requestNotificationPermissionAndStartService,
+            lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+            activeSessionTimingFlow = activeTimingFlowForTimer
         )
     }
 
@@ -2989,7 +3000,9 @@ fun SessionEditorBody(
                     InSessionTimerBar(
                         timerEngine = timerEngine,
                         onExpand = { showTimerSheet = true },
-                        onStartService = requestNotificationPermissionAndStartService
+                        onStartService = requestNotificationPermissionAndStartService,
+                        lastRoutineDurationSeconds = lastRoutineDurationSeconds,
+                        activeSessionTimingFlow = activeTimingFlowForTimer
                     )
                 }
             }
