@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -119,7 +120,7 @@ fun ExerciseIllustrationHeroCard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(4f / 3f)
-            .clickable(onClick = onClick)
+            .clickable(onClickLabel = "Zoom", role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = "Expand illustration for ${exercise.name}"
             },
@@ -292,12 +293,8 @@ fun ExerciseIllustrationZoomDialog(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    if (scale > 1.05f) {
-                                        scale = 1f
-                                        offset = Offset.Zero
-                                    } else {
-                                        scale = 2.2f
-                                    }
+                                    // Toggle between Fit and the 2.5× preset so a preset chip stays highlighted.
+                                    applyZoom(if (scale > 1.05f) 1f else 2.5f)
                                 }
                             )
                         }
@@ -380,7 +377,7 @@ fun ExerciseIllustrationZoomDialog(
                         )
                     }
                     Text(
-                        text = "Pinch to zoom · Drag to pan · Double-tap to reset",
+                        text = "Pinch to zoom · Drag to pan · Double-tap to toggle zoom",
                         style = MaterialTheme.typography.labelSmall,
                         color = ZoomSecondaryText,
                         textAlign = TextAlign.Center

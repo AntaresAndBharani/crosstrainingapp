@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fractanomics.crosstraining.data.model.Exercise
@@ -225,7 +227,12 @@ fun ExerciseDetailSheet(
                                         shape = RoundedCornerShape(10.dp),
                                         color = cs.surfaceContainer,
                                         border = BorderStroke(1.dp, cs.outlineVariant),
-                                        modifier = Modifier.widthIn(min = 96.dp)
+                                        modifier = Modifier
+                                            .widthIn(min = 96.dp)
+                                            .semantics(mergeDescendants = true) {
+                                                contentDescription =
+                                                    "${rm.reps}RM ${rm.weight.trimmed()} ${exercise.unit}, ${rm.date.formatShort()}"
+                                            }
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
