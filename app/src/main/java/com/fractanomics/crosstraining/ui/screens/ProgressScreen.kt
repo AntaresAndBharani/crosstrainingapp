@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,14 +23,9 @@ import com.fractanomics.crosstraining.data.analytics.DayOverDayDelta
 import com.fractanomics.crosstraining.data.analytics.HorizonEstimationRow
 import com.fractanomics.crosstraining.data.analytics.HorizonRowState
 import com.fractanomics.crosstraining.data.analytics.MultiHorizonForecastState
-import com.fractanomics.crosstraining.data.analytics.PaceComparisonResult
 import com.fractanomics.crosstraining.data.analytics.ProgressiveAverageResult
 import com.fractanomics.crosstraining.data.analytics.RollingWeightHeroState
-import com.fractanomics.crosstraining.data.analytics.PaceTargetsState
-import com.fractanomics.crosstraining.data.analytics.TargetRowState
 import com.fractanomics.crosstraining.data.analytics.SameDayWeightTrioState
-import com.fractanomics.crosstraining.data.analytics.ColumnState
-import com.fractanomics.crosstraining.data.analytics.PaceTargetStatus
 import com.fractanomics.crosstraining.data.analytics.CorridorComplianceStatus
 import com.fractanomics.crosstraining.data.analytics.CycleMomentumState
 import com.fractanomics.crosstraining.data.analytics.DailyWeightPoint
@@ -175,7 +169,6 @@ import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
 import com.fractanomics.crosstraining.data.analytics.PaceForecast
 import com.fractanomics.crosstraining.data.analytics.PaceRateResult
 import com.fractanomics.crosstraining.data.analytics.RequiredPaceResult
-import com.fractanomics.crosstraining.data.analytics.PaceTrend
 import com.fractanomics.crosstraining.data.analytics.Timeframe
 import com.fractanomics.crosstraining.data.analytics.WeightAnalytics
 import com.fractanomics.crosstraining.data.model.CycleType
@@ -1381,24 +1374,6 @@ fun WeightProgressionCard(
     val pace14 = remember(weightEntries, cycle, today) {
         FatLossAnalytics.compute14DayPace(weightEntries, cycle, today)
     }
-    val pace21 = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.compute21DayPace(weightEntries, cycle, today)
-    }
-    val pace28 = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.compute28DayPace(weightEntries, cycle, today)
-    }
-    val paceComparison7d = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.computePaceComparisonVsLastWeek(weightEntries, cycle, 7, today)
-    }
-    val paceComparison14d = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.computePaceComparisonVsLastWeek(weightEntries, cycle, 14, today)
-    }
-    val paceComparison21d = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.computePaceComparisonVsLastWeek(weightEntries, cycle, 21, today)
-    }
-    val paceComparison28d = remember(weightEntries, cycle, today) {
-        FatLossAnalytics.computePaceComparisonVsLastWeek(weightEntries, cycle, 28, today)
-    }
     val forecast = remember(weightEntries, cycle, today, weightUnit) {
         FatLossAnalytics.computePaceForecast(weightEntries, cycle, today, weightUnit = weightUnit)
     }
@@ -1416,9 +1391,6 @@ fun WeightProgressionCard(
     }
     val requiredPace = remember(weightEntries, cycle, today, weightUnit) {
         FatLossAnalytics.computeRequiredPaceToEndDate(weightEntries, cycle, today, weightUnit)
-    }
-    val paceTargets = remember(weightEntries, cycle, today, weightUnit) {
-        FatLossAnalytics.compute7DayPaceTargets(weightEntries, cycle, today, weightUnit)
     }
     val rollingWeightHero = remember(weightEntries, cycle.startDate, today) {
         FatLossAnalytics.computeRollingWeightHero(weightEntries, cycle.startDate, today)
@@ -1440,22 +1412,15 @@ fun WeightProgressionCard(
         dropStreakDays = dropStreakDays,
         pace7 = pace7,
         pace14 = pace14,
-        paceComparison7d = paceComparison7d,
         forecast = forecast,
         onLogWeight = onLogWeight,
         modifier = modifier,
         referenceDate = today,
-        paceTargets = paceTargets,
         lastWeekEntry = lastWeekEntry,
         progressiveAverage = progressiveAverage,
-        paceComparison14d = paceComparison14d,
         rollingWeightHero = rollingWeightHero,
         sameDayTrio = sameDayTrio,
         requiredPace = requiredPace,
-        pace21 = pace21,
-        pace28 = pace28,
-        paceComparison21d = paceComparison21d,
-        paceComparison28d = paceComparison28d,
         multiHorizonForecast = multiHorizonForecast,
         cycleMomentumState = cycleMomentumState,
         onUpdateSubcycleType = onUpdateSubcycleType,
@@ -1476,10 +1441,6 @@ fun WeightProgressionCard(
 
 internal const val NO_DATA_PLACEHOLDER = "—"
 internal const val NO_DATA_CONTENT_DESCRIPTION = "No data"
-internal const val PACE_14_NULL_SUBTITLE = "Needs weigh-in 14+ days ago"
-internal const val PACE_21_NULL_SUBTITLE = "Needs weigh-in 21+ days ago"
-internal const val PACE_28_NULL_SUBTITLE = "Needs weigh-in 28+ days ago"
-internal const val PACE_14_MATURE_SUBTITLE = "Smoothed trend"
 internal const val GOAL_ARRIVAL_ESTIMATIONS_HEADER = "GOAL ARRIVAL ESTIMATIONS"
 internal const val CURRENT_GOAL_AND_TARGET_HEADER = "Current Goal & Target"
 internal const val WEIGHTED_AVERAGE_ROW_TITLE = "Weighted Average"
@@ -1603,61 +1564,6 @@ internal fun formatWeeklyDelta(deltaKg: Double?, weightUnit: String): String {
     }
 }
 
-internal fun paceTrendIcon(trend: PaceTrend?): String? = when (trend) {
-    PaceTrend.LOSS -> "▼ "
-    PaceTrend.GAIN -> "▲ "
-    PaceTrend.NEUTRAL -> "— "
-    null -> null
-}
-
-internal fun resolvePaceChipValue(
-    pace: PaceRateResult?,
-    weightUnit: String,
-    useTwoDecimals: Boolean = false
-): String {
-    return if (pace != null) {
-        val icon = paceTrendIcon(pace.trend) ?: ""
-        val formatted = if (useTwoDecimals) pace.formatDisplay2(weightUnit) else pace.formatDisplay(weightUnit)
-        "$icon$formatted"
-    } else {
-        NO_DATA_PLACEHOLDER
-    }
-}
-
-internal fun resolvePaceChipContentDescription(pace: PaceRateResult?): String? {
-    return if (pace == null) NO_DATA_CONTENT_DESCRIPTION else null
-}
-
-internal fun resolvePace14Subtitle(
-    pace14: PaceRateResult?,
-    comparison: PaceComparisonResult? = null,
-    weightUnit: String = "kg",
-    referenceDate: LocalDate = LocalDate.now(),
-    useTwoDecimals: Boolean = false
-): String {
-    return FatLossAnalytics.format14DayPaceSubtitle(comparison, pace14, weightUnit, referenceDate, useTwoDecimals)
-}
-
-internal fun resolvePace21Subtitle(
-    pace21: PaceRateResult?,
-    comparison: PaceComparisonResult? = null,
-    weightUnit: String = "kg",
-    referenceDate: LocalDate = LocalDate.now(),
-    useTwoDecimals: Boolean = false
-): String {
-    return FatLossAnalytics.format21DayPaceSubtitle(comparison, pace21, weightUnit, referenceDate, useTwoDecimals)
-}
-
-internal fun resolvePace28Subtitle(
-    pace28: PaceRateResult?,
-    comparison: PaceComparisonResult? = null,
-    weightUnit: String = "kg",
-    referenceDate: LocalDate = LocalDate.now(),
-    useTwoDecimals: Boolean = false
-): String {
-    return FatLossAnalytics.format28DayPaceSubtitle(comparison, pace28, weightUnit, referenceDate, useTwoDecimals)
-}
-
 internal fun resolveHorizonRowLeftLabel(row: HorizonEstimationRow): String =
     row.formatLeftLabel()
 
@@ -1690,386 +1596,6 @@ internal fun resolveHorizonRowContentDescription(row: HorizonEstimationRow): Str
     } else {
         "${row.windowDays}-day horizon ($left): $right"
     }
-}
-
-internal const val PACE_AND_LINEAR_TARGETS_HEADER = "PACE & LINEAR TARGETS"
-internal const val TARGET_ROW_7D_AVG_HEADER = "7D ROLLING AVERAGE"
-internal const val TARGET_ROW_14D_AVG_HEADER = "14D ROLLING AVERAGE"
-internal const val TARGET_ROW_21D_AVG_HEADER = "21D ROLLING AVERAGE"
-internal const val TARGET_ROW_28D_AVG_HEADER = "28D ROLLING AVERAGE"
-
-private fun formatTargetWeight(value: Double, useTwoDecimals: Boolean): String =
-    if (useTwoDecimals) String.format(Locale.US, "%.2f", value) else value.trimmed()
-
-internal fun resolvePaceTargetsContainerStateText(state: PaceTargetsState): String? = when (state) {
-    is PaceTargetsState.Unavailable -> "Pace & Linear Targets Unavailable: Set cycle goal weight and end date"
-    is PaceTargetsState.Stalled -> "Pace Stalled: Surplus/maintenance pace detected"
-    is PaceTargetsState.GoalReached -> "Goal reached! 🎉"
-    is PaceTargetsState.CycleEnded -> "Cycle ended"
-    is PaceTargetsState.Available -> null
-}
-
-internal fun resolveLinearTodayValue(column: ColumnState): String = when (column) {
-    is ColumnState.Value -> "${formatTargetWeight(column.targetWeightDisplay, true)} ${column.unitLabel}"
-    is ColumnState.AlreadyBelowTarget -> "${formatTargetWeight(column.targetWeightDisplay, true)} ${column.unitLabel}"
-    is ColumnState.NeedsLog,
-    is ColumnState.NeedsTodayLog,
-    is ColumnState.InsufficientHistory -> NO_DATA_PLACEHOLDER
-}
-
-internal fun resolveLinearTodaySubtitle(column: ColumnState): String? =
-    (column as? ColumnState.Value)?.let { resolveExpectedTodaySubtitle(it.copy(useTwoDecimals = true)) }
-
-internal fun resolveExpectedTodayValue(column: ColumnState): String = when (column) {
-    is ColumnState.Value -> "${formatTargetWeight(column.targetWeightDisplay, column.useTwoDecimals)} ${column.unitLabel}"
-    is ColumnState.AlreadyBelowTarget -> "${column.targetWeightDisplay.trimmed()} ${column.unitLabel}"
-    is ColumnState.NeedsLog,
-    is ColumnState.NeedsTodayLog,
-    is ColumnState.InsufficientHistory -> NO_DATA_PLACEHOLDER
-}
-
-internal fun resolveExpectedTodaySubtitle(column: ColumnState, windowDays: Int = 7): String? = when (column) {
-    is ColumnState.InsufficientHistory -> "Needs $windowDays days history"
-    is ColumnState.NeedsLog -> "Needs log from ${column.requiredDate.formatShort()}"
-    is ColumnState.NeedsTodayLog -> "Needs today's log"
-    is ColumnState.AlreadyBelowTarget -> null
-    is ColumnState.Value -> {
-        if (column.deltaDisplay == null || column.status == null) null
-        else {
-            val formattedDelta = formatTargetWeight(kotlin.math.abs(column.deltaDisplay), column.useTwoDecimals)
-            when (column.status) {
-                PaceTargetStatus.ON_PACE -> "On pace"
-                PaceTargetStatus.AHEAD -> "-$formattedDelta ${column.unitLabel} ahead"
-                PaceTargetStatus.OFF_PACE -> "+$formattedDelta ${column.unitLabel} off pace"
-            }
-        }
-    }
-}
-
-private fun resolveSpokenUnit(unitLabel: String): String =
-    if (unitLabel.equals("kg", ignoreCase = true)) "kilograms" else "lbs"
-
-internal fun resolveExpectedTodayContentDescription(column: ColumnState, windowDays: Int = 7): String = when (column) {
-    is ColumnState.InsufficientHistory -> "Expected Today: Needs $windowDays days history"
-    is ColumnState.NeedsLog -> "Expected Today: Needs log from ${column.requiredDate.formatShort()}"
-    is ColumnState.NeedsTodayLog -> "Expected Today: Needs today's log"
-    is ColumnState.AlreadyBelowTarget -> {
-        val base = "Expected Today: ${column.targetWeightDisplay.trimmed()} ${column.unitLabel}"
-        if (column.baselineWeightDisplay != null) {
-            val spokenUnit = resolveSpokenUnit(column.unitLabel)
-            "$base, Last week, same day: ${column.baselineWeightDisplay.trimmed()} $spokenUnit"
-        } else {
-            base
-        }
-    }
-    is ColumnState.Value -> {
-        val sub = resolveExpectedTodaySubtitle(column, windowDays)
-        val valStr = formatTargetWeight(column.targetWeightDisplay, column.useTwoDecimals)
-        val base = if (sub != null) "Expected Today: $valStr ${column.unitLabel}, $sub"
-        else "Expected Today: $valStr ${column.unitLabel}"
-        if (column.baselineWeightDisplay != null) {
-            val spokenUnit = resolveSpokenUnit(column.unitLabel)
-            val baseStr = formatTargetWeight(column.baselineWeightDisplay, column.useTwoDecimals)
-            "$base, Last week, same day: $baseStr $spokenUnit"
-        } else {
-            base
-        }
-    }
-}
-
-internal fun resolveTargetTomorrowValue(column: ColumnState): String = when (column) {
-    is ColumnState.Value -> "${formatTargetWeight(column.targetWeightDisplay, column.useTwoDecimals)} ${column.unitLabel}"
-    is ColumnState.AlreadyBelowTarget -> "${column.targetWeightDisplay.trimmed()} ${column.unitLabel}"
-    is ColumnState.NeedsLog,
-    is ColumnState.NeedsTodayLog,
-    is ColumnState.InsufficientHistory -> NO_DATA_PLACEHOLDER
-}
-
-internal fun resolveTargetTomorrowSubtitle(column: ColumnState, windowDays: Int = 7): String? = when (column) {
-    is ColumnState.InsufficientHistory -> "Needs $windowDays days history"
-    is ColumnState.NeedsLog -> "Needs log from ${column.requiredDate.formatShort()}"
-    is ColumnState.NeedsTodayLog -> "Needs today's log"
-    is ColumnState.AlreadyBelowTarget ->
-        "Already below target (-${kotlin.math.abs(column.marginDisplay).trimmed()} ${column.unitLabel})"
-    is ColumnState.Value -> {
-        if (column.deltaDisplay == null) null
-        else if (column.isDailyStep) "-${formatTargetWeight(kotlin.math.abs(column.deltaDisplay), true)} ${column.unitLabel}/day"
-        else "-${formatTargetWeight(kotlin.math.abs(column.deltaDisplay), column.useTwoDecimals)} ${column.unitLabel} overnight"
-    }
-}
-
-internal fun resolveTargetTomorrowContentDescription(column: ColumnState, windowDays: Int = 7): String = when (column) {
-    is ColumnState.InsufficientHistory -> "Target Tomorrow: Needs $windowDays days history"
-    is ColumnState.NeedsLog -> "Target Tomorrow: Needs log from ${column.requiredDate.formatShort()}"
-    is ColumnState.NeedsTodayLog -> "Target Tomorrow: Needs today's log"
-    is ColumnState.AlreadyBelowTarget -> {
-        val sub = resolveTargetTomorrowSubtitle(column, windowDays)
-        val base = "Target Tomorrow: ${column.targetWeightDisplay.trimmed()} ${column.unitLabel}, $sub"
-        if (column.baselineWeightDisplay != null) {
-            val spokenUnit = resolveSpokenUnit(column.unitLabel)
-            "$base, Last week, same day as tomorrow: ${column.baselineWeightDisplay.trimmed()} $spokenUnit"
-        } else {
-            base
-        }
-    }
-    is ColumnState.Value -> {
-        val sub = resolveTargetTomorrowSubtitle(column, windowDays)
-        val valStr = formatTargetWeight(column.targetWeightDisplay, column.useTwoDecimals)
-        val base = if (sub != null) "Target Tomorrow: $valStr ${column.unitLabel}, $sub"
-        else "Target Tomorrow: $valStr ${column.unitLabel}"
-        if (column.baselineWeightDisplay != null) {
-            val spokenUnit = resolveSpokenUnit(column.unitLabel)
-            val baseStr = formatTargetWeight(column.baselineWeightDisplay, column.useTwoDecimals)
-            "$base, Last week, same day as tomorrow: $baseStr $spokenUnit"
-        } else {
-            base
-        }
-    }
-}
-
-internal fun resolveTargetCellContentDescription(
-    rowLabel: String,
-    columnLabel: String,
-    valueText: String,
-    subtitleText: String?
-): String = if (subtitleText != null) {
-    "$rowLabel $columnLabel: $valueText, $subtitleText"
-} else {
-    "$rowLabel $columnLabel: $valueText"
-}
-
-internal fun resolveColumnBaselineText(column: ColumnState): String? = when (column) {
-    is ColumnState.Value -> column.baselineWeightDisplay?.let {
-        "Last week: ${formatTargetWeight(it, column.useTwoDecimals)} ${column.unitLabel}"
-    }
-    is ColumnState.AlreadyBelowTarget -> column.baselineWeightDisplay?.let { "Last week: ${it.trimmed()} ${column.unitLabel}" }
-    is ColumnState.NeedsLog,
-    is ColumnState.NeedsTodayLog,
-    is ColumnState.InsufficientHistory -> null
-}
-
-@Composable
-fun TheoreticalPaceTargetsBox(
-    paceTargets: PaceTargetsState,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest
-    ) {
-        when (paceTargets) {
-            is PaceTargetsState.Unavailable,
-            is PaceTargetsState.Stalled,
-            is PaceTargetsState.GoalReached,
-            is PaceTargetsState.CycleEnded -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = resolvePaceTargetsContainerStateText(paceTargets) ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            is PaceTargetsState.Available -> {
-                val fontScale = LocalDensity.current.fontScale
-                val targetTextStyle = if (fontScale >= 1.25f) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall
-                val subtitleTextStyle = if (fontScale >= 1.25f) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = PACE_AND_LINEAR_TARGETS_HEADER,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    paceTargets.rows.forEachIndexed { index, rowState ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                        }
-                        TargetRowSection(
-                            rowTitle = rowState.rowHeader,
-                            rowState = rowState,
-                            targetTextStyle = targetTextStyle,
-                            subtitleTextStyle = subtitleTextStyle
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TargetRowSection(
-    rowTitle: String,
-    rowState: TargetRowState,
-    targetTextStyle: TextStyle,
-    subtitleTextStyle: TextStyle
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = rowTitle,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            // 1. Column: Linear Today
-            val linearValue = resolveLinearTodayValue(rowState.linearToday)
-            val linearSub = resolveLinearTodaySubtitle(rowState.linearToday)
-            val linearDesc = resolveTargetCellContentDescription(rowTitle, "Linear Today", linearValue, linearSub)
-            TargetCellColumn(
-                label = "Linear Today",
-                valueText = linearValue,
-                subtitleText = linearSub,
-                subtitleColor = paceStatusSubtitleColor(rowState.linearToday),
-                contentDesc = linearDesc,
-                targetTextStyle = targetTextStyle,
-                subtitleTextStyle = subtitleTextStyle
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
-
-            // 2. Column: Expected Today
-            val expectedValue = resolveExpectedTodayValue(rowState.expectedToday)
-            val expectedSub = resolveExpectedTodaySubtitle(rowState.expectedToday, rowState.windowDays)
-            val expectedDesc = resolveTargetCellContentDescription(rowTitle, "Expected Today", expectedValue, expectedSub)
-            TargetCellColumn(
-                label = "Expected Today",
-                valueText = expectedValue,
-                subtitleText = expectedSub,
-                subtitleColor = paceStatusSubtitleColor(rowState.expectedToday),
-                contentDesc = expectedDesc,
-                targetTextStyle = targetTextStyle,
-                subtitleTextStyle = subtitleTextStyle
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
-
-            // 3. Column: Target Tomorrow
-            val tomorrowValue = resolveTargetTomorrowValue(rowState.targetTomorrow)
-            val tomorrowSub = resolveTargetTomorrowSubtitle(rowState.targetTomorrow, rowState.windowDays)
-            val tomorrowDesc = resolveTargetCellContentDescription(rowTitle, "Target Tomorrow", tomorrowValue, tomorrowSub)
-            val tomorrowSubColor = if (rowState.targetTomorrow is ColumnState.AlreadyBelowTarget) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            TargetCellColumn(
-                label = "Target Tomorrow",
-                valueText = tomorrowValue,
-                subtitleText = tomorrowSub,
-                subtitleColor = tomorrowSubColor,
-                contentDesc = tomorrowDesc,
-                targetTextStyle = targetTextStyle,
-                subtitleTextStyle = subtitleTextStyle
-            )
-        }
-    }
-}
-
-@Composable
-private fun paceStatusSubtitleColor(column: ColumnState): Color = when ((column as? ColumnState.Value)?.status) {
-    PaceTargetStatus.AHEAD -> MaterialTheme.colorScheme.primary
-    PaceTargetStatus.OFF_PACE -> MaterialTheme.colorScheme.tertiary
-    PaceTargetStatus.ON_PACE, null -> MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-@Composable
-private fun RowScope.TargetCellColumn(
-    label: String,
-    valueText: String,
-    subtitleText: String?,
-    subtitleColor: Color,
-    contentDesc: String,
-    targetTextStyle: TextStyle,
-    subtitleTextStyle: TextStyle
-) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .semantics(mergeDescendants = true) {
-                contentDescription = contentDesc
-            },
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = valueText,
-            style = targetTextStyle,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (subtitleText != null) {
-            Text(
-                text = subtitleText,
-                style = subtitleTextStyle,
-                color = subtitleColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-internal data class PaceTrendStyle(val icon: String?, val color: Color)
-
-@Composable
-internal fun paceTrendStyle(trend: PaceTrend?): PaceTrendStyle = when (trend) {
-    PaceTrend.LOSS -> PaceTrendStyle(paceTrendIcon(trend), MaterialTheme.colorScheme.tertiary)
-    PaceTrend.GAIN -> PaceTrendStyle(paceTrendIcon(trend), MaterialTheme.colorScheme.error)
-    PaceTrend.NEUTRAL -> PaceTrendStyle(paceTrendIcon(trend), MaterialTheme.colorScheme.onSurfaceVariant)
-    null -> PaceTrendStyle(null, MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 internal fun resolveSameDayWeightDisplay(weightKg: Double?, weightUnit: String): String {
@@ -2234,15 +1760,12 @@ fun WeightProgressionHeroCard(
     dropStreakDays: Int,
     pace7: PaceRateResult?,
     pace14: PaceRateResult?,
-    paceComparison7d: PaceComparisonResult?,
     forecast: PaceForecast?,
     onLogWeight: () -> Unit,
     modifier: Modifier = Modifier,
     referenceDate: LocalDate = LocalDate.now(),
-    paceTargets: PaceTargetsState? = null,
     lastWeekEntry: WeightEntry? = null,
     progressiveAverage: ProgressiveAverageResult? = null,
-    paceComparison14d: PaceComparisonResult? = null,
     rollingWeightHero: RollingWeightHeroState? = null,
     today7dAvgKg: Double? = null,
     lastWeek7dAvgKg: Double? = null,
@@ -2254,10 +1777,6 @@ fun WeightProgressionHeroCard(
     requiredPace: RequiredPaceResult? = null,
     cycleMomentumState: CycleMomentumState? = null,
     onUpdateSubcycleType: (WeightSubcycleType) -> Unit = {},
-    pace21: PaceRateResult? = null,
-    pace28: PaceRateResult? = null,
-    paceComparison21d: PaceComparisonResult? = null,
-    paceComparison28d: PaceComparisonResult? = null,
     multiHorizonForecast: MultiHorizonForecastState? = null,
     globalDefaultWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
     onUpdateCycleHorizonWeights: (WeeklyBodyWeightWeights?) -> Unit = {},
@@ -2554,7 +2073,7 @@ fun WeightProgressionHeroCard(
                 }
             }
 
-            // 3. Goal Arrival Estimations / Forecast Banner (placed after Daily Weigh-In and before Pace & Linear Targets)
+            // 3. Goal Arrival Estimations / Forecast Banner
             if (cycleMomentumState is CycleMomentumState.Active || multiHorizonForecast != null || forecast != null) {
                 ForecastBanner(
                     forecast = forecast,
@@ -2570,99 +2089,6 @@ fun WeightProgressionHeroCard(
                     onSetGlobalDefaultHorizonWeights = onSetGlobalDefaultHorizonWeights,
                     previewMomentumForWeights = previewMomentumForWeights
                 )
-            }
-
-            // 7-Day Pace Targets Container
-            if (paceTargets != null) {
-                TheoreticalPaceTargetsBox(paceTargets = paceTargets)
-            }
-
-            // 4. Bottom Pace Metrics Split (2x2 Grid: 7D, 14D, 21D, 28D)
-            val fontScale = LocalDensity.current.fontScale
-            val paceTextStyle = if (fontScale >= 1.25f) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PaceMetricCard(
-                        title = "7-Day Pace",
-                        pace = pace7,
-                        subtitle = FatLossAnalytics.format7DayPaceSubtitle(
-                            comparison = paceComparison7d,
-                            weightUnit = weightUnit,
-                            referenceDate = referenceDate,
-                            useTwoDecimals = true
-                        ),
-                        weightUnit = weightUnit,
-                        paceTextStyle = paceTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    PaceMetricCard(
-                        title = "14-Day Pace",
-                        pace = pace14,
-                        subtitle = resolvePace14Subtitle(
-                            pace14 = pace14,
-                            comparison = paceComparison14d,
-                            weightUnit = weightUnit,
-                            referenceDate = referenceDate,
-                            useTwoDecimals = true
-                        ),
-                        weightUnit = weightUnit,
-                        paceTextStyle = paceTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PaceMetricCard(
-                        title = "21-Day Pace",
-                        pace = pace21,
-                        subtitle = resolvePace21Subtitle(
-                            pace21 = pace21,
-                            comparison = paceComparison21d,
-                            weightUnit = weightUnit,
-                            referenceDate = referenceDate,
-                            useTwoDecimals = true
-                        ),
-                        weightUnit = weightUnit,
-                        paceTextStyle = paceTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    PaceMetricCard(
-                        title = "28-Day Pace",
-                        pace = pace28,
-                        subtitle = resolvePace28Subtitle(
-                            pace28 = pace28,
-                            comparison = paceComparison28d,
-                            weightUnit = weightUnit,
-                            referenceDate = referenceDate,
-                            useTwoDecimals = true
-                        ),
-                        weightUnit = weightUnit,
-                        paceTextStyle = paceTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                }
             }
 
             Row(
@@ -2683,63 +2109,6 @@ fun WeightProgressionHeroCard(
     }
 }
 
-@Composable
-private fun PaceMetricCard(
-    title: String,
-    pace: PaceRateResult?,
-    subtitle: String,
-    weightUnit: String,
-    paceTextStyle: TextStyle,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            val style = paceTrendStyle(pace?.trend)
-            val paceText = resolvePaceChipValue(pace, weightUnit, useTwoDecimals = true)
-            val paceColor = if (pace != null) style.color else MaterialTheme.colorScheme.onSurfaceVariant
-            val paceModifier = if (pace == null) {
-                Modifier.semantics { contentDescription = NO_DATA_CONTENT_DESCRIPTION }
-            } else {
-                Modifier
-            }
-            Text(
-                text = paceText,
-                modifier = paceModifier,
-                style = paceTextStyle,
-                fontWeight = FontWeight.Bold,
-                color = paceColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
 internal fun resolveForecastPaceSubtitle(
     forecast: PaceForecast,
     pace14: PaceRateResult? = null,
@@ -2751,7 +2120,7 @@ internal fun resolveForecastPaceSubtitle(
     }
 
     // A projection names the tier it was computed from; Stalled carries no metadata, so it falls back to
-    // the displayed pace chips (same tier order and evaluation date as computePaceForecast).
+    // the 14-day / 7-day pace rates (same tier order and evaluation date as computePaceForecast).
     val (windowDays, rateKgPerWeek) = when {
         forecast is PaceForecast.Projected && forecast.paceWindowDays != null && forecast.paceRateKgPerWeek != null ->
             Pair(forecast.paceWindowDays, forecast.paceRateKgPerWeek)
