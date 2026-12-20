@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.fractanomics.crosstraining.data.analytics.DayOverDayDelta
 import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
-import com.fractanomics.crosstraining.data.analytics.PaceComparisonResult
 import com.fractanomics.crosstraining.data.analytics.PaceForecast
 import com.fractanomics.crosstraining.data.analytics.PaceRateResult
 import com.fractanomics.crosstraining.data.analytics.PaceTrend
@@ -126,15 +125,15 @@ class WeightProgressionCardComposeTest {
 
         // Then the weight progression card is not rendered
         composeTestRule.onNodeWithText("Weight Progression (Strength Mesocycle)").assertDoesNotExist()
-        composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
-        composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("ROLLING AVERAGES").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Log weigh-in").assertDoesNotExist()
     }
 
     // =========================================================================
     // Scenario (h): Imperial unit localization
     // Given user settings with weightUnit == "lbs"
     // When viewing the weight progression card
-    // Then start weight, current weight, target weight, and pace chips are converted via kgToLbs and labelled in lbs / lbs/wk
+    // Then start weight, current weight, target weight, and retained forecast are converted via kgToLbs and labelled in lbs
     // =========================================================================
     @Test
     fun scenarioH_imperialUnitLocalization_convertsWeightsAndPaceToLbs() {
@@ -171,9 +170,10 @@ class WeightProgressionCardComposeTest {
         composeTestRule.onNodeWithText(expectedCurrentLbs).assertIsDisplayed()
         composeTestRule.onNodeWithText(expectedGoalLbs, substring = true).assertIsDisplayed()
 
-        // And pace chips are formatted with lbs/wk
-        composeTestRule.onNodeWithText("7-Day Pace").assertIsDisplayed()
-        composeTestRule.onNodeWithText("14-Day Pace").assertIsDisplayed()
+        // And removed pace cards / Pace & Linear Targets are not displayed
+        composeTestRule.onNodeWithText("PACE & LINEAR TARGETS").assertDoesNotExist()
+        composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
         composeTestRule.onNodeWithText("lbs/wk", substring = true).assertIsDisplayed()
     }
 
@@ -216,8 +216,10 @@ class WeightProgressionCardComposeTest {
         composeTestRule.onNodeWithText("7D AVG").assertIsDisplayed()
         composeTestRule.onNodeWithText("TODAY").assertIsDisplayed()
         composeTestRule.onNodeWithText("GOAL", substring = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("7-Day Pace").assertIsDisplayed()
-        composeTestRule.onNodeWithText("14-Day Pace").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Log weigh-in").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PACE & LINEAR TARGETS").assertDoesNotExist()
+        composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
     }
 
     // =========================================================================
@@ -250,243 +252,15 @@ class WeightProgressionCardComposeTest {
     // =========================================================================
     // Scenario 1: No-Truncation Gate for Half-Width Pace Cards (Parameterised Subtitle Gate)
     // =========================================================================
-    @Test
-    fun scenario1_noTruncationGateForHalfWidthPaceCards_parameterisedSubtitleGate() {
-        val referenceDate = LocalDate.of(2026, 10, 7)
-        val staleLatestDate = LocalDate.of(2026, 10, 5)
-        val priorDate = LocalDate.of(2026, 10, 4)
-
-        val dayOverDayDelta = DayOverDayDelta(
-            deltaKg = -0.3,
-            priorDate = priorDate,
-            currentDate = staleLatestDate,
-            isConsecutive = true
-        )
-        val pace7 = PaceRateResult(
-            rateKgPerWeek = -0.816, // -1.8 lbs/wk
-            anchorWeightKg = 77.5,
-            anchorDate = staleLatestDate.minusDays(7),
-            currentWeightKg = 76.7,
-            currentDate = staleLatestDate,
-            elapsedDays = 7L,
-            trend = PaceTrend.LOSS
-        )
-        val pace14: PaceRateResult? = null
-
-        // Parameterised subtitle variants:
-        // 1. Percentage decelerating loss: "12% slower loss vs yesterday"
-        val comp1 = PaceComparisonResult(
-            currentRateKgPerWeek = -0.80,
-            priorRateKgPerWeek = -0.91,
-            deltaRateKgPerWeek = 0.11,
-            percentChange = -12.08,
-            isAcceleratingDeficit = false,
-            priorDate = referenceDate.minusDays(1),
-            isConsecutive = true
-        )
-        // 2. Non-consecutive date percentage accelerating loss: "33% faster loss vs 5 Oct"
-        val comp2 = PaceComparisonResult(
-            currentRateKgPerWeek = -0.80,
-            priorRateKgPerWeek = -0.60,
-            deltaRateKgPerWeek = -0.20,
-            percentChange = 33.33,
-            isAcceleratingDeficit = true,
-            priorDate = LocalDate.of(2026, 10, 5),
-            isConsecutive = true
-        )
-        // 3. Imperial delta rate fallback: "-1.1 lbs/wk vs yesterday"
-        val comp3 = PaceComparisonResult(
-            currentRateKgPerWeek = -0.80,
-            priorRateKgPerWeek = -0.30,
-            deltaRateKgPerWeek = -0.50,
-            percentChange = null,
-            isAcceleratingDeficit = true,
-            priorDate = referenceDate.minusDays(1),
-            isConsecutive = true
-        )
-
-        val variants = listOf(
-            comp1 to "12% slower loss vs yesterday",
-            comp2 to "33% faster loss vs 5 Oct",
-            comp3 to "-1.10 lbs/wk vs yesterday"
-        )
-
-        for ((comp, expectedSubtitle) in variants) {
-            composeTestRule.setContent {
-                CompositionLocalProvider(
-                    LocalDensity provides Density(density = 1f, fontScale = 1.3f)
-                ) {
-                    Box(modifier = Modifier.width(360.dp)) {
-                        WeightProgressionHeroCard(
-                            title = "Weight Progression (Cut)",
-                            startWeightKg = 77.8,
-                            startDateFormatted = "28 Sep",
-                            currentWeightKg = 76.7,
-                            currentDate = staleLatestDate,
-                            goalWeightKg = 70.0,
-                            weightUnit = "lbs",
-                            dayOverDayDelta = dayOverDayDelta,
-                            dropStreakDays = 3,
-                            pace7 = pace7,
-                            pace14 = pace14,
-                            paceComparison7d = comp,
-                            forecast = null,
-                            onLogWeight = {},
-                            referenceDate = referenceDate
-                        )
-                    }
-                }
-            }
-
-            // Verify START metric label ("START 171.5 lbs") and date subtext ("(28 Sep)")
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("START 171.5 lbs"))
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("(28 Sep)"))
-
-            // Verify GOAL metric label ("GOAL 154.3 lbs") and remaining subtext ("(-14.8 lbs left)")
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("GOAL 154.3 lbs"))
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("(-14.8 lbs left)"))
-
-            // Verify streak pill ("📉 3-day streak")
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("📉 3-day streak"))
-
-            // Verify 7-day pace value ("▼ -1.80 lbs/wk")
-            assertSingleLineNoOverflow(composeTestRule.onNodeWithText("▼ -1.80 lbs/wk"))
-
-            // Verify 7-day pace subtitle reports lineCount <= 2 and !hasVisualOverflow
-            assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText(expectedSubtitle))
-
-            // Verify 14-day, 21-day, and 28-day null pace values report lineCount == 1 and !hasVisualOverflow displaying "—"
-            val noDataDescriptions = composeTestRule.onAllNodesWithContentDescription("No data")
-            noDataDescriptions.assertCountEquals(3)
-
-            // Verify 14-day, 21-day, and 28-day pace subtitles report lineCount <= 2 and !hasVisualOverflow
-            assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 14+ days ago"))
-            assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 21+ days ago"))
-            assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 28+ days ago"))
-        }
-    }
-
     // =========================================================================
     // Scenario 1b: Dual-Null Cold-Start Gate
     // =========================================================================
-    @Test
-    fun scenario1b_dualNullColdStartGate() {
-        val referenceDate = LocalDate.of(2026, 10, 7)
-        val currentDate = LocalDate.of(2026, 10, 7)
-
-        composeTestRule.setContent {
-            CompositionLocalProvider(
-                LocalDensity provides Density(density = 1f, fontScale = 1.3f)
-            ) {
-                Box(modifier = Modifier.width(360.dp)) {
-                    WeightProgressionHeroCard(
-                        title = "Weight Progression (Cut)",
-                        startWeightKg = 77.8,
-                        startDateFormatted = "5 Oct",
-                        currentWeightKg = 77.5,
-                        currentDate = currentDate,
-                        goalWeightKg = 70.0,
-                        weightUnit = "lbs",
-                        dayOverDayDelta = null,
-                        dropStreakDays = 0,
-                        pace7 = null,
-                        pace14 = null,
-                        paceComparison7d = null,
-                        forecast = null,
-                        onLogWeight = {},
-                        referenceDate = referenceDate
-                    )
-                }
-            }
-        }
-
-        // All 4 pace cards (7D, 14D, 21D, 28D) display "—" with contentDescription = "No data"
-        val noDataDescriptions = composeTestRule.onAllNodesWithContentDescription("No data")
-        noDataDescriptions.assertCountEquals(4)
-
-        // Subtitles display with lineCount <= 2 and !hasVisualOverflow
-        assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Baseline 7d pace"))
-        assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 14+ days ago"))
-        assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 21+ days ago"))
-        assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 28+ days ago"))
-    }
-
     // =========================================================================
     // Scenario 7: 7-Day Pace Trend Direction & Color (Loss / Tertiary)
     // =========================================================================
-    @Test
-    fun scenario7_paceTrendLoss_rendersTertiaryAndDownIcon() {
-        val pace7 = PaceRateResult(
-            rateKgPerWeek = -0.8,
-            anchorWeightKg = 80.0,
-            anchorDate = LocalDate.of(2026, 9, 30),
-            currentWeightKg = 79.2,
-            currentDate = LocalDate.of(2026, 10, 7),
-            elapsedDays = 7L,
-            trend = PaceTrend.LOSS
-        )
-
-        composeTestRule.setContent {
-            WeightProgressionHeroCard(
-                title = "Weight Progression (Cut)",
-                startWeightKg = 80.0,
-                startDateFormatted = "1 Oct",
-                currentWeightKg = 79.2,
-                currentDate = LocalDate.of(2026, 10, 7),
-                goalWeightKg = 75.0,
-                weightUnit = "kg",
-                dayOverDayDelta = null,
-                dropStreakDays = 0,
-                pace7 = pace7,
-                pace14 = null,
-                paceComparison7d = null,
-                forecast = null,
-                onLogWeight = {}
-            )
-        }
-
-        // 7-day pace text starts with "▼ " at 2-decimal precision
-        composeTestRule.onNodeWithText("▼ -0.80 kg/wk").assertIsDisplayed()
-    }
-
     // =========================================================================
     // Scenario 11: 7-Day Pace Trend Direction & Color (Gain / Error)
     // =========================================================================
-    @Test
-    fun scenario11_paceTrendGain_rendersErrorAndUpIcon() {
-        val pace7 = PaceRateResult(
-            rateKgPerWeek = 0.8,
-            anchorWeightKg = 78.0,
-            anchorDate = LocalDate.of(2026, 9, 30),
-            currentWeightKg = 78.8,
-            currentDate = LocalDate.of(2026, 10, 7),
-            elapsedDays = 7L,
-            trend = PaceTrend.GAIN
-        )
-
-        composeTestRule.setContent {
-            WeightProgressionHeroCard(
-                title = "Weight Progression (Cut)",
-                startWeightKg = 78.0,
-                startDateFormatted = "1 Oct",
-                currentWeightKg = 78.8,
-                currentDate = LocalDate.of(2026, 10, 7),
-                goalWeightKg = 75.0,
-                weightUnit = "kg",
-                dayOverDayDelta = null,
-                dropStreakDays = 0,
-                pace7 = pace7,
-                pace14 = null,
-                paceComparison7d = null,
-                forecast = null,
-                onLogWeight = {}
-            )
-        }
-
-        // 7-day pace text starts with "▲ " at 2-decimal precision
-        composeTestRule.onNodeWithText("▲ +0.80 kg/wk").assertIsDisplayed()
-    }
-
     // =========================================================================
     // Scenario 16: Null Goal Weight Graceful Degradation
     // =========================================================================
@@ -505,7 +279,6 @@ class WeightProgressionCardComposeTest {
                 dropStreakDays = 0,
                 pace7 = null,
                 pace14 = null,
-                paceComparison7d = null,
                 forecast = null,
                 onLogWeight = {}
             )
@@ -576,7 +349,6 @@ class WeightProgressionCardComposeTest {
                 dropStreakDays = 0,
                 pace7 = null,
                 pace14 = null,
-                paceComparison7d = null,
                 forecast = null,
                 onLogWeight = {},
                 referenceDate = referenceDate
@@ -630,7 +402,6 @@ class WeightProgressionCardComposeTest {
                         dropStreakDays = 2,
                         pace7 = null,
                         pace14 = null,
-                        paceComparison7d = null,
                         forecast = null,
                         onLogWeight = {},
                         referenceDate = referenceDate,
@@ -692,7 +463,6 @@ class WeightProgressionCardComposeTest {
                         dropStreakDays = 0,
                         pace7 = null,
                         pace14 = null,
-                        paceComparison7d = null,
                         forecast = forecast,
                         onLogWeight = {},
                         referenceDate = referenceDate,
@@ -718,53 +488,6 @@ class WeightProgressionCardComposeTest {
     // =========================================================================
     // Scenario 17: Pace & Linear Targets 3x4 Multi-Window Container (Feature 004 & 007)
     // =========================================================================
-    @Test
-    fun scenario17_paceAndLinearTargets3x4ContainerRendersAt360dpFontScale13() {
-        val cycleStart = LocalDate.of(2026, 9, 28)
-        val referenceDate = LocalDate.of(2026, 10, 22)
-        val cycleEnd = LocalDate.of(2026, 11, 30)
-        val cycle = Cycle(
-            id = 4017L,
-            name = "Recomp",
-            startDate = cycleStart,
-            endDate = cycleEnd,
-            type = CycleType.FAT_LOSS_BODYBUILDING,
-            startingWeightKg = 77.8,
-            targetWeightKg = 72.0
-        )
-        val entries = listOf(
-            WeightEntry(date = cycleStart, weightKg = 77.80, updatedAtMillis = 1L),
-            WeightEntry(date = LocalDate.of(2026, 10, 15), weightKg = 76.22, updatedAtMillis = 2L),
-            WeightEntry(date = LocalDate.of(2026, 10, 18), weightKg = 76.62, updatedAtMillis = 3L),
-            WeightEntry(date = referenceDate, weightKg = 74.70, updatedAtMillis = 4L)
-        )
-        val paceTargets = FatLossAnalytics.compute7DayPaceTargets(entries, cycle, referenceDate, "kg")
-
-        composeTestRule.setContent {
-            CompositionLocalProvider(
-                LocalDensity provides Density(density = 1f, fontScale = 1.3f)
-            ) {
-                Box(modifier = Modifier.width(360.dp)) {
-                    TheoreticalPaceTargetsBox(paceTargets = paceTargets)
-                }
-            }
-        }
-
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("PACE & LINEAR TARGETS"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("7D ROLLING AVERAGE"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("14D ROLLING AVERAGE"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("21D ROLLING AVERAGE"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("28D ROLLING AVERAGE"))
-
-        composeTestRule.onAllNodesWithText("Linear Today").assertCountEquals(4)
-        composeTestRule.onAllNodesWithText("Expected Today").assertCountEquals(4)
-        composeTestRule.onAllNodesWithText("Target Tomorrow").assertCountEquals(4)
-
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("76.03 kg"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("75.38 kg"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("Needs 28 days history"))
-    }
-
     // =========================================================================
     // Scenario 18: 2x2 Pace Grid & Multi-Horizon Goal Estimations Card (Feature 005)
     // =========================================================================
@@ -805,16 +528,12 @@ class WeightProgressionCardComposeTest {
             }
         }
 
-        // Verify 2x2 Pace Cards headers & values
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("7-Day Pace"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("14-Day Pace"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("21-Day Pace"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("28-Day Pace"))
-
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("▼ -0.28 kg/wk"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("▼ -0.22 kg/wk"))
-        assertSingleLineNoOverflow(composeTestRule.onNodeWithText("▼ -0.34 kg/wk"))
-        assertMaxTwoLinesNoOverflow(composeTestRule.onNodeWithText("Needs weigh-in 28+ days ago"))
+        // Verify removed Pace & Linear Targets and 2x2 Pace Cards do not render
+        composeTestRule.onNodeWithText("PACE & LINEAR TARGETS").assertDoesNotExist()
+        composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("21-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("28-Day Pace").assertDoesNotExist()
 
         // Verify Multi-Horizon Goal Estimations Card
         assertSingleLineNoOverflow(composeTestRule.onNodeWithText("GOAL ARRIVAL ESTIMATIONS"))
@@ -842,15 +561,16 @@ class WeightProgressionCardComposeTest {
         assertSingleLineNoOverflow(composeTestRule.onNodeWithText("28D (—)"))
         assertSingleLineNoOverflow(composeTestRule.onNodeWithText("Needs 28+ days"))
 
-        // Verify vertical section ordering: DAILY WEIGH-IN -> GOAL ARRIVAL ESTIMATIONS -> PACE & LINEAR TARGETS -> 7-Day Pace
+        // Verify footer action remains displayed below Goal Arrival Estimations
+        composeTestRule.onNodeWithText("Log weigh-in").assertIsDisplayed()
+
+        // Verify vertical section ordering: DAILY WEIGH-IN -> GOAL ARRIVAL ESTIMATIONS -> Log weigh-in
         // The Daily Weigh-In header renders with the reference weekday suffix (22 Oct 2026 = Thursday).
         val dailyWeighInTop = composeTestRule.onNodeWithText("DAILY WEIGH-IN (THU)", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
         val estimationsTop = composeTestRule.onNodeWithText("GOAL ARRIVAL ESTIMATIONS", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        val paceTargetsTop = composeTestRule.onNodeWithText("PACE & LINEAR TARGETS", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        val pace7Top = composeTestRule.onNodeWithText("7-Day Pace", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val logButtonTop = composeTestRule.onNodeWithText("Log weigh-in", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
 
         org.junit.Assert.assertTrue("Expected DAILY WEIGH-IN above GOAL ARRIVAL ESTIMATIONS", dailyWeighInTop < estimationsTop)
-        org.junit.Assert.assertTrue("Expected GOAL ARRIVAL ESTIMATIONS above PACE & LINEAR TARGETS", estimationsTop < paceTargetsTop)
-        org.junit.Assert.assertTrue("Expected PACE & LINEAR TARGETS above 7-Day Pace", paceTargetsTop < pace7Top)
+        org.junit.Assert.assertTrue("Expected GOAL ARRIVAL ESTIMATIONS above Log weigh-in", estimationsTop < logButtonTop)
     }
 }
