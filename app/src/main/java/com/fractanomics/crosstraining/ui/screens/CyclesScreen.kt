@@ -122,12 +122,25 @@ fun CyclesScreen(
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
     val defaultHorizonWeights by viewModel.weeklyBodyWeightWeights.collectAsStateWithLifecycle()
+    val cycleScheduleEntries by viewModel.cycleScheduleEntries.collectAsStateWithLifecycle()
+    val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
+    val pendingOpenCreateCycleDialog by viewModel.pendingOpenCreateCycleDialog.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     var editing by remember { mutableStateOf<Cycle?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var pendingDeleteCycle by remember { mutableStateOf<Cycle?>(null) }
+
+    LaunchedEffect(pendingOpenCreateCycleDialog, userRole) {
+        if (pendingOpenCreateCycleDialog) {
+            viewModel.consumePendingCreateCycleDialog()
+            if (userRole.isCoach) {
+                editing = null
+                showEditor = true
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.padding(bottom = outerPadding.calculateBottomPadding()),
@@ -184,11 +197,14 @@ fun CyclesScreen(
             ScreenList(modifier = Modifier.padding(pad)) {
                 items(cycles, key = { it.id }) { cycle ->
                     val cycleGoals = allGoals.filter { it.cycleId == cycle.id }
+                    val cycleSchedule = cycleScheduleEntries.filter { it.cycleId == cycle.id }
                     CycleCard(
                         cycle = cycle,
                         goals = cycleGoals,
                         exercises = exercises,
                         userRole = userRole,
+                        scheduleEntries = cycleSchedule,
+                        dailyRoutines = dailyRoutines,
                         onActivate = { viewModel.activateCycle(cycle.id) },
                         onEdit = { editing = cycle; showEditor = true },
                         onDelete = { pendingDeleteCycle = cycle }
@@ -203,13 +219,20 @@ fun CyclesScreen(
         val impact = remember(cycleToDelete.id, sessions, allGoals) {
             computeCycleDeleteImpact(cycleToDelete.id, sessions, allGoals)
         }
+        val scheduleCount = remember(cycleToDelete.id, cycleScheduleEntries) {
+            cycleScheduleEntries.count { it.cycleId == cycleToDelete.id }
+        }
+        val blastItems = buildList {
+            add("${impact.sessionCount} ${if (impact.sessionCount == 1) "logged session" else "logged sessions"} and all recorded sets")
+            add("${impact.goalCount} ${if (impact.goalCount == 1) "cycle goal" else "cycle goals"}")
+            if (scheduleCount > 0) {
+                add("$scheduleCount scheduled ${if (scheduleCount == 1) "routine slot" else "routine slots"}")
+            }
+        }
         DestructiveConfirmationDialog(
             title = "Delete \"${cycleToDelete.name}\"?",
             body = "Deleting this training cycle cascades permanently across all data assigned to it. This cannot be undone.",
-            blastRadiusItems = listOf(
-                "${impact.sessionCount} ${if (impact.sessionCount == 1) "logged session" else "logged sessions"} and all recorded sets",
-                "${impact.goalCount} ${if (impact.goalCount == 1) "cycle goal" else "cycle goals"}"
-            ),
+            blastRadiusItems = blastItems,
             confirmLabel = "Delete Cycle",
             onConfirm = {
                 pendingDeleteCycle = null
@@ -226,14 +249,27 @@ fun CyclesScreen(
         val currentGoals = remember(editing) {
             allGoals.filter { it.cycleId == editing?.id }
         }
+        val currentScheduleByDay = remember(editing, cycleScheduleEntries) {
+            val cycleId = editing?.id ?: return@remember emptyMap()
+            cycleScheduleEntries
+                .filter { it.cycleId == cycleId }
+                .groupBy { it.dayOfWeek }
+                .mapValues { (_, list) -> list.sortedBy { it.position }.map { it.routineId } }
+        }
         CycleEditorDialog(
             original = editing,
             existingGoals = currentGoals,
             exercises = exercises,
             defaultHorizonWeights = defaultHorizonWeights,
+            existingScheduleByDay = currentScheduleByDay,
+            dailyRoutines = dailyRoutines,
             onDismiss = { showEditor = false },
             onSave = { cycle, goals, makeActive ->
                 viewModel.saveCycleWithGoals(cycle, goals, makeActive)
+                showEditor = false
+            },
+            onSaveWithSchedule = { cycle, goals, scheduleByDay, makeActive ->
+                viewModel.saveCycleWithGoalsAndSchedule(cycle, goals, scheduleByDay, makeActive)
                 showEditor = false
             },
             onFetchBestRm = { exerciseId, reps -> viewModel.getBestRepMaxWeight(exerciseId, reps) },
@@ -252,6 +288,8 @@ private fun CycleCard(
     goals: List<CycleGoal>,
     exercises: List<Exercise>,
     userRole: com.fractanomics.crosstraining.data.model.UserRole,
+    scheduleEntries: List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry> = emptyList(),
+    dailyRoutines: List<com.fractanomics.crosstraining.util.DailyRoutine> = emptyList(),
     onActivate: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -376,7 +414,27 @@ private fun CycleCard(
                         )
                     }
                 }
+            }
 
+            val validRoutineIds = remember(dailyRoutines) { dailyRoutines.map { it.id }.toSet() }
+            val validSchedule = remember(scheduleEntries, validRoutineIds) {
+                scheduleEntries.filter { it.routineId in validRoutineIds }
+            }
+            if (validSchedule.isNotEmpty()) {
+                val scheduledDays = validSchedule.map { it.dayOfWeek }.distinct().sorted()
+                    .joinToString(", ") { dayValue ->
+                        java.time.DayOfWeek.of(dayValue).name.take(3).lowercase().replaceFirstChar { c -> c.uppercase() }
+                    }
+                val totalSlots = validSchedule.size
+                Text(
+                    text = "Schedule: $scheduledDays · $totalSlots ${if (totalSlots == 1) "routine" else "routines"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (cycle.type == CycleType.FAT_LOSS_BODYBUILDING) {
                 if (cycle.startingWeightKg != null || cycle.targetWeightKg != null) {
                     val weightSummary = buildString {
                         append("Weight: ")
@@ -1291,10 +1349,16 @@ fun CycleEditorDialog(
     onFetchBestRm: (suspend (exerciseId: Long, reps: Int) -> Double?)? = null,
     onFetchLatestWeight: (suspend (date: LocalDate, minDate: LocalDate) -> WeightEntry?)? = null,
     onFetchBestMetricValue: (suspend (exerciseId: Long, metric: MetricType, reps: Int) -> Double?)? = null,
-    defaultHorizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT
+    defaultHorizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+    existingScheduleByDay: Map<Int, List<Long>> = emptyMap(),
+    dailyRoutines: List<com.fractanomics.crosstraining.util.DailyRoutine> = emptyList(),
+    onSaveWithSchedule: ((Cycle, List<CycleGoal>, Map<Int, List<Long>>, Boolean) -> Unit)? = null
 ) {
     var name by remember { mutableStateOf(original?.name ?: "") }
     var goal by remember { mutableStateOf(original?.cleanGoal ?: "") }
+    var scheduleByDay by remember(original?.id) {
+        mutableStateOf(existingScheduleByDay)
+    }
     var useCustomWeights by remember { mutableStateOf(original?.hasCustomHorizonWeights ?: false) }
     var customWeights by remember {
         mutableStateOf(original?.horizonWeightsOverride ?: defaultHorizonWeights.sanitized())
@@ -1723,6 +1787,15 @@ fun CycleEditorDialog(
                     Checkbox(checked = makeActive, onCheckedChange = { makeActive = it })
                     Text("Make this the active cycle")
                 }
+
+                HorizontalDivider()
+                com.fractanomics.crosstraining.ui.components.CycleScheduleEditorSection(
+                    scheduleByDay = scheduleByDay,
+                    dailyRoutines = dailyRoutines,
+                    fastDaysOfWeek = fastDaysOfWeek,
+                    restDaysOfWeek = restDaysOfWeek,
+                    onScheduleChanged = { scheduleByDay = it }
+                )
 
                 HorizontalDivider()
                 Row(
@@ -2177,7 +2250,11 @@ fun CycleEditorDialog(
                         isBaselineAutoDerived = finalIsAutoDerived
                     )
                     val finalGoals = goalDrafts.mapNotNull { it.toCycleGoal(finalCycle.id) }
-                    onSave(finalCycle, finalGoals, makeActive)
+                    if (onSaveWithSchedule != null) {
+                        onSaveWithSchedule(finalCycle, finalGoals, scheduleByDay, makeActive)
+                    } else {
+                        onSave(finalCycle, finalGoals, makeActive)
+                    }
                 }
             ) { Text("Save") }
         },

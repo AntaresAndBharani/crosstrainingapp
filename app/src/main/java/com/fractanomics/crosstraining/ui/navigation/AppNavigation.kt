@@ -405,7 +405,13 @@ fun AppNavigation(
                             viewModel = viewModel,
                             outerPadding = innerPadding,
                             onOpenDrawer = openDrawer,
-                            onOpenTimer = openTimer
+                            onOpenTimer = openTimer,
+                            onNavigateToCycles = { openCreate ->
+                                if (openCreate) {
+                                    viewModel.requestOpenCreateCycleDialog()
+                                }
+                                navigateTopLevel(BottomDestination.CYCLES.route)
+                            }
                         )
                     }
                     composable(BottomDestination.HISTORY.route) {

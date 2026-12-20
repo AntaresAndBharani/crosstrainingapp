@@ -141,4 +141,32 @@ class AppViewModelCycleSyncIsolationTest {
         assertTrue("uploadUserData must have been called", uploadedRepositories.isNotEmpty())
         assertEquals("uploadUserData must receive realRepository in real mode", realRepository, uploadedRepositories.last())
     }
+
+    @Test
+    fun saveCycleWithGoalsAndSchedule_passesRealRepository_whenInDemoMode() = runTest {
+        dataModeManager.setDemoMode(true)
+        val cycle = Cycle(name = "Demo Scheduled Cycle", startDate = LocalDate.now(), endDate = LocalDate.now().plusDays(30))
+        val goals = listOf(CycleGoal(cycleId = 0, exerciseId = 1, targetWeight = 140.0))
+        val schedule = mapOf(1 to listOf(10L, 20L), 3 to listOf(10L))
+
+        viewModel.saveCycleWithGoalsAndSchedule(cycle, goals, schedule, makeActive = true)
+        advanceUntilIdle()
+
+        assertTrue("uploadUserData must have been called", uploadedRepositories.isNotEmpty())
+        assertEquals("uploadUserData must receive realRepository even in demo mode", realRepository, uploadedRepositories.last())
+        assertNotEquals("demoRepository must never be passed to cloud sync", demoRepository, uploadedRepositories.last())
+    }
+
+    @Test
+    fun deleteCycle_passesRealRepository_whenInDemoMode() = runTest {
+        dataModeManager.setDemoMode(true)
+        val cycle = Cycle(id = 1L, name = "Demo Cycle", startDate = LocalDate.now())
+
+        viewModel.deleteCycle(cycle)
+        advanceUntilIdle()
+
+        assertTrue("uploadUserData must have been called", uploadedRepositories.isNotEmpty())
+        assertEquals("uploadUserData must receive realRepository even in demo mode", realRepository, uploadedRepositories.last())
+        assertNotEquals("demoRepository must never be passed to cloud sync", demoRepository, uploadedRepositories.last())
+    }
 }

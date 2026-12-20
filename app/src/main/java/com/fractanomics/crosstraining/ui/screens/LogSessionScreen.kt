@@ -13,7 +13,8 @@ fun LogSessionScreen(
     viewModel: AppViewModel,
     outerPadding: PaddingValues,
     onOpenDrawer: () -> Unit = {},
-    onOpenTimer: () -> Unit = {}
+    onOpenTimer: () -> Unit = {},
+    onNavigateToCycles: (openCreateDialog: Boolean) -> Unit = {}
 ) {
     val draftRevision by viewModel.activeWorkoutDraftRevision.collectAsStateWithLifecycle()
     val demoMode by viewModel.demoMode.collectAsStateWithLifecycle()
@@ -37,6 +38,7 @@ fun LogSessionScreen(
         onBack = null,
         onOpenDrawer = onOpenDrawer,
         onOpenTimer = onOpenTimer,
+        onNavigateToCycles = onNavigateToCycles,
         isActiveLogTab = true,
         persistedDraft = activeWorkoutDraft,
         // demoMode is captured per seedKey, so stale emissions/dispose-flushes from the previous

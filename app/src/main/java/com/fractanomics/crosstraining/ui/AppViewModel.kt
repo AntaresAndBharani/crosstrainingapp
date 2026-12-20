@@ -368,6 +368,20 @@ class AppViewModel(
         _pendingLibraryTab.value = null
         return t
     }
+
+    private val _pendingOpenCreateCycleDialog = MutableStateFlow(false)
+    val pendingOpenCreateCycleDialog: StateFlow<Boolean> = _pendingOpenCreateCycleDialog.asStateFlow()
+
+    fun requestOpenCreateCycleDialog() {
+        _pendingOpenCreateCycleDialog.value = true
+    }
+
+    fun consumePendingCreateCycleDialog(): Boolean {
+        val pending = _pendingOpenCreateCycleDialog.value
+        _pendingOpenCreateCycleDialog.value = false
+        return pending
+    }
+
     val sessions: StateFlow<List<SessionWithBlocks>> =
         data.repositoryFlow.flatMapLatest { it.allSessions }.stateInDefault(emptyList())
     val repMaxes: StateFlow<List<RepMax>> =
@@ -378,6 +392,8 @@ class AppViewModel(
         data.repositoryFlow.flatMapLatest { it.dailyLogs }.stateInDefault(emptyList())
     val isometricLogs: StateFlow<List<com.fractanomics.crosstraining.data.model.IsometricLog>> =
         data.repositoryFlow.flatMapLatest { it.isometricLogs }.stateInDefault(emptyList())
+    val cycleScheduleEntries: StateFlow<List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry>> =
+        data.repositoryFlow.flatMapLatest { it.observeAllActiveCycleScheduleEntries() }.stateInDefault(emptyList())
     val weightUnit: StateFlow<String> = data.weightUnit
 
     // --- Isometric Timer Handoff ----------------------------------------------
@@ -985,6 +1001,18 @@ class AppViewModel(
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
+    fun saveCycleWithGoalsAndSchedule(
+        cycle: Cycle,
+        goals: List<CycleGoal>,
+        scheduleByDay: Map<Int, List<Long>>,
+        makeActive: Boolean = false
+    ) = viewModelScope.launch {
+        val id = repo.saveCycleWithGoals(cycle, goals)
+        if (makeActive) repo.activateCycle(id)
+        repo.replaceCycleSchedule(id, scheduleByDay)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
     fun deleteCycleGoal(goal: CycleGoal) = viewModelScope.launch {
         repo.deleteCycleGoal(goal)
         UserCloudSyncManager.uploadUserData(data.realRepository)
@@ -992,7 +1020,10 @@ class AppViewModel(
 
     fun activateCycle(id: Long) = viewModelScope.launch { repo.activateCycle(id) }
 
-    fun deleteCycle(cycle: Cycle) = viewModelScope.launch { repo.deleteCycle(cycle) }
+    fun deleteCycle(cycle: Cycle) = viewModelScope.launch {
+        repo.deleteCycle(cycle)
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
 
     // --- Exercises ------------------------------------------------------------
     fun saveExercise(exercise: Exercise) = viewModelScope.launch { repo.saveExercise(exercise) }

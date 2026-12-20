@@ -869,6 +869,8 @@ class FakeSampleAppDatabase : AppDatabase() {
     override fun dailyLogDao(): com.fractanomics.crosstraining.data.dao.DailyLogDao = dailyLogDaoImpl
     private val isometricLogDaoImpl = FakeIsometricLogDao()
     override fun isometricLogDao(): com.fractanomics.crosstraining.data.dao.IsometricLogDao = isometricLogDaoImpl
+    private val cycleScheduleDaoImpl = FakeCycleScheduleDao()
+    override fun cycleScheduleDao(): com.fractanomics.crosstraining.data.dao.CycleScheduleDao = cycleScheduleDaoImpl
 
     override fun clearAllTables() {
         exercisesStorage.clear()
