@@ -216,11 +216,14 @@ class TrainingScheduleCloudSyncTest {
         val backup = repo.deleteRoutineCapturingBackup(savedRoutine)
         assertEquals(2, backup.linkedScheduleEntries.size)
         assertTrue(repo.getAllActiveCycleScheduleEntriesOnce().isEmpty())
+        val tombstoneTsById = repo.getAllCycleScheduleEntriesIncludingTombstones()
+            .associate { it.id to maxOf(it.updatedAtMillis, it.deletedAtMillis ?: 0L) }
 
         val restoredId = repo.restoreRoutineBackup(backup)
         val restoredEntries = repo.getAllActiveCycleScheduleEntriesOnce()
         assertEquals(2, restoredEntries.size)
         assertTrue(restoredEntries.all { it.routineId == restoredId && it.deletedAtMillis == null })
+        assertTrue(restoredEntries.all { it.updatedAtMillis > (tombstoneTsById[it.id] ?: 0L) })
         assertEquals(setOf(1, 4), restoredEntries.map { it.dayOfWeek }.toSet())
     }
 }

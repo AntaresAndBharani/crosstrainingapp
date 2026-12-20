@@ -1248,9 +1248,11 @@ class Repository(
             if (backup.linkedScheduleEntries.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 val restoredEntries = backup.linkedScheduleEntries.map { entry ->
+                    val existing = cycleScheduleDao.getById(entry.id)
+                    val existingTs = existing?.let { maxOf(it.updatedAtMillis, it.deletedAtMillis ?: 0L) } ?: 0L
                     entry.copy(
                         routineId = resolvedId,
-                        updatedAtMillis = maxOf(now, entry.updatedAtMillis + 1L),
+                        updatedAtMillis = maxOf(now, entry.updatedAtMillis + 1L, existingTs + 1L),
                         deletedAtMillis = null
                     )
                 }
