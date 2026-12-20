@@ -3,6 +3,7 @@ package com.fractanomics.crosstraining.data
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockSet
 import com.fractanomics.crosstraining.data.model.Cycle
+import com.fractanomics.crosstraining.data.model.CycleScheduleEntry
 import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
@@ -28,7 +29,8 @@ data class BackupData(
     val sets: List<BlockSet> = emptyList(),
     val repMaxes: List<RepMax> = emptyList(),
     val weightEntries: List<WeightEntry> = emptyList(),
-    val isometricLogs: List<IsometricLog> = emptyList()
+    val isometricLogs: List<IsometricLog> = emptyList(),
+    val cycleScheduleEntries: List<CycleScheduleEntry> = emptyList()
 )
 
 /**

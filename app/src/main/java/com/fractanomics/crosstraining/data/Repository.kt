@@ -213,6 +213,7 @@ class Repository(
     private val weightDao = db.weightDao()
     private val dailyLogDao = db.dailyLogDao()
     private val isometricLogDao = db.isometricLogDao()
+    private val cycleScheduleDao = db.cycleScheduleDao()
 
     // --- Cycles ---------------------------------------------------------------
     val cycles: Flow<List<Cycle>> = flow {
@@ -291,7 +292,10 @@ class Repository(
             cycleId
         }
 
-    suspend fun deleteCycle(cycle: Cycle) = cycleDao.delete(cycle)
+    suspend fun deleteCycle(cycle: Cycle) {
+        cycleScheduleDao.markDeletedForCycle(cycle.id, System.currentTimeMillis())
+        cycleDao.delete(cycle)
+    }
 
     /** Make [id] the only active cycle. */
     suspend fun activateCycle(id: Long) {
@@ -937,6 +941,12 @@ class Repository(
                         repMaxDao.update(rm.copy(cycleId = primary.id))
                     }
                 }
+                val remappedCycleSchedule = cycleScheduleDao.getAllIncludingTombstones()
+                    .filter { it.cycleId in dupIds }
+                    .map { it.copy(cycleId = primary.id, updatedAtMillis = System.currentTimeMillis()) }
+                if (remappedCycleSchedule.isNotEmpty()) {
+                    cycleScheduleDao.upsertAll(remappedCycleSchedule)
+                }
                 duplicates.forEach { dup ->
                     cycleDao.delete(dup)
                 }
@@ -970,6 +980,7 @@ class Repository(
                         sessionDao.updateSession(s.copy(dailyRoutineId = primary.id))
                     }
                 }
+                cycleScheduleDao.remapRoutineIds(dupIds.toList(), primary.id)
                 duplicates.forEach { dup ->
                     routineDao.deleteBlocksForRoutine(dup.id)
                     routineDao.delete(dup)
@@ -1149,7 +1160,10 @@ class Repository(
         return repMaxDao.insert(repMax)
     }
 
-    suspend fun deleteRoutine(routine: Routine) = routineDao.delete(routine)
+    suspend fun deleteRoutine(routine: Routine) {
+        cycleScheduleDao.markDeletedForRoutine(routine.id, System.currentTimeMillis())
+        routineDao.delete(routine)
+    }
 
     /**
      * Captures child [RoutineBlock] rows and referencing [SessionBlock] IDs before deleting [routine]
@@ -1170,6 +1184,7 @@ class Repository(
             val linkedSessionIds = sessionDao.getAllSessionsOnce()
                 .filter { it.dailyRoutineId == capturedRoutine.id }
                 .map { it.id }
+            cycleScheduleDao.markDeletedForRoutine(capturedRoutine.id, System.currentTimeMillis())
             routineDao.delete(capturedRoutine)
             DeletedRoutineBackup(
                 routine = capturedRoutine,
@@ -1731,6 +1746,76 @@ class Repository(
     suspend fun importIsometricLogs(logs: List<com.fractanomics.crosstraining.data.model.IsometricLog>) =
         isometricLogDao.upsertAll(logs)
 
+    // --- Cycle Training Schedules ---------------------------------------------
+    fun observeAllActiveCycleScheduleEntries(): Flow<List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry>> =
+        cycleScheduleDao.observeAllActive()
+
+    suspend fun getAllActiveCycleScheduleEntriesOnce(): List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry> =
+        cycleScheduleDao.getAllActiveOnce()
+
+    suspend fun getAllCycleScheduleEntriesIncludingTombstones(): List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry> =
+        cycleScheduleDao.getAllIncludingTombstones()
+
+    suspend fun upsertCycleScheduleEntries(entries: List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry>) =
+        cycleScheduleDao.upsertAll(entries)
+
+    suspend fun purgeOldCycleScheduleTombstones(cutoffMillis: Long) =
+        cycleScheduleDao.purgeOldTombstones(cutoffMillis)
+
+    /**
+     * Replaces the active weekly schedule for [cycleId] with [scheduleByDay]
+     * (`dayOfWeek (1..7) -> ordered list of Daily Routine IDs`).
+     * Preserves existing entry UUIDs where slots match to minimize sync churn, and soft-deletes
+     * removed slots so deletions propagate via Firestore LWW tombstones.
+     */
+    suspend fun replaceCycleSchedule(
+        cycleId: Long,
+        scheduleByDay: Map<Int, List<Long>>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        withDatabaseTransaction {
+            val existing = cycleScheduleDao.getActiveForCycleOnce(cycleId)
+            val remainingExisting = existing.toMutableList()
+            val toUpsert = mutableListOf<com.fractanomics.crosstraining.data.model.CycleScheduleEntry>()
+
+            for (day in 1..7) {
+                val desiredRoutineIds = scheduleByDay[day].orEmpty()
+                desiredRoutineIds.forEachIndexed { position, routineId ->
+                    val exactMatchIdx = remainingExisting.indexOfFirst {
+                        it.dayOfWeek == day && it.position == position && it.routineId == routineId
+                    }
+                    if (exactMatchIdx >= 0) {
+                        remainingExisting.removeAt(exactMatchIdx)
+                    } else {
+                        val sameDayRoutineIdx = remainingExisting.indexOfFirst {
+                            it.dayOfWeek == day && it.routineId == routineId
+                        }
+                        if (sameDayRoutineIdx >= 0) {
+                            val reused = remainingExisting.removeAt(sameDayRoutineIdx)
+                            toUpsert += reused.copy(position = position, updatedAtMillis = nowMillis, deletedAtMillis = null)
+                        } else {
+                            toUpsert += com.fractanomics.crosstraining.data.model.CycleScheduleEntry(
+                                cycleId = cycleId,
+                                dayOfWeek = day,
+                                position = position,
+                                routineId = routineId,
+                                updatedAtMillis = nowMillis,
+                                deletedAtMillis = null
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (toUpsert.isNotEmpty()) {
+                cycleScheduleDao.upsertAll(toUpsert)
+            }
+            remainingExisting.forEach { removed ->
+                cycleScheduleDao.markDeleted(removed.id, nowMillis, nowMillis)
+            }
+        }
+    }
+
     // --- Cloud Sync Getters ---------------------------------------------------
     suspend fun getAllExercisesOnce(): List<Exercise> = exerciseDao.getAllOnce()
     suspend fun getAllRoutinesWithBlocksOnce(): List<RoutineWithBlocks> = routineDao.getAllWithBlocksOnce()
@@ -1749,17 +1834,20 @@ class Repository(
         sets = blockDao.getAllSetsOnce(),
         repMaxes = repMaxDao.getAllOnce(),
         weightEntries = weightDao.getAllEntriesIncludingTombstones(),
-        isometricLogs = isometricLogDao.getAllIncludingTombstones()
+        isometricLogs = isometricLogDao.getAllIncludingTombstones(),
+        cycleScheduleEntries = cycleScheduleDao.getAllIncludingTombstones()
     )
 
     /**
      * Replace all data with [data]. Tables are cleared first, then rows are
      * inserted in foreign-key order (exercises/cycles → routines → routineBlocks →
-     * sessions → blocks → sets → rep-maxes → weight-entries → isometric-logs) so relationships restore intact.
+     * sessions → blocks → sets → rep-maxes → weight-entries → isometric-logs → cycle-schedule-entries)
+     * so relationships restore intact.
      */
     suspend fun importSnapshot(data: BackupData) {
         withDatabaseTransaction {
-            // Clear children before parents to respect foreign keys, and clear weight entries / isometric logs.
+            // Clear children before parents to respect foreign keys, and clear weight entries / isometric logs / schedules.
+            cycleScheduleDao.deleteAll()
             isometricLogDao.deleteAll()
             weightDao.deleteAll()
             repMaxDao.deleteAll()
@@ -1796,6 +1884,9 @@ class Repository(
             weightDao.upsertAll(data.weightEntries)
             if (data.isometricLogs.isNotEmpty()) {
                 isometricLogDao.upsertAll(data.isometricLogs)
+            }
+            if (data.cycleScheduleEntries.isNotEmpty()) {
+                cycleScheduleDao.upsertAll(data.cycleScheduleEntries)
             }
         }
     }

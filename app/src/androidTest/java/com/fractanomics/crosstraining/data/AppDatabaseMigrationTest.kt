@@ -513,4 +513,40 @@ class AppDatabaseMigrationTest {
             assertTrue(cursor.isNull(0))
         }
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate13To14_createsCycleScheduleEntriesAndIndices() {
+        helper.createDatabase(TEST_DB, 13).apply {
+            execSQL("INSERT INTO cycles (id, name, startDate, endDate, goal, isActive, type, fastDaysOfWeek, restDaysOfWeek, startingWeightKg, targetWeightKg, isBaselineAutoDerived) VALUES (1, 'Strength Block', 19000, NULL, 'Base', 1, 'STRENGTH_WEIGHTLIFTING', 0, 0, NULL, NULL, 0)")
+            close()
+        }
+
+        val dbV14 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            14,
+            true,
+            AppDatabase.MIGRATION_13_14
+        )
+
+        val values = ContentValues().apply {
+            put("id", "sched-uuid-1")
+            put("cycleId", 1L)
+            put("dayOfWeek", 1)
+            put("position", 0)
+            put("routineId", 10L)
+            put("updatedAtMillis", 1766130000000L)
+            putNull("deletedAtMillis")
+        }
+        dbV14.insert("cycle_schedule_entries", SQLiteDatabase.CONFLICT_REPLACE, values)
+
+        dbV14.query("SELECT id, cycleId, dayOfWeek, position, routineId FROM cycle_schedule_entries WHERE id = 'sched-uuid-1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("sched-uuid-1", cursor.getString(0))
+            assertEquals(1L, cursor.getLong(1))
+            assertEquals(1, cursor.getInt(2))
+            assertEquals(0, cursor.getInt(3))
+            assertEquals(10L, cursor.getLong(4))
+        }
+    }
 }

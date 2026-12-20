@@ -603,6 +603,7 @@ object UserCloudSyncManager {
                 repo.purgeOldWeightTombstones(ninetyDaysAgo)
                 repo.purgeOldDailyLogTombstones(ninetyDaysAgo)
                 repo.purgeOldIsometricLogTombstones(ninetyDaysAgo)
+                repo.purgeOldCycleScheduleTombstones(ninetyDaysAgo)
 
                 val allExercises = repo.getAllExercisesOnce().distinctBy { it.name.trim().lowercase() }
                 val exercisesById = allExercises.associateBy { it.id }
@@ -961,6 +962,34 @@ object UserCloudSyncManager {
                         }
                     }
 
+                    val taskTrainingSchedules = async {
+                        runCatching {
+                            val schedules = repo.getAllCycleScheduleEntriesIncludingTombstones()
+                                .distinctBy { it.id }
+                            val schedulesPayload = schedules.map { entry ->
+                                val cycleName = cyclesById[entry.cycleId]?.name.orEmpty()
+                                val routineName = routinesById[entry.routineId]?.name.orEmpty()
+                                mapOf(
+                                    "id" to entry.id,
+                                    "cycleId" to entry.cycleId,
+                                    "cycleName" to cycleName,
+                                    "dayOfWeek" to entry.dayOfWeek,
+                                    "position" to entry.position,
+                                    "routineId" to entry.routineId,
+                                    "routineName" to routineName,
+                                    "updatedAtMillis" to entry.updatedAtMillis,
+                                    "deletedAtMillis" to entry.deletedAtMillis
+                                )
+                            }
+                            uploadCollectionWithGuard(
+                                collectionName = "training_schedules",
+                                docRef = doc?.collection("data")?.document("training_schedules"),
+                                payload = schedulesPayload,
+                                isLocallyEmpty = schedulesPayload.isEmpty()
+                            )
+                        }
+                    }
+
                     val resExercises = taskExercises.await()
                     val resRoutines = taskRoutines.await()
                     val resSessions = taskSessions.await()
@@ -969,6 +998,7 @@ object UserCloudSyncManager {
                     val resWeightEntries = taskWeightEntries.await()
                     val resDailyLogs = taskDailyLogs.await()
                     val resIsometricLogs = taskIsometricLogs.await()
+                    val resTrainingSchedules = taskTrainingSchedules.await()
 
                     resExercises.exceptionOrNull()?.let { collectionErrors["exercises"] = it }
                     resRoutines.exceptionOrNull()?.let { collectionErrors["routines"] = it }
@@ -978,6 +1008,7 @@ object UserCloudSyncManager {
                     resWeightEntries.exceptionOrNull()?.let { collectionErrors["weight_entries"] = it }
                     resDailyLogs.exceptionOrNull()?.let { collectionErrors["daily_logs"] = it }
                     resIsometricLogs.exceptionOrNull()?.let { collectionErrors["isometric_logs"] = it }
+                    resTrainingSchedules.exceptionOrNull()?.let { collectionErrors["training_schedules"] = it }
                 }
 
                 if (collectionErrors.isNotEmpty()) {
@@ -1061,8 +1092,9 @@ object UserCloudSyncManager {
                 var weightList = fetchCollection(uid, "weight_entries")
                 var dailyLogsList = fetchCollection(uid, "daily_logs")
                 var isometricLogsList = fetchCollection(uid, "isometric_logs")
+                var trainingSchedulesList = fetchCollection(uid, "training_schedules")
 
-                val isNewUidEmpty = exList.isEmpty() && routList.isEmpty() && sessList.isEmpty() && goalsList.isEmpty() && rmList.isEmpty() && weightList.isEmpty() && dailyLogsList.isEmpty() && isometricLogsList.isEmpty()
+                val isNewUidEmpty = exList.isEmpty() && routList.isEmpty() && sessList.isEmpty() && goalsList.isEmpty() && rmList.isEmpty() && weightList.isEmpty() && dailyLogsList.isEmpty() && isometricLogsList.isEmpty() && trainingSchedulesList.isEmpty()
                 val userEmail = _userState.value?.email
                 var isMigratedFromLegacy = false
 
@@ -1077,9 +1109,10 @@ object UserCloudSyncManager {
                     var legacyWeight = fetchCollection(legacyUid, "weight_entries")
                     var legacyDailyLogs = fetchCollection(legacyUid, "daily_logs")
                     var legacyIsometricLogs = fetchCollection(legacyUid, "isometric_logs")
+                    var legacyTrainingSchedules = fetchCollection(legacyUid, "training_schedules")
 
                     val normalizedLegacyUid = normalizeEmail(userEmail).replace("/", "_")
-                    if (legacyEx.isEmpty() && legacyRout.isEmpty() && legacySess.isEmpty() && legacyGoals.isEmpty() && legacyRm.isEmpty() && legacyWeight.isEmpty() && legacyDailyLogs.isEmpty() && legacyIsometricLogs.isEmpty() && normalizedLegacyUid != legacyUid) {
+                    if (legacyEx.isEmpty() && legacyRout.isEmpty() && legacySess.isEmpty() && legacyGoals.isEmpty() && legacyRm.isEmpty() && legacyWeight.isEmpty() && legacyDailyLogs.isEmpty() && legacyIsometricLogs.isEmpty() && legacyTrainingSchedules.isEmpty() && normalizedLegacyUid != legacyUid) {
                         legacyEx = fetchCollection(normalizedLegacyUid, "exercises")
                         legacyRout = fetchCollection(normalizedLegacyUid, "routines")
                         legacySess = fetchCollection(normalizedLegacyUid, "sessions")
@@ -1088,9 +1121,10 @@ object UserCloudSyncManager {
                         legacyWeight = fetchCollection(normalizedLegacyUid, "weight_entries")
                         legacyDailyLogs = fetchCollection(normalizedLegacyUid, "daily_logs")
                         legacyIsometricLogs = fetchCollection(normalizedLegacyUid, "isometric_logs")
+                        legacyTrainingSchedules = fetchCollection(normalizedLegacyUid, "training_schedules")
                     }
 
-                    val hasLegacyData = legacyEx.isNotEmpty() || legacyRout.isNotEmpty() || legacySess.isNotEmpty() || legacyGoals.isNotEmpty() || legacyRm.isNotEmpty() || legacyWeight.isNotEmpty() || legacyDailyLogs.isNotEmpty() || legacyIsometricLogs.isNotEmpty()
+                    val hasLegacyData = legacyEx.isNotEmpty() || legacyRout.isNotEmpty() || legacySess.isNotEmpty() || legacyGoals.isNotEmpty() || legacyRm.isNotEmpty() || legacyWeight.isNotEmpty() || legacyDailyLogs.isNotEmpty() || legacyIsometricLogs.isNotEmpty() || legacyTrainingSchedules.isNotEmpty()
                     if (hasLegacyData) {
                         exList = legacyEx
                         routList = legacyRout
@@ -1100,6 +1134,7 @@ object UserCloudSyncManager {
                         weightList = legacyWeight
                         dailyLogsList = legacyDailyLogs
                         isometricLogsList = legacyIsometricLogs
+                        trainingSchedulesList = legacyTrainingSchedules
                         isMigratedFromLegacy = true
                     }
                 }
@@ -2089,6 +2124,75 @@ object UserCloudSyncManager {
 
                     if (mergedWinningIsoLogs.isNotEmpty()) {
                         repo.importIsometricLogs(mergedWinningIsoLogs)
+                    }
+                }
+
+                // 9. Download Training Schedules with Tombstone-Aware Last-Write-Wins Merge
+                if (trainingSchedulesList.isNotEmpty()) {
+                    val localSchedules = repo.getAllCycleScheduleEntriesIncludingTombstones()
+                    val localById = localSchedules.associateBy { it.id }
+                    val scheduleDailyRoutines = repo.getAllRoutinesWithBlocksOnce()
+                        .filter { DailyRoutineCodec.isDailyRoutine(it) }
+                    val scheduleDailyRoutinesById = scheduleDailyRoutines.associateBy { it.routine.id }
+                    val scheduleDailyRoutinesByLowerName = scheduleDailyRoutines.associateBy { it.routine.name.trim().lowercase() }
+
+                    val remoteWinningById = LinkedHashMap<String, com.fractanomics.crosstraining.data.model.CycleScheduleEntry>()
+                    for (map in trainingSchedulesList) {
+                        val id = (map["id"] as? String)?.trim().orEmpty()
+                        if (id.isEmpty()) continue
+                        val dayOfWeek = (map["dayOfWeek"] as? Number)?.toInt() ?: continue
+                        if (dayOfWeek !in 1..7) continue
+                        val position = ((map["position"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+                        val rawCycleId = (map["cycleId"] as? Number)?.toLong()
+                        val rawCycleName = (map["cycleName"] as? String)?.trim().orEmpty()
+                        val rawRoutineId = (map["routineId"] as? Number)?.toLong()
+                        val rawRoutineName = (map["routineName"] as? String)?.trim().orEmpty()
+                        val deletedAtMillis = (map["deletedAtMillis"] as? Number)?.toLong()
+                        val updatedAtMillis = (map["updatedAtMillis"] as? Number)?.toLong() ?: (deletedAtMillis ?: 0L)
+                        val existingLocal = localById[id]
+
+                        val resolvedCycleId = resolveLocalCycleId(rawCycleId, rawCycleName)
+                            ?: existingLocal?.cycleId
+                        val resolvedRoutineId = (rawRoutineId?.let { remoteDailyRoutineIdToLocalId[it] }
+                            ?: rawRoutineName.takeIf { it.isNotEmpty() }?.lowercase()?.let { scheduleDailyRoutinesByLowerName[it]?.routine?.id }
+                            ?: rawRoutineId?.takeIf { scheduleDailyRoutinesById.containsKey(it) }
+                            ?: existingLocal?.routineId)
+
+                        if (resolvedCycleId == null || resolvedRoutineId == null) {
+                            continue
+                        }
+
+                        val candidate = com.fractanomics.crosstraining.data.model.CycleScheduleEntry(
+                            id = id,
+                            cycleId = resolvedCycleId,
+                            dayOfWeek = dayOfWeek,
+                            position = position,
+                            routineId = resolvedRoutineId,
+                            updatedAtMillis = updatedAtMillis,
+                            deletedAtMillis = deletedAtMillis
+                        )
+                        val prev = remoteWinningById[id]
+                        if (prev == null || maxOf(updatedAtMillis, deletedAtMillis ?: 0L) >= maxOf(prev.updatedAtMillis, prev.deletedAtMillis ?: 0L)) {
+                            remoteWinningById[id] = candidate
+                        }
+                    }
+
+                    val mergedWinningSchedules = mutableListOf<com.fractanomics.crosstraining.data.model.CycleScheduleEntry>()
+                    remoteWinningById.values.forEach { remoteEntry ->
+                        val remoteEffectiveTs = maxOf(remoteEntry.updatedAtMillis, remoteEntry.deletedAtMillis ?: 0L)
+                        val localEntry = localById[remoteEntry.id]
+                        if (localEntry != null) {
+                            val localEffectiveTs = maxOf(localEntry.updatedAtMillis, localEntry.deletedAtMillis ?: 0L)
+                            if (remoteEffectiveTs >= localEffectiveTs) {
+                                mergedWinningSchedules.add(remoteEntry)
+                            }
+                        } else {
+                            mergedWinningSchedules.add(remoteEntry)
+                        }
+                    }
+
+                    if (mergedWinningSchedules.isNotEmpty()) {
+                        repo.upsertCycleScheduleEntries(mergedWinningSchedules)
                     }
                 }
 

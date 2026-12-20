@@ -1201,6 +1201,7 @@ fun SessionEditorBody(
     onBack: (() -> Unit)?,
     onOpenDrawer: (() -> Unit)? = null,
     onOpenTimer: (() -> Unit)? = null,
+    onNavigateToCycles: (openCreateDialog: Boolean) -> Unit = {},
     editingSessionTarget: SessionWithBlocks? = null,
     hydrationSourceSession: SessionWithBlocks? = editingSessionTarget,
     isEditMode: Boolean = false,
@@ -1213,6 +1214,7 @@ fun SessionEditorBody(
 ) {
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
     val activeCycle by viewModel.activeCycle.collectAsStateWithLifecycle()
+    val cycleScheduleEntries by viewModel.cycleScheduleEntries.collectAsStateWithLifecycle()
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
     val isometricLogs by viewModel.isometricLogs.collectAsStateWithLifecycle()
     var selectedIsometricCardUiKey by remember { mutableStateOf<String?>(null) }
@@ -3078,6 +3080,29 @@ fun SessionEditorBody(
                         }
                     }
                 }
+            }
+            if (isActiveLogTab) {
+                val todayScheduleState = remember(date, activeCycle, cycleScheduleEntries, dailyRoutines, sessions) {
+                    com.fractanomics.crosstraining.domain.TrainingScheduleResolver.resolve(
+                        date = date,
+                        activeCycle = activeCycle,
+                        scheduleEntries = cycleScheduleEntries,
+                        dailyRoutines = dailyRoutines,
+                        sessionsForDate = sessions.filter { it.session.date == date }
+                    )
+                }
+                com.fractanomics.crosstraining.ui.components.TodayScheduleCard(
+                    date = date,
+                    state = todayScheduleState,
+                    onStartRoutine = { routine ->
+                        if (hasExistingDraftContent()) {
+                            pendingRoutineConflict = routine
+                        } else {
+                            applyLoadedDailyRoutine(routine)
+                        }
+                    },
+                    onNavigateToCycles = onNavigateToCycles
+                )
             }
             // Compact Session Header Strip (Cycle, Date & Routine Loader)
             ElevatedCard(
