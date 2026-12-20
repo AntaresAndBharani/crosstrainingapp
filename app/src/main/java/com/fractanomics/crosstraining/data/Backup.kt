@@ -160,6 +160,16 @@ object BackupCsv {
             )))
         }
 
+        // Optional v6 section (older decoders ignore unknown sections; older v6 files decode to empty).
+        sb.append("#cycleScheduleEntries\n")
+        sb.append(row(listOf("id", "cycleId", "dayOfWeek", "position", "routineId", "updatedAtMillis", "deletedAtMillis")))
+        data.cycleScheduleEntries.forEach {
+            sb.append(row(listOf(
+                it.id, it.cycleId.toString(), it.dayOfWeek.toString(), it.position.toString(),
+                it.routineId.toString(), it.updatedAtMillis.toString(), s(it.deletedAtMillis)
+            )))
+        }
+
         return sb.toString()
     }
 
@@ -175,6 +185,7 @@ object BackupCsv {
         val repMaxes = mutableListOf<RepMax>()
         val weightEntries = mutableListOf<WeightEntry>()
         val isometricLogs = mutableListOf<IsometricLog>()
+        val cycleScheduleEntries = mutableListOf<CycleScheduleEntry>()
 
         var section = ""
         var skipHeader = false
@@ -331,9 +342,26 @@ object BackupCsv {
                         )
                     }
                 }
+                "cycleScheduleEntries" -> {
+                    val entryId = rec.str(0)
+                    val cycleId = rec.lng(1)
+                    val dayOfWeek = rec.int(2)
+                    val routineId = rec.lng(4)
+                    if (entryId.isNotEmpty() && cycleId > 0L && dayOfWeek in 1..7 && routineId > 0L) {
+                        cycleScheduleEntries += CycleScheduleEntry(
+                            id = entryId,
+                            cycleId = cycleId,
+                            dayOfWeek = dayOfWeek,
+                            position = rec.int(3).coerceAtLeast(0),
+                            routineId = routineId,
+                            updatedAtMillis = rec.lngOrNull(5) ?: 0L,
+                            deletedAtMillis = rec.lngOrNull(6)
+                        )
+                    }
+                }
             }
         }
-        return BackupData(cycles, exercises, routines, routineBlocks, sessions, blocks, sets, repMaxes, weightEntries, isometricLogs)
+        return BackupData(cycles, exercises, routines, routineBlocks, sessions, blocks, sets, repMaxes, weightEntries, isometricLogs, cycleScheduleEntries)
     }
 
     // --- field accessors (tolerant of short rows) -----------------------------

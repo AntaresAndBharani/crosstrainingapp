@@ -200,6 +200,64 @@ class TrainingScheduleCloudSyncTest {
     }
 
     @Test
+    fun downloadUserData_skipsUnmatchedCyclesAndKeepsKnownRowsOnTheirLocalCycle() = runTest {
+        val olderCycleId = repo.saveCycle(Cycle(name = "Strength Block", startDate = LocalDate.of(2025, 1, 6), isActive = false))
+        val activeCycleId = repo.saveCycle(Cycle(name = "Strength Block", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val routineId = db.routineDao().insert(
+            Routine(name = "Upper Push", defaultFormat = DAILY_ROUTINE_FORMAT)
+        )
+        val baseTs = 1766130000000L
+        repo.upsertCycleScheduleEntries(
+            listOf(
+                CycleScheduleEntry(
+                    id = "known-older-cycle",
+                    cycleId = olderCycleId,
+                    dayOfWeek = 2,
+                    position = 0,
+                    routineId = routineId,
+                    updatedAtMillis = baseTs
+                )
+            )
+        )
+
+        remoteDocs["training_schedules"] = listOf(
+            // Equal-timestamp round trip of a row belonging to the older same-named cycle:
+            // must stay bound to its local cycle rather than rebinding by name.
+            mapOf(
+                "id" to "known-older-cycle",
+                "cycleId" to olderCycleId,
+                "cycleName" to "Strength Block",
+                "dayOfWeek" to 2,
+                "position" to 0,
+                "routineId" to routineId,
+                "routineName" to "Upper Push",
+                "updatedAtMillis" to baseTs,
+                "deletedAtMillis" to null
+            ),
+            // Row for a cycle that only exists on another device: must be skipped, never attached
+            // to this device's active cycle (raw remote cycleId deliberately collides with a local id).
+            mapOf(
+                "id" to "foreign-cycle-row",
+                "cycleId" to activeCycleId,
+                "cycleName" to "Hypertrophy Phase",
+                "dayOfWeek" to 3,
+                "position" to 0,
+                "routineId" to routineId,
+                "routineName" to "Upper Push",
+                "updatedAtMillis" to baseTs + 1_000L,
+                "deletedAtMillis" to null
+            )
+        )
+
+        val result = UserCloudSyncManager.downloadUserData(repo)
+        assertTrue("Download should succeed: ${result.exceptionOrNull()}", result.isSuccess)
+
+        val all = repo.getAllCycleScheduleEntriesIncludingTombstones()
+        assertEquals(setOf("known-older-cycle"), all.map { it.id }.toSet())
+        assertEquals(olderCycleId, all.single().cycleId)
+    }
+
+    @Test
     fun deleteRoutineCapturingBackup_andRestore_preservesScheduleEntries() = runTest {
         val cycleId = repo.saveCycle(Cycle(name = "Strength Block", startDate = LocalDate.of(2026, 12, 1), isActive = true))
         val routine = Routine(name = "Upper Push", defaultFormat = DAILY_ROUTINE_FORMAT)

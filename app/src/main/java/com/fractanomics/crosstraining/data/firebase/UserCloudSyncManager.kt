@@ -2135,6 +2135,15 @@ object UserCloudSyncManager {
                         .filter { DailyRoutineCodec.isDailyRoutine(it) }
                     val scheduleDailyRoutinesById = scheduleDailyRoutines.associateBy { it.routine.id }
                     val scheduleDailyRoutinesByLowerName = scheduleDailyRoutines.associateBy { it.routine.name.trim().lowercase() }
+                    // Cycles are local-only with per-device autoincrement ids, so schedule rows must bind strictly:
+                    // never fall back to the active/first cycle (unlike resolveLocalCycleId), never trust raw remote
+                    // cycle ids, and never auto-create cycles. A row already known locally keeps its local cycle
+                    // binding (rows never move between cycles), which also disambiguates same-named cycles.
+                    val scheduleLocalCycles = repo.getAllCyclesOnce()
+                    val scheduleLocalCycleIds = scheduleLocalCycles.map { it.id }.toSet()
+                    val scheduleCyclesByLowerName = scheduleLocalCycles
+                        .groupBy { it.name.trim().lowercase() }
+                        .mapValues { (_, sameName) -> (sameName.firstOrNull { it.isActive } ?: sameName.first()).id }
 
                     val remoteWinningById = LinkedHashMap<String, com.fractanomics.crosstraining.data.model.CycleScheduleEntry>()
                     for (map in trainingSchedulesList) {
@@ -2143,7 +2152,6 @@ object UserCloudSyncManager {
                         val dayOfWeek = (map["dayOfWeek"] as? Number)?.toInt() ?: continue
                         if (dayOfWeek !in 1..7) continue
                         val position = ((map["position"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-                        val rawCycleId = (map["cycleId"] as? Number)?.toLong()
                         val rawCycleName = (map["cycleName"] as? String)?.trim().orEmpty()
                         val rawRoutineId = (map["routineId"] as? Number)?.toLong()
                         val rawRoutineName = (map["routineName"] as? String)?.trim().orEmpty()
@@ -2151,7 +2159,8 @@ object UserCloudSyncManager {
                         val updatedAtMillis = (map["updatedAtMillis"] as? Number)?.toLong() ?: (deletedAtMillis ?: 0L)
                         val existingLocal = localById[id]
 
-                        val resolvedCycleId = resolveLocalCycleId(rawCycleId, rawCycleName)
+                        val resolvedCycleId = existingLocal?.cycleId?.takeIf { it in scheduleLocalCycleIds }
+                            ?: rawCycleName.takeIf { it.isNotEmpty() }?.lowercase()?.let { scheduleCyclesByLowerName[it] }
                             ?: existingLocal?.cycleId
                         val resolvedRoutineId = (rawRoutineId?.let { remoteDailyRoutineIdToLocalId[it] }
                             ?: rawRoutineName.takeIf { it.isNotEmpty() }?.lowercase()?.let { scheduleDailyRoutinesByLowerName[it]?.routine?.id }
