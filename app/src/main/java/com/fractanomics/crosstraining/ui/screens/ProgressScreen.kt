@@ -2120,7 +2120,7 @@ internal fun resolveForecastPaceSubtitle(
     }
 
     // A projection names the tier it was computed from; Stalled carries no metadata, so it falls back to
-    // the displayed pace chips (same tier order and evaluation date as computePaceForecast).
+    // the 14-day / 7-day pace rates (same tier order and evaluation date as computePaceForecast).
     val (windowDays, rateKgPerWeek) = when {
         forecast is PaceForecast.Projected && forecast.paceWindowDays != null && forecast.paceRateKgPerWeek != null ->
             Pair(forecast.paceWindowDays, forecast.paceRateKgPerWeek)

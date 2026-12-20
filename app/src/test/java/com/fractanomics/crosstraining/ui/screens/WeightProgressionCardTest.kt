@@ -487,17 +487,6 @@ class WeightProgressionCardTest {
     }
 
     // =========================================================================
-    // Issue #594: 14-Day & 7-Day Null Pace Placeholders, TalkBack, and Subtitle Resolution
-    // =========================================================================
-    // =========================================================================
-    // Issue #596: 7-Day Pace Targets Box Text Resolution & Semantics Tests
-    // =========================================================================
-
-    // =========================================================================
-    // Issue #598: Baseline Weight Micro-Label Text & TalkBack Resolution Tests
-    // =========================================================================
-
-    // =========================================================================
     // Issue #600: 3-Pillar Weight Progression Hero Card Resolvers (Scenarios 5, 6, 13, 14)
     // =========================================================================
 
@@ -946,10 +935,6 @@ class WeightProgressionCardTest {
             resolveRequiredPaceSubtitle(lbsForecast, lbsRequired)
         )
     }
-
-    // =========================================================================
-    // Feature 004-pace-and-linear-targets: 2-Decimal Target Cell Resolvers (US1, US2, US3)
-    // =========================================================================
 
     // =========================================================================
     // Feature 005-multi-horizon-pace-estimations: 2-Decimal Pace Card & Horizon Estimation Row Resolvers

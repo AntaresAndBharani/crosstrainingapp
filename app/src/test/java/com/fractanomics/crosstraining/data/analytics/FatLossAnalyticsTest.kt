@@ -1818,14 +1818,6 @@ class FatLossAnalyticsTest {
     }
 
     // =========================================================================
-    // Issue #596: 7-Day Pace Targets for Daily Expected Weight & Tomorrow Target
-    // =========================================================================
-
-    // =========================================================================
-    // Issue #598: Display Last Week Baseline Weights in 7-Day Pace Targets
-    // =========================================================================
-
-    // =========================================================================
     // Issue #602: Responsive Weight Progression Hero & Monotonic Cycle Pace Targets
     // =========================================================================
 
@@ -2780,10 +2772,6 @@ class FatLossAnalyticsTest {
             )
         )
     }
-
-    // =========================================================================
-    // Feature 004 & 007: Multi-Window Rolling Average Scale Weight Targets (7D, 14D, 21D, 28D)
-    // =========================================================================
 
     // =========================================================================
     // Feature 005-multi-horizon-pace-estimations: 21D & 28D Paces, 2-Decimal Precision & Multi-Horizon Estimations

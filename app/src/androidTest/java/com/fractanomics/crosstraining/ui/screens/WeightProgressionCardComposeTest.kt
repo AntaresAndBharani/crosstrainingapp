@@ -96,10 +96,10 @@ class WeightProgressionCardComposeTest {
     // Scenario (g): Non-fat-loss cycle
     // Given a cycle with type == STRENGTH_WEIGHTLIFTING
     // When viewing the Cycle goals tab
-    // Then the weight progression card is not rendered
+    // Then the weight progression card renders (universal cycle support) without the removed pace sections
     // =========================================================================
     @Test
-    fun scenarioG_nonFatLossCycle_weightProgressionCardNotRendered() {
+    fun scenarioG_nonFatLossCycle_weightProgressionCardRendersUniversally() {
         val cycle = Cycle(
             id = 2L,
             name = "Strength Mesocycle",
@@ -123,10 +123,15 @@ class WeightProgressionCardComposeTest {
             )
         }
 
-        // Then the weight progression card is not rendered
-        composeTestRule.onNodeWithText("Weight Progression (Strength Mesocycle)").assertDoesNotExist()
-        composeTestRule.onNodeWithText("ROLLING AVERAGES").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Log weigh-in").assertDoesNotExist()
+        // Then the weight progression card renders for strength cycles (universal cycle support)
+        composeTestRule.onNodeWithText("Weight Progression (Strength Mesocycle)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("ROLLING AVERAGES").assertExists()
+        composeTestRule.onNodeWithText("Log weigh-in").assertExists()
+
+        // And the removed pace cards / Pace & Linear Targets are not rendered
+        composeTestRule.onNodeWithText("PACE & LINEAR TARGETS").assertDoesNotExist()
+        composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
+        composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
     }
 
     // =========================================================================
@@ -174,7 +179,12 @@ class WeightProgressionCardComposeTest {
         composeTestRule.onNodeWithText("PACE & LINEAR TARGETS").assertDoesNotExist()
         composeTestRule.onNodeWithText("7-Day Pace").assertDoesNotExist()
         composeTestRule.onNodeWithText("14-Day Pace").assertDoesNotExist()
-        composeTestRule.onNodeWithText("lbs/wk", substring = true).assertIsDisplayed()
+
+        // And the retained Goal Arrival Estimations still label pace in lbs/wk (may match several rows)
+        assertTrue(
+            "Expected at least one lbs/wk pace label in the retained estimations",
+            composeTestRule.onAllNodesWithText("lbs/wk", substring = true).fetchSemanticsNodes().isNotEmpty()
+        )
     }
 
     // =========================================================================
@@ -250,18 +260,6 @@ class WeightProgressionCardComposeTest {
     }
 
     // =========================================================================
-    // Scenario 1: No-Truncation Gate for Half-Width Pace Cards (Parameterised Subtitle Gate)
-    // =========================================================================
-    // =========================================================================
-    // Scenario 1b: Dual-Null Cold-Start Gate
-    // =========================================================================
-    // =========================================================================
-    // Scenario 7: 7-Day Pace Trend Direction & Color (Loss / Tertiary)
-    // =========================================================================
-    // =========================================================================
-    // Scenario 11: 7-Day Pace Trend Direction & Color (Gain / Error)
-    // =========================================================================
-    // =========================================================================
     // Scenario 16: Null Goal Weight Graceful Degradation
     // =========================================================================
     @Test
@@ -320,9 +318,6 @@ class WeightProgressionCardComposeTest {
         composeTestRule.onNodeWithText("(1 Oct)").assertIsDisplayed()
     }
 
-    // =========================================================================
-    // Scenario 17: Imperial Units Lbs Mode
-    // =========================================================================
     // =========================================================================
     // Scenario 17: Imperial Units Lbs Mode
     // =========================================================================
@@ -486,13 +481,10 @@ class WeightProgressionCardComposeTest {
     }
 
     // =========================================================================
-    // Scenario 17: Pace & Linear Targets 3x4 Multi-Window Container (Feature 004 & 007)
-    // =========================================================================
-    // =========================================================================
-    // Scenario 18: 2x2 Pace Grid & Multi-Horizon Goal Estimations Card (Feature 005)
+    // Scenario 18: Multi-Horizon Goal Estimations Card without removed Pace Grid (Feature 005)
     // =========================================================================
     @Test
-    fun scenario18_twoByTwoPaceGridAndMultiHorizonGoalEstimationsRendersAt360dpFontScale13() {
+    fun scenario18_multiHorizonGoalEstimationsWithoutPaceGridRendersAt360dpFontScale13() {
         val cycleStart = LocalDate.of(2026, 9, 28)
         val referenceDate = LocalDate.of(2026, 10, 22)
         val cycleEnd = LocalDate.of(2026, 12, 28)
