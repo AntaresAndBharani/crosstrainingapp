@@ -2,6 +2,7 @@ package com.fractanomics.crosstraining.data
 
 import android.content.Context
 import com.fractanomics.crosstraining.data.model.UserRole
+import com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights
 import com.fractanomics.crosstraining.ui.theme.AppThemeMode
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
 import com.fractanomics.crosstraining.ui.timer.WorkoutWarmupDefaults
@@ -84,6 +85,11 @@ open class DataModeManager(
     )
     val defaultTransitionSeconds: StateFlow<Int> = _defaultTransitionSeconds
 
+    private val _weeklyBodyWeightWeights = MutableStateFlow(
+        WeeklyBodyWeightWeights.parseOrDefault(prefs?.getString(KEY_WEEKLY_BW_WEIGHTS, null))
+    )
+    val weeklyBodyWeightWeights: StateFlow<WeeklyBodyWeightWeights> = _weeklyBodyWeightWeights
+
     /** Set and persist the app theme mode. */
     fun setThemeMode(mode: AppThemeMode) {
         prefs?.edit()?.putString(KEY_THEME_MODE, mode.name)?.apply()
@@ -127,6 +133,19 @@ open class DataModeManager(
     fun resetDefaultTransitionSeconds() {
         prefs?.edit()?.remove(KEY_DEFAULT_TRANSITION_SECONDS)?.apply()
         _defaultTransitionSeconds.value = WorkoutTimerQueueBuilder.DEFAULT_TRANSITION_SECONDS
+    }
+
+    /** Persist global default Weekly Body Weight horizon weights (`w7:w14:w21:w28`). */
+    fun setWeeklyBodyWeightWeights(weights: WeeklyBodyWeightWeights) {
+        val clean = weights.sanitized()
+        prefs?.edit()?.putString(KEY_WEEKLY_BW_WEIGHTS, clean.ratioString)?.apply()
+        _weeklyBodyWeightWeights.value = clean
+    }
+
+    /** Reset global default Weekly Body Weight horizon weights back to factory `3:4:2:1`. */
+    fun resetWeeklyBodyWeightWeights() {
+        prefs?.edit()?.remove(KEY_WEEKLY_BW_WEIGHTS)?.apply()
+        _weeklyBodyWeightWeights.value = WeeklyBodyWeightWeights.DEFAULT
     }
 
     /** Save authenticated user session to survive app updates and reboots. */
@@ -308,5 +327,6 @@ open class DataModeManager(
         const val KEY_LIBRARY_DRAFTS_DEMO = "library_drafts_demo"
         const val KEY_WORKOUT_WARMUP_DEFAULTS = "workoutWarmupDefaults"
         const val KEY_DEFAULT_TRANSITION_SECONDS = "defaultTransitionSeconds"
+        const val KEY_WEEKLY_BW_WEIGHTS = "weeklyBodyWeightWeights"
     }
 }

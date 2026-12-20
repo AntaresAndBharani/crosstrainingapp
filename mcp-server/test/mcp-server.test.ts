@@ -736,6 +736,50 @@ describe("CrossTraining Remote MCP Server (OAuth 2.1 + DCR + Tools)", () => {
     );
   });
 
+  it("supports custom horizonWeights in computeWeightMomentumAnalytics and defaults to 3:4:2:1", () => {
+    const entries = Array.from({ length: 30 }, (_, d) => {
+      const date = new Date(Date.UTC(2026, 9, 1 + d)).toISOString().slice(0, 10);
+      return { isoDate: date, weightKg: 80.0 - d * 0.1 };
+    });
+
+    const defaultRes = computeWeightMomentumAnalytics(entries, {
+      subcycleType: "FAT_LOSS",
+      cycleStartDate: "2026-10-01",
+      cycleFinishDate: "2026-11-26",
+    });
+    assert.deepEqual(defaultRes.weekly_body_weight_composite.formula_weights, {
+      "7d": 3,
+      "14d": 4,
+      "21d": 2,
+      "28d": 1,
+    });
+
+    const d7Only = computeWeightMomentumAnalytics(entries, {
+      subcycleType: "FAT_LOSS",
+      cycleStartDate: "2026-10-01",
+      cycleFinishDate: "2026-11-26",
+      horizonWeights: { "7d": 1, "14d": 0, "21d": 0, "28d": 0 },
+    });
+    assert.deepEqual(d7Only.weekly_body_weight_composite.formula_weights, {
+      "7d": 1,
+      "14d": 0,
+      "21d": 0,
+      "28d": 0,
+    });
+    assert.equal(
+      d7Only.weekly_body_weight_composite.current_kg,
+      d7Only.horizons["7d"].avg_kg
+    );
+
+    const smooth = computeWeightMomentumAnalytics(entries, {
+      subcycleType: "FAT_LOSS",
+      cycleStartDate: "2026-10-01",
+      cycleFinishDate: "2026-11-26",
+      horizonWeights: { "7d": 1, "14d": 2, "21d": 3, "28d": 4 },
+    });
+    assert.ok(smooth.weekly_body_weight_composite.current_kg! > defaultRes.weekly_body_weight_composite.current_kg!);
+  });
+
   it("replays the exact 6-order Gemini conversation (active cycle discovery + 2RM->3RM Snatch + 5 new goals) in 1 batch call", async () => {
     const athleteToken = await issueAccessTokenForIdToken("valid-firebase-id-token-athlete");
     const athleteCtx = { uid: "athlete-uid-001", env: "production" as const };
@@ -3323,6 +3367,28 @@ describe("GET /export/sheets (Read-Only Google Sheets Bridge)", () => {
       assert.equal(fatLossPayload.active_cycle.subcycle_type, "FAT_LOSS");
       assert.equal(fatLossPayload.active_cycle.target_min_pct_wk, -1.0);
       assert.equal(fatLossPayload.active_cycle.target_max_pct_wk, -0.25);
+
+      // Query override ?weights=2:4:3:1 updates formula_weights; invalid zero-sum returns 400
+      const customWeightsRes = await fetch(
+        `${srv.url}/export/sheets?weights=2:4:3:1`,
+        { headers: { Authorization: `Bearer ${SHEETS_TOKEN}` } }
+      );
+      assert.equal(customWeightsRes.status, 200);
+      const customWeightsPayload = (await customWeightsRes.json()) as SheetsExportPayload;
+      assert.deepEqual(customWeightsPayload.active_cycle.formula_weights, {
+        "7d": 2,
+        "14d": 4,
+        "21d": 3,
+        "28d": 1,
+      });
+
+      const invalidWeightsRes = await fetch(
+        `${srv.url}/export/sheets?weights=0:0:0:0`,
+        { headers: { Authorization: `Bearer ${SHEETS_TOKEN}` } }
+      );
+      assert.equal(invalidWeightsRes.status, 400);
+      const invalidWeightsBody = (await invalidWeightsRes.json()) as { error: string };
+      assert.equal(invalidWeightsBody.error, "invalid_request");
     } finally {
       await srv.close();
     }

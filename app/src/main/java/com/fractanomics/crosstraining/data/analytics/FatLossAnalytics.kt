@@ -12,6 +12,7 @@ import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.data.model.WeightEntry
 import com.fractanomics.crosstraining.data.model.WeightMeasureSource
+import com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights
 import com.fractanomics.crosstraining.data.model.WeightSubcycleType
 import kotlin.math.pow
 import java.math.BigDecimal
@@ -837,7 +838,9 @@ sealed class CycleMomentumState {
         val cycleTimelineHeaderText: String,
         val subtypeTargetHeaderText: String,
         val projectedFinishHeaderText: String,
-        val estimatedFinishWeightText: String? = null
+        val estimatedFinishWeightText: String? = null,
+        val horizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+        val isUsingCycleWeightOverride: Boolean = false
     ) : CycleMomentumState()
 }
 
@@ -3575,9 +3578,17 @@ object FatLossAnalytics {
      *     BW_weekly(t) = (3 * Avg_7D(t) + 4 * Avg_14D(t) + 2 * Avg_21D(t) + 1 * Avg_28D(t)) / 10.0
      */
     fun computeDailyHorizonSnapshots(
-        timeline: List<DailyWeightPoint>
+        timeline: List<DailyWeightPoint>,
+        weights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT
     ): List<DailyHorizonSnapshot> {
         if (timeline.isEmpty()) return emptyList()
+
+        val effectiveWeights = weights.sanitized()
+        val w7 = effectiveWeights.weight7d.toDouble()
+        val w14 = effectiveWeights.weight14d.toDouble()
+        val w21 = effectiveWeights.weight21d.toDouble()
+        val w28 = effectiveWeights.weight28d.toDouble()
+        val wSum = effectiveWeights.sum.toDouble()
 
         val prefixSums = DoubleArray(timeline.size + 1)
         for (i in timeline.indices) {
@@ -3598,12 +3609,7 @@ object FatLossAnalytics {
             val avg14 = windowAverage(idx, 14)
             val avg21 = windowAverage(idx, 21)
             val avg28 = windowAverage(idx, 28)
-            val weeklyBw = (
-                WEEKLY_BW_WEIGHT_7D * avg7 +
-                    WEEKLY_BW_WEIGHT_14D * avg14 +
-                    WEEKLY_BW_WEIGHT_21D * avg21 +
-                    WEEKLY_BW_WEIGHT_28D * avg28
-                ) / WEEKLY_BW_WEIGHT_SUM
+            val weeklyBw = (w7 * avg7 + w14 * avg14 + w21 * avg21 + w28 * avg28) / wSum
 
             DailyHorizonSnapshot(
                 date = point.date,
@@ -3922,12 +3928,15 @@ object FatLossAnalytics {
         entries: List<WeightEntry>,
         cycle: Cycle,
         today: LocalDate = LocalDate.now(),
-        weightUnit: String = "kg"
+        weightUnit: String = "kg",
+        globalDefaultWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT
     ): CycleMomentumState {
         val timeline = interpolateDailyWeightTimeline(entries, referenceDate = today)
         if (timeline.isEmpty()) return CycleMomentumState.Empty
 
-        val snapshots = computeDailyHorizonSnapshots(timeline)
+        val effectiveWeights = cycle.effectiveHorizonWeights(globalDefaultWeights)
+        val isUsingCycleWeightOverride = cycle.hasCustomHorizonWeights
+        val snapshots = computeDailyHorizonSnapshots(timeline, effectiveWeights)
         val latest = snapshots.last()
         val totalDays = snapshots.size
         val isCalibrating = totalDays < CALIBRATION_REQUIRED_DAYS
@@ -3946,6 +3955,8 @@ object FatLossAnalytics {
         val isCycleComplete = daysRemaining <= 0L
         val isFinalWeek = daysRemaining in 1L..6L
 
+        val maxActiveWindow = effectiveWeights.maxActiveWindowDays()
+
         fun buildMomentumRow(
             windowDays: Int,
             isPrimaryComposite: Boolean,
@@ -3953,7 +3964,7 @@ object FatLossAnalytics {
             anchorKg: Double?
         ): HorizonMomentumRow {
             val effectiveWindow = if (isPrimaryComposite) {
-                kotlin.math.min(totalDays, 28)
+                kotlin.math.min(totalDays, maxActiveWindow)
             } else {
                 kotlin.math.min(totalDays, windowDays)
             }
@@ -4071,7 +4082,9 @@ object FatLossAnalytics {
             cycleTimelineHeaderText = cycleTimelineHeaderText,
             subtypeTargetHeaderText = subtypeTargetHeaderText,
             projectedFinishHeaderText = projectedFinishHeaderText,
-            estimatedFinishWeightText = estimatedFinishWeightText
+            estimatedFinishWeightText = estimatedFinishWeightText,
+            horizonWeights = effectiveWeights,
+            isUsingCycleWeightOverride = isUsingCycleWeightOverride
         )
     }
 }

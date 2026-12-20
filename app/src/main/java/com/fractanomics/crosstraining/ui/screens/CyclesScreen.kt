@@ -92,7 +92,9 @@ import com.fractanomics.crosstraining.data.model.CycleType
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.WeightEntry
+import com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights
 import com.fractanomics.crosstraining.data.model.WeightSubcycleType
+import com.fractanomics.crosstraining.ui.components.WeeklyBodyWeightWeightsEditorContent
 import com.fractanomics.crosstraining.ui.AppViewModel
 import com.fractanomics.crosstraining.ui.components.DateField
 import com.fractanomics.crosstraining.ui.components.DestructiveConfirmationDialog
@@ -119,6 +121,7 @@ fun CyclesScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val exercises by viewModel.exercises.collectAsStateWithLifecycle()
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
+    val defaultHorizonWeights by viewModel.weeklyBodyWeightWeights.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -227,6 +230,7 @@ fun CyclesScreen(
             original = editing,
             existingGoals = currentGoals,
             exercises = exercises,
+            defaultHorizonWeights = defaultHorizonWeights,
             onDismiss = { showEditor = false },
             onSave = { cycle, goals, makeActive ->
                 viewModel.saveCycleWithGoals(cycle, goals, makeActive)
@@ -299,9 +303,9 @@ private fun CycleCard(
             }
             Text(range, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -314,6 +318,20 @@ private fun CycleCard(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
+                }
+                cycle.horizonWeightsOverride?.let { overrideWeights ->
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            "Weights: ${overrideWeights.ratioString}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
@@ -1272,10 +1290,15 @@ fun CycleEditorDialog(
     onSave: (Cycle, List<CycleGoal>, Boolean) -> Unit,
     onFetchBestRm: (suspend (exerciseId: Long, reps: Int) -> Double?)? = null,
     onFetchLatestWeight: (suspend (date: LocalDate, minDate: LocalDate) -> WeightEntry?)? = null,
-    onFetchBestMetricValue: (suspend (exerciseId: Long, metric: MetricType, reps: Int) -> Double?)? = null
+    onFetchBestMetricValue: (suspend (exerciseId: Long, metric: MetricType, reps: Int) -> Double?)? = null,
+    defaultHorizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT
 ) {
     var name by remember { mutableStateOf(original?.name ?: "") }
     var goal by remember { mutableStateOf(original?.cleanGoal ?: "") }
+    var useCustomWeights by remember { mutableStateOf(original?.hasCustomHorizonWeights ?: false) }
+    var customWeights by remember {
+        mutableStateOf(original?.horizonWeightsOverride ?: defaultHorizonWeights.sanitized())
+    }
     var subcycleType by remember {
         mutableStateOf(
             original?.subcycleType
@@ -1534,6 +1557,82 @@ fun CycleEditorDialog(
                                     }
                                 } else null,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Weekly Body Weight Horizon Weights (per-cycle override or inherit global default)
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Weekly Body Weight Weights",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = if (useCustomWeights) customWeights.ratioString else defaultHorizonWeights.ratioString,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = !useCustomWeights,
+                                onClick = { useCustomWeights = false },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                label = {
+                                    Text("Global Default (${defaultHorizonWeights.ratioString})")
+                                }
+                            )
+                            FilterChip(
+                                selected = useCustomWeights,
+                                onClick = {
+                                    if (!useCustomWeights) {
+                                        customWeights = original?.horizonWeightsOverride ?: defaultHorizonWeights.sanitized()
+                                    }
+                                    useCustomWeights = true
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                label = { Text("Custom for Cycle") }
+                            )
+                        }
+
+                        if (useCustomWeights) {
+                            WeeklyBodyWeightWeightsEditorContent(
+                                weights = customWeights,
+                                onWeightsChange = { customWeights = it }
+                            )
+                        } else {
+                            Text(
+                                text = "Inherits global default: ${defaultHorizonWeights.displayLabel()}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -2055,17 +2154,18 @@ fun CycleEditorDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && !isTargetInvalid,
+                enabled = name.isNotBlank() && !isTargetInvalid && (!useCustomWeights || customWeights.isValid),
                 onClick = {
                     val finalStartWeight = startingWeightStr.replace(',', '.').toDoubleOrNull()
                     val finalTargetWeight = targetWeightStr.replace(',', '.').toDoubleOrNull()
                     val finalIsAutoDerived = isBaselineAutoDerived && finalStartWeight != null
+                    val finalWeightsOverride = if (useCustomWeights) customWeights.sanitized() else null
 
                     val finalCycle = (original ?: Cycle(name = "", startDate = startDate)).copy(
                         name = name.trim(),
                         startDate = startDate,
                         endDate = endDate,
-                        goal = Cycle.encodeSubcycleMetadata(goal.trim(), subcycleType),
+                        goal = Cycle.encodeCycleMetadata(goal.trim(), subcycleType, finalWeightsOverride),
                         type = cycleType,
                         fastDaysOfWeek = fastDaysOfWeek,
                         restDaysOfWeek = restDaysOfWeek,

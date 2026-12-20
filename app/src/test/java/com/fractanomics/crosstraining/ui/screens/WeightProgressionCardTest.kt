@@ -1798,4 +1798,46 @@ class WeightProgressionCardTest {
         )
         assertNull(resolveWeeklyBodyWeightEstimatedFinishText(nonCompositeRow, "kg"))
     }
+
+    @Test
+    fun horizonWeightShareLabels_and_ratioPillResolvers_formatCorrectly() {
+        val balanced = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights.DEFAULT
+        assertEquals("3:4:2:1 ▾", resolveHorizonWeightsPillText(balanced, isCycleOverride = false))
+        assertEquals("Custom · 3:4:2:1 ▾", resolveHorizonWeightsPillText(balanced, isCycleOverride = true))
+        assertTrue(
+            resolveHorizonWeightsPillContentDescription(balanced, isCycleOverride = true)
+                .contains("cycle override")
+        )
+
+        val row7d = HorizonMomentumRow(
+            windowDays = 7,
+            isPrimaryComposite = false,
+            effectiveWindowDays = 7,
+            currentWeightKg = 77.8,
+            currentWeightInUnit = 77.8,
+            anchorWeightKg = 78.29,
+            weeklyPaceKg = -0.49,
+            weeklyPaceInUnit = -0.49,
+            weeklyMomentumPct = -0.6259,
+            zone = MomentumZone.FAT_LOSS,
+            complianceStatus = CorridorComplianceStatus.WARNING_FAT_LOSS_PHASE,
+            severity = MomentumSeverity.WARNING_AMBER,
+            statusLabel = "Warning: Fat loss phase",
+            diagnosticMessage = null,
+            gaugePosition = 0.262f
+        )
+        assertEquals(
+            "7D Avg (30%): 77.8 kg (-0.49 kg/wk · -0.63%/wk)",
+            resolveHorizonMomentumLeftLabel(row7d, "kg", calibrationDay = 8, weightSharePct = 30)
+        )
+        assertEquals(
+            "7D Avg (0%): 77.8 kg (-0.49 kg/wk · -0.63%/wk)",
+            resolveHorizonMomentumContentDescription(row7d, "kg", calibrationDay = 8, weightSharePct = 0)
+        )
+        // Legacy 3-arg call remains untouched
+        assertEquals(
+            "7D Avg: 77.8 kg (-0.49 kg/wk · -0.63%/wk)",
+            resolveHorizonMomentumLeftLabel(row7d, "kg", calibrationDay = 8)
+        )
+    }
 }

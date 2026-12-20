@@ -226,6 +226,45 @@ class DataModeManagerTest {
         assertFalse(fakePrefs.contains("defaultTransitionSeconds"))
     }
 
+    @Test
+    fun weeklyBodyWeightWeights_coldStartDefaultsPersistsSanitizesAndResets() {
+        val fakePrefs = FakeTrackingSharedPreferences()
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertEquals(
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights.DEFAULT,
+            manager.weeklyBodyWeightWeights.value
+        )
+
+        val custom = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights(2, 4, 3, 1)
+        manager.setWeeklyBodyWeightWeights(custom)
+        assertEquals(custom, manager.weeklyBodyWeightWeights.value)
+        assertEquals("2:4:3:1", fakePrefs.getString("weeklyBodyWeightWeights", null))
+
+        val reloaded = DataModeManager(context = null, sharedPreferences = fakePrefs)
+        assertEquals(custom, reloaded.weeklyBodyWeightWeights.value)
+
+        // Zero-sum weights fall back to factory 3:4:2:1
+        val dirtyPrefs = FakeTrackingSharedPreferences(mapOf("weeklyBodyWeightWeights" to "0:0:0:0"))
+        assertEquals(
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights.DEFAULT,
+            DataModeManager(context = null, sharedPreferences = dirtyPrefs).weeklyBodyWeightWeights.value
+        )
+        val corruptPrefs = FakeTrackingSharedPreferences(mapOf("weeklyBodyWeightWeights" to "bad-value"))
+        assertEquals(
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights.DEFAULT,
+            DataModeManager(context = null, sharedPreferences = corruptPrefs).weeklyBodyWeightWeights.value
+        )
+
+        // Reset restores factory 3:4:2:1 and removes key
+        reloaded.resetWeeklyBodyWeightWeights()
+        assertEquals(
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights.DEFAULT,
+            reloaded.weeklyBodyWeightWeights.value
+        )
+        assertFalse(fakePrefs.contains("weeklyBodyWeightWeights"))
+    }
+
     /**
      * In-memory SharedPreferences fake to track read/write operations on preference keys.
      */

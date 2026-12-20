@@ -35,6 +35,12 @@ export interface SheetsExportOptions {
   cycleStartDate?: string;
   cycleFinishDate?: string;
   asOfDate?: string;
+  horizonWeights?: {
+    "7d": number;
+    "14d": number;
+    "21d": number;
+    "28d": number;
+  };
 }
 
 export interface SheetsActiveCycleSummary {
@@ -51,6 +57,12 @@ export interface SheetsActiveCycleSummary {
   status: string;
   estimated_finish_momentum_kg: number | null;
   estimated_finish_pace_kg: number | null;
+  formula_weights?: {
+    "7d": number;
+    "14d": number;
+    "21d": number;
+    "28d": number;
+  };
 }
 
 export interface SheetsSessionSetRow {
@@ -290,11 +302,13 @@ export async function buildSheetsExport(
     cycleStartDate: activeCycleStartDate,
     cycleFinishDate: options.cycleFinishDate,
     asOfDate: options.asOfDate,
+    horizonWeights: options.horizonWeights,
   });
 
   const weights = computeDailyWeightSeries(activeWeights, {
     subcycleType: effectiveSubcycleType,
     asOfDate: options.asOfDate,
+    horizonWeights: options.horizonWeights,
   });
 
   const activeCycleCorridor = SUBCYCLE_CORRIDORS[effectiveSubcycleType];
@@ -318,6 +332,8 @@ export async function buildSheetsExport(
     estimated_finish_pace_kg:
       momentumAnalytics.weekly_body_weight_composite
         .estimated_finish_weight_pace_kg,
+    formula_weights:
+      momentumAnalytics.weekly_body_weight_composite.formula_weights,
   };
 
   // Flatten sessions & sets

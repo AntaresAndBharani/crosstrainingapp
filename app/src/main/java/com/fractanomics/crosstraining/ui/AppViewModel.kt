@@ -952,6 +952,26 @@ class AppViewModel(
         UserCloudSyncManager.uploadUserData(data.realRepository)
     }
 
+    // --- Weekly Body Weight Horizon Weights -------------------------------------
+    val weeklyBodyWeightWeights: StateFlow<com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights> =
+        data.weeklyBodyWeightWeights
+
+    fun setWeeklyBodyWeightWeights(weights: com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights) {
+        data.setWeeklyBodyWeightWeights(weights)
+    }
+
+    fun resetWeeklyBodyWeightWeights() {
+        data.resetWeeklyBodyWeightWeights()
+    }
+
+    fun updateCycleHorizonWeights(
+        cycle: Cycle,
+        weightsOverride: com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights?
+    ) = viewModelScope.launch {
+        repo.saveCycle(cycle.withHorizonWeights(weightsOverride))
+        UserCloudSyncManager.uploadUserData(data.realRepository)
+    }
+
     // --- Cycles ---------------------------------------------------------------
     fun saveCycle(cycle: Cycle, makeActive: Boolean = false) = viewModelScope.launch {
         val id = repo.saveCycle(cycle)

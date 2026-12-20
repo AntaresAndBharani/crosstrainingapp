@@ -40,6 +40,7 @@ function syncCrossTrainingData() {
     ["SUBCYCLE_TYPE", "subcycleType"],
     ["CYCLE_START_DATE", "cycleStartDate"],
     ["CYCLE_FINISH_DATE", "cycleFinishDate"],
+    ["HORIZON_WEIGHTS", "weights"],
   ];
   for (var i = 0; i < optionalParams.length; i++) {
     var propVal = (props.getProperty(optionalParams[i][0]) || "").trim();

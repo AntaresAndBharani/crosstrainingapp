@@ -5063,4 +5063,79 @@ class FatLossAnalyticsTest {
         assertEquals(0.0, extremeNeg.momentumWeightKg, 1e-9)
         assertEquals(0.0, extremeNeg.paceWeightKg, 1e-9)
     }
+
+    @Test
+    fun customHorizonWeights_recalculatesCompositeAndRespectsCycleOverridePrecedence() {
+        val start = LocalDate.of(2026, 10, 1)
+        val today = start.plusDays(29) // 30 daily points (day 1..30)
+        // Steadily dropping 0.1 kg/day so all 4 horizons (7D, 14D, 21D, 28D) have distinct averages.
+        val entries = (0..29).map { d ->
+            WeightEntry(
+                date = start.plusDays(d.toLong()),
+                weightKg = 80.0 - d * 0.1,
+                updatedAtMillis = 1_000L + d
+            )
+        }
+        val timeline = FatLossAnalytics.interpolateDailyWeightTimeline(entries, referenceDate = today)
+
+        // 7D Only (1:0:0:0) equals avg7dKg exactly
+        val d7Weights = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.SEVEN_DAY_ONLY.weights
+        val d7Latest = FatLossAnalytics.computeDailyHorizonSnapshots(timeline, d7Weights).last()
+        assertEquals(d7Latest.avg7dKg, d7Latest.weeklyBodyWeightKg, 1e-9)
+
+        // 14D Only (0:1:0:0) equals avg14dKg exactly
+        val d14Weights = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.FOURTEEN_DAY_ONLY.weights
+        val d14Latest = FatLossAnalytics.computeDailyHorizonSnapshots(timeline, d14Weights).last()
+        assertEquals(d14Latest.avg14dKg, d14Latest.weeklyBodyWeightKg, 1e-9)
+
+        // Smooth (1:2:3:4) > Smooth-Balanced (2:4:3:1) > Balanced (3:4:2:1) > Recent-Focused (4:3:2:1) on a falling trend
+        val smooth = FatLossAnalytics.computeDailyHorizonSnapshots(
+            timeline,
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.SMOOTH.weights
+        ).last()
+        val smoothBal = FatLossAnalytics.computeDailyHorizonSnapshots(
+            timeline,
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.SMOOTH_BALANCED.weights
+        ).last()
+        val balanced = FatLossAnalytics.computeDailyHorizonSnapshots(timeline).last()
+        val recent = FatLossAnalytics.computeDailyHorizonSnapshots(
+            timeline,
+            com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.RECENT_FOCUSED.weights
+        ).last()
+        assertTrue(smooth.weeklyBodyWeightKg > smoothBal.weeklyBodyWeightKg)
+        assertTrue(smoothBal.weeklyBodyWeightKg > balanced.weeklyBodyWeightKg)
+        assertTrue(balanced.weeklyBodyWeightKg > recent.weeklyBodyWeightKg)
+
+        // Per-cycle override takes precedence over global default on a Strength cycle
+        val globalDefault = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.EQUAL.weights
+        val strengthInherit = Cycle(
+            name = "Strength",
+            startDate = start,
+            endDate = start.plusWeeks(8),
+            type = CycleType.STRENGTH_WEIGHTLIFTING
+        )
+        val inheritedState = FatLossAnalytics.computeCycleMomentumState(
+            entries = entries,
+            cycle = strengthInherit,
+            today = today,
+            weightUnit = "kg",
+            globalDefaultWeights = globalDefault
+        ) as CycleMomentumState.Active
+        assertEquals(globalDefault, inheritedState.horizonWeights)
+        assertFalse(inheritedState.isUsingCycleWeightOverride)
+
+        val cycleOverride = com.fractanomics.crosstraining.data.model.WeeklyBodyWeightPreset.SEVEN_DAY_ONLY.weights
+        val strengthOverride = strengthInherit.withHorizonWeights(cycleOverride)
+        val overrideState = FatLossAnalytics.computeCycleMomentumState(
+            entries = entries,
+            cycle = strengthOverride,
+            today = today,
+            weightUnit = "kg",
+            globalDefaultWeights = globalDefault
+        ) as CycleMomentumState.Active
+        assertEquals(cycleOverride, overrideState.horizonWeights)
+        assertTrue(overrideState.isUsingCycleWeightOverride)
+        assertEquals(7, overrideState.weeklyBodyWeightRow.effectiveWindowDays)
+        assertEquals(d7Latest.avg7dKg, overrideState.weeklyBodyWeightRow.currentWeightKg, 1e-9)
+    }
 }
