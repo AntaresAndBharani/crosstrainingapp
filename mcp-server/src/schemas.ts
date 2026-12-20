@@ -1992,12 +1992,68 @@ const weightSubcycleTypeSchema = () =>
       "Active subcycle regime: FAT_LOSS (-1.00% to -0.25%/wk), RECOMPOSITION (-0.25% to +0.25%/wk), or MUSCLE_GAIN (+0.25% to +0.75%/wk). Legacy aliases WEIGHT_LOSS and WEIGHT_GAIN are also accepted."
     );
 
+export interface HorizonWeights {
+  "7d": number;
+  "14d": number;
+  "21d": number;
+  "28d": number;
+}
+
+export const DEFAULT_HORIZON_WEIGHTS: HorizonWeights = {
+  "7d": 3,
+  "14d": 4,
+  "21d": 2,
+  "28d": 1,
+};
+
+export const HorizonWeightsInputSchema = z
+  .object({
+    "7d": z.number().int().min(0).max(10).describe("Weight for 7D rolling average (0–10; 0 disables horizon)"),
+    "14d": z.number().int().min(0).max(10).describe("Weight for 14D rolling average (0–10; 0 disables horizon)"),
+    "21d": z.number().int().min(0).max(10).describe("Weight for 21D rolling average (0–10; 0 disables horizon)"),
+    "28d": z.number().int().min(0).max(10).describe("Weight for 28D rolling average (0–10; 0 disables horizon)"),
+  })
+  .refine(
+    (w) => w["7d"] + w["14d"] + w["21d"] + w["28d"] > 0,
+    "At least one horizon weight must be greater than 0."
+  );
+
+export function parseHorizonWeightsString(raw: string): HorizonWeights | null {
+  const match = /^\s*(\d+)\s*:\s*(\d+)\s*:\s*(\d+)\s*:\s*(\d+)\s*$/.exec(raw);
+  if (!match) return null;
+  const w7 = Number(match[1]);
+  const w14 = Number(match[2]);
+  const w21 = Number(match[3]);
+  const w28 = Number(match[4]);
+  const inRange = (v: number) => Number.isInteger(v) && v >= 0 && v <= 10;
+  if (!inRange(w7) || !inRange(w14) || !inRange(w21) || !inRange(w28)) return null;
+  if (w7 + w14 + w21 + w28 <= 0) return null;
+  return { "7d": w7, "14d": w14, "21d": w21, "28d": w28 };
+}
+
+export function normalizeHorizonWeights(weights?: Partial<HorizonWeights>): HorizonWeights {
+  if (!weights) return { ...DEFAULT_HORIZON_WEIGHTS };
+  const clamp = (v: number | undefined, fallback: number) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+    return Math.min(10, Math.max(0, Math.round(v)));
+  };
+  const candidate: HorizonWeights = {
+    "7d": clamp(weights["7d"], DEFAULT_HORIZON_WEIGHTS["7d"]),
+    "14d": clamp(weights["14d"], DEFAULT_HORIZON_WEIGHTS["14d"]),
+    "21d": clamp(weights["21d"], DEFAULT_HORIZON_WEIGHTS["21d"]),
+    "28d": clamp(weights["28d"], DEFAULT_HORIZON_WEIGHTS["28d"]),
+  };
+  const sum = candidate["7d"] + candidate["14d"] + candidate["21d"] + candidate["28d"];
+  return sum > 0 ? candidate : { ...DEFAULT_HORIZON_WEIGHTS };
+}
+
 export const GetWeightMomentumAnalyticsInputSchema = {
   subcycleType: weightSubcycleTypeSchema().optional().describe("Subcycle regime (defaults to RECOMPOSITION)"),
   cycleName: z.string().max(200).optional().describe("Optional cycle name (defaults to 'Active Cycle')"),
   cycleStartDate: isoDateSchema().optional().describe("Optional cycle start date in YYYY-MM-DD"),
   cycleFinishDate: isoDateSchema().optional().describe("Optional cycle finish date in YYYY-MM-DD"),
   asOfDate: isoDateSchema().optional().describe("Optional evaluation anchor date in YYYY-MM-DD (weigh-ins after it are ignored; defaults to the latest weigh-in date)"),
+  horizonWeights: HorizonWeightsInputSchema.optional().describe("Optional custom weights (0–10 integers, sum > 0) for the 7D/14D/21D/28D Weekly Body Weight composite (defaults to 3:4:2:1)"),
   includeDailyTimeline: z.boolean().optional().describe("Whether to include the interpolated daily REAL/THEORETICAL timeline in the response"),
 };
 
@@ -2193,13 +2249,21 @@ function buildDailyWeightSnapshots(
     notes?: string;
     isDeleted?: boolean;
   }>,
-  options: { asOfDate?: string } = {}
+  options: { asOfDate?: string; horizonWeights?: Partial<HorizonWeights> } = {}
 ): {
   snapshots: DailyWeightSnapshot[];
   firstRealDate: string;
   lastRealDate: string;
   effectiveAsOf: string;
+  resolvedWeights: HorizonWeights;
 } {
+  const resolvedWeights = normalizeHorizonWeights(options.horizonWeights);
+  const w7 = resolvedWeights["7d"];
+  const w14 = resolvedWeights["14d"];
+  const w21 = resolvedWeights["21d"];
+  const w28 = resolvedWeights["28d"];
+  const wSum = w7 + w14 + w21 + w28;
+
   const validMap = new Map<string, { weightKg: number; notes: string }>();
   for (const e of entries) {
     const resolvedDate = typeof e.isoDate === "string" ? e.isoDate : String(e.date ?? "");
@@ -2273,7 +2337,7 @@ function buildDailyWeightSnapshots(
     const avg14d = windowAvg(14);
     const avg21d = windowAvg(21);
     const avg28d = windowAvg(28);
-    const weeklyComposite = (3 * avg7d + 4 * avg14d + 2 * avg21d + 1 * avg28d) / 10;
+    const weeklyComposite = (w7 * avg7d + w14 * avg14d + w21 * avg21d + w28 * avg28d) / wSum;
     return {
       ...pt,
       avg7d,
@@ -2284,12 +2348,12 @@ function buildDailyWeightSnapshots(
     };
   });
 
-  return { snapshots, firstRealDate, lastRealDate, effectiveAsOf };
+  return { snapshots, firstRealDate, lastRealDate, effectiveAsOf, resolvedWeights };
 }
 
 /**
  * Computes the complete per-day weight analytics time series (linear interpolation, 7D/14D/21D/28D
- * moving averages, 3:4:2:1 Weekly Body Weight composite, and momentum %/status/zone) in chronological
+ * moving averages, configurable Weekly Body Weight composite, and momentum %/status/zone) in chronological
  * ascending order, maintaining exact mathematical parity with `computeWeightMomentumAnalytics`.
  */
 export function computeDailyWeightSeries(
@@ -2300,10 +2364,13 @@ export function computeDailyWeightSeries(
     notes?: string;
     isDeleted?: boolean;
   }>,
-  options: { subcycleType?: WeightSubcycleType; asOfDate?: string } = {}
+  options: { subcycleType?: WeightSubcycleType; asOfDate?: string; horizonWeights?: Partial<HorizonWeights> } = {}
 ): DailyWeightAnalyticsRow[] {
   const subcycleType: CanonicalWeightSubcycleType = normalizeWeightSubcycleType(options.subcycleType);
-  const { snapshots } = buildDailyWeightSnapshots(entries, { asOfDate: options.asOfDate });
+  const { snapshots } = buildDailyWeightSnapshots(entries, {
+    asOfDate: options.asOfDate,
+    horizonWeights: options.horizonWeights,
+  });
 
   return snapshots.map((curr, idx) => {
     const prev7 = idx >= 7 ? snapshots[idx - 7] : undefined;
@@ -2339,7 +2406,7 @@ export function computeDailyWeightSeries(
 }
 
 /**
- * Pure deterministic multi-horizon (7D/14D/21D/28D) and 3:4:2:1 Weekly Body Weight momentum
+ * Pure deterministic multi-horizon (7D/14D/21D/28D) and configurable (default 3:4:2:1) Weekly Body Weight momentum
  * analytics engine matching Android FatLossAnalytics.computeCycleMomentumState().
  */
 export function computeWeightMomentumAnalytics(
@@ -2350,6 +2417,7 @@ export function computeWeightMomentumAnalytics(
     cycleStartDate?: string;
     cycleFinishDate?: string;
     asOfDate?: string;
+    horizonWeights?: Partial<HorizonWeights>;
     includeDailyTimeline?: boolean;
   } = {}
 ) {
@@ -2357,8 +2425,9 @@ export function computeWeightMomentumAnalytics(
   const cycleName = options.cycleName ?? "Active Cycle";
   const corridor = SUBCYCLE_CORRIDORS[subcycleType];
 
-  const { snapshots, firstRealDate, effectiveAsOf } = buildDailyWeightSnapshots(entries, {
+  const { snapshots, firstRealDate, effectiveAsOf, resolvedWeights } = buildDailyWeightSnapshots(entries, {
     asOfDate: options.asOfDate,
+    horizonWeights: options.horizonWeights,
   });
 
   const totalTimelineDays = snapshots.length;
@@ -2471,7 +2540,7 @@ export function computeWeightMomentumAnalytics(
       max_kg: projectedMaxKg,
     },
     weekly_body_weight_composite: {
-      formula_weights: { "7d": 3, "14d": 4, "21d": 2, "28d": 1 },
+      formula_weights: { ...resolvedWeights },
       current_kg: currentCompositeKg,
       previous_week_kg: prevCompositeKg,
       weekly_rate_kg: compositeRateKg,

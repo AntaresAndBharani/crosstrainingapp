@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Palette
 import com.fractanomics.crosstraining.data.model.UserRole
+import com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights
+import com.fractanomics.crosstraining.ui.components.WeeklyBodyWeightWeightsEditorContent
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -142,6 +144,7 @@ fun ProfileScreen(
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
+    val defaultHorizonWeights by viewModel.weeklyBodyWeightWeights.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val credentialManager = remember { CredentialManager.create(context) }
@@ -469,6 +472,13 @@ fun ProfileScreen(
                 defaultTransitionSeconds = defaultTransitionSeconds,
                 onSaveDefaultTransitionSeconds = { viewModel.setDefaultTransitionSeconds(it) },
                 onResetDefaultTransitionSeconds = { viewModel.resetDefaultTransitionSeconds() }
+            )
+
+            // Weekly Body Weight Weights Defaults Card
+            WeeklyBodyWeightDefaultsCard(
+                defaultWeights = defaultHorizonWeights,
+                onSaveDefaultWeights = { viewModel.setWeeklyBodyWeightWeights(it) },
+                onResetDefaultWeights = { viewModel.resetWeeklyBodyWeightWeights() }
             )
 
             // Cloud Backup & Sync Card
@@ -1656,4 +1666,141 @@ private fun TimerDefaultsCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeeklyBodyWeightDefaultsCard(
+    defaultWeights: WeeklyBodyWeightWeights,
+    onSaveDefaultWeights: (WeeklyBodyWeightWeights) -> Unit,
+    onResetDefaultWeights: () -> Unit
+) {
+    val cleanDefault = defaultWeights.sanitized()
+    var draftWeights by remember(cleanDefault) { mutableStateOf(cleanDefault) }
+    var showSavedFeedback by remember { mutableStateOf(false) }
+    LaunchedEffect(showSavedFeedback) {
+        if (showSavedFeedback) {
+            delay(2_200L)
+            showSavedFeedback = false
+        }
+    }
+    val isCustomized = cleanDefault != WeeklyBodyWeightWeights.DEFAULT
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MonitorWeight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Weekly Body Weight Weights",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = cleanDefault.ratioString,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            Text(
+                text = "Global default weights for the 7D / 14D / 21D / 28D moving averages. Cycles without a custom override inherit these weights.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            WeeklyBodyWeightWeightsEditorContent(
+                weights = draftWeights,
+                onWeightsChange = {
+                    draftWeights = it
+                    showSavedFeedback = false
+                }
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Factory default: Balanced (${WeeklyBodyWeightWeights.DEFAULT.ratioString})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AnimatedVisibility(visible = showSavedFeedback) {
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isCustomized) {
+                        TextButton(
+                            onClick = {
+                                draftWeights = WeeklyBodyWeightWeights.DEFAULT
+                                onResetDefaultWeights()
+                                showSavedFeedback = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = "Reset (${WeeklyBodyWeightWeights.DEFAULT.ratioString})",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            onSaveDefaultWeights(draftWeights.sanitized())
+                            showSavedFeedback = true
+                        },
+                        enabled = draftWeights.isValid && draftWeights != cleanDefault,
+                        modifier = Modifier.heightIn(min = 52.dp)
+                    ) {
+                        Text(
+                            text = "Save",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 

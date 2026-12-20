@@ -461,7 +461,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "Get Weight Momentum Analytics",
       description:
-        "Compute multi-horizon (7D/14D/21D/28D) moving averages, 3:4:2:1 Weekly Body Weight composite, weekly momentum %, subcycle corridor status, projected finish weight window, and Momentum/Pace end-of-cycle estimated finish weights.",
+        "Compute multi-horizon (7D/14D/21D/28D) moving averages, configurable Weekly Body Weight composite (default 3:4:2:1), weekly momentum %, subcycle corridor status, projected finish weight window, and Momentum/Pace end-of-cycle estimated finish weights.",
       inputSchema: GetWeightMomentumAnalyticsInputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
     },
@@ -473,6 +473,7 @@ export function createCrossTrainingMcpServer(
         cycleStartDate: args.cycleStartDate,
         cycleFinishDate: args.cycleFinishDate,
         asOfDate: args.asOfDate,
+        horizonWeights: args.horizonWeights,
         includeDailyTimeline: args.includeDailyTimeline,
       });
       return jsonResult(analytics);

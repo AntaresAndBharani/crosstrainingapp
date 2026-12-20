@@ -40,7 +40,9 @@ import com.fractanomics.crosstraining.data.analytics.MomentumSeverity
 import com.fractanomics.crosstraining.data.analytics.MomentumZone
 import com.fractanomics.crosstraining.data.analytics.SubcyclePreviewProjection
 import com.fractanomics.crosstraining.data.model.WeightMeasureSource
+import com.fractanomics.crosstraining.data.model.WeeklyBodyWeightWeights
 import com.fractanomics.crosstraining.data.model.WeightSubcycleType
+import com.fractanomics.crosstraining.ui.components.WeeklyBodyWeightWeightsBottomSheet
 import com.fractanomics.crosstraining.ui.theme.CrimsonErrorContainerDark
 import com.fractanomics.crosstraining.ui.theme.CrimsonErrorContainerLight
 import com.fractanomics.crosstraining.ui.theme.CrimsonErrorDark
@@ -253,6 +255,7 @@ fun ProgressScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
+    val defaultHorizonWeights by viewModel.weeklyBodyWeightWeights.collectAsStateWithLifecycle()
     val dailyLogs by viewModel.dailyLogs.collectAsStateWithLifecycle()
 
     val nonDailyRoutines = remember(routines) { routines.filterNot { DailyRoutineCodec.isDailyRoutine(it) } }
@@ -399,15 +402,19 @@ fun ProgressScreen(
                         )
                     }
                     ProgressMode.CYCLE_GOALS -> {
+                        val liveCycleGoalCycle = selectedCycleGoalCycle?.let { sel ->
+                            cycles.firstOrNull { it.id == sel.id }
+                        } ?: activeCycle ?: cycles.firstOrNull()
                         CycleGoalsProgress(
                             cycles = cycles,
-                            currentCycle = selectedCycleGoalCycle ?: activeCycle ?: cycles.firstOrNull(),
+                            currentCycle = liveCycleGoalCycle,
                             cycleGoals = cycleGoals,
                             exercises = exercises,
                             sessions = sessions,
                             repMaxes = repMaxes,
                             weightEntries = weightEntries,
                             weightUnit = weightUnit,
+                            defaultHorizonWeights = defaultHorizonWeights,
                             onSelectCycle = { selectedCycleGoalCycle = it },
                             onUpdateSubcycleType = { cycle, subcycleType ->
                                 viewModel.updateCycleSubcycleType(cycle, subcycleType)
@@ -421,6 +428,38 @@ fun ProgressScreen(
                                     )
                                 }
                             },
+                            onUpdateCycleHorizonWeights = { cycle, weightsOverride ->
+                                viewModel.updateCycleHorizonWeights(cycle, weightsOverride)
+                                if (selectedCycleGoalCycle?.id == cycle.id) {
+                                    selectedCycleGoalCycle = cycle.withHorizonWeights(weightsOverride)
+                                }
+                                coroutineScope.launch {
+                                    val msg = if (weightsOverride != null) {
+                                        "Cycle weights updated to ${weightsOverride.ratioString}."
+                                    } else {
+                                        "Cycle reset to global default weights (${defaultHorizonWeights.ratioString})."
+                                    }
+                                    snackbarHostState.showSnackbar(
+                                        message = msg,
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            },
+                            onSetGlobalDefaultHorizonWeights = { cycle, weights ->
+                                viewModel.setWeeklyBodyWeightWeights(weights)
+                                if (cycle.hasCustomHorizonWeights) {
+                                    viewModel.updateCycleHorizonWeights(cycle, null)
+                                    if (selectedCycleGoalCycle?.id == cycle.id) {
+                                        selectedCycleGoalCycle = cycle.withHorizonWeights(null)
+                                    }
+                                }
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Global default weights saved (${weights.ratioString}).",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            },
                             onLogWeight = {
                                 editingWeightEntry = null
                                 showWeightSheet = true
@@ -428,7 +467,9 @@ fun ProgressScreen(
                         )
                     }
                     ProgressMode.FAT_LOSS -> {
-                        val currentFatLossCycle = selectedFatLossCycle
+                        val currentFatLossCycle = selectedFatLossCycle?.let { sel ->
+                            cycles.firstOrNull { it.id == sel.id }
+                        }
                             ?: activeCycle?.takeIf { it.type == CycleType.FAT_LOSS_BODYBUILDING }
                             ?: cycles.firstOrNull { it.type == CycleType.FAT_LOSS_BODYBUILDING }
                             ?: activeCycle
@@ -1260,7 +1301,10 @@ fun WeightProgressionCard(
     onLogWeight: () -> Unit,
     modifier: Modifier = Modifier,
     today: LocalDate = LocalDate.now(),
-    onUpdateSubcycleType: (WeightSubcycleType) -> Unit = {}
+    onUpdateSubcycleType: (WeightSubcycleType) -> Unit = {},
+    defaultHorizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+    onUpdateCycleHorizonWeights: (WeeklyBodyWeightWeights?) -> Unit = {},
+    onSetGlobalDefaultHorizonWeights: (WeeklyBodyWeightWeights) -> Unit = {}
 ) {
     // Universal cycle support: WeightProgressionCard renders across all training cycle types
 
@@ -1361,8 +1405,14 @@ fun WeightProgressionCard(
     val multiHorizonForecast = remember(weightEntries, cycle, today, weightUnit) {
         FatLossAnalytics.computeMultiHorizonForecast(weightEntries, cycle, today, weightUnit = weightUnit)
     }
-    val cycleMomentumState = remember(weightEntries, cycle, today, weightUnit) {
-        FatLossAnalytics.computeCycleMomentumState(weightEntries, cycle, today, weightUnit = weightUnit)
+    val cycleMomentumState = remember(weightEntries, cycle, today, weightUnit, defaultHorizonWeights) {
+        FatLossAnalytics.computeCycleMomentumState(
+            entries = weightEntries,
+            cycle = cycle,
+            today = today,
+            weightUnit = weightUnit,
+            globalDefaultWeights = defaultHorizonWeights
+        )
     }
     val requiredPace = remember(weightEntries, cycle, today, weightUnit) {
         FatLossAnalytics.computeRequiredPaceToEndDate(weightEntries, cycle, today, weightUnit)
@@ -1373,12 +1423,9 @@ fun WeightProgressionCard(
     val rollingWeightHero = remember(weightEntries, cycle.startDate, today) {
         FatLossAnalytics.computeRollingWeightHero(weightEntries, cycle.startDate, today)
     }
-    val sameDayTrio = if (cycle.type == CycleType.FAT_LOSS_BODYBUILDING) {
-        remember(weightEntries, cycle.startDate, today) {
-            FatLossAnalytics.computeSameDayWeightTrio(weightEntries, cycle.startDate, today)
-        }
-    } else {
-        null
+    // Universal cycle support: enable Same-Day Weigh-In trio for all training cycle types.
+    val sameDayTrio = remember(weightEntries, cycle.startDate, today) {
+        FatLossAnalytics.computeSameDayWeightTrio(weightEntries, cycle.startDate, today)
     }
 
     WeightProgressionHeroCard(
@@ -1411,7 +1458,19 @@ fun WeightProgressionCard(
         paceComparison28d = paceComparison28d,
         multiHorizonForecast = multiHorizonForecast,
         cycleMomentumState = cycleMomentumState,
-        onUpdateSubcycleType = onUpdateSubcycleType
+        onUpdateSubcycleType = onUpdateSubcycleType,
+        globalDefaultWeights = defaultHorizonWeights,
+        onUpdateCycleHorizonWeights = onUpdateCycleHorizonWeights,
+        onSetGlobalDefaultHorizonWeights = onSetGlobalDefaultHorizonWeights,
+        previewMomentumForWeights = { candidate ->
+            FatLossAnalytics.computeCycleMomentumState(
+                entries = weightEntries,
+                cycle = cycle.withHorizonWeights(candidate),
+                today = today,
+                weightUnit = weightUnit,
+                globalDefaultWeights = defaultHorizonWeights
+            ) as? CycleMomentumState.Active
+        }
     )
 }
 
@@ -2199,7 +2258,11 @@ fun WeightProgressionHeroCard(
     pace28: PaceRateResult? = null,
     paceComparison21d: PaceComparisonResult? = null,
     paceComparison28d: PaceComparisonResult? = null,
-    multiHorizonForecast: MultiHorizonForecastState? = null
+    multiHorizonForecast: MultiHorizonForecastState? = null,
+    globalDefaultWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+    onUpdateCycleHorizonWeights: (WeeklyBodyWeightWeights?) -> Unit = {},
+    onSetGlobalDefaultHorizonWeights: (WeeklyBodyWeightWeights) -> Unit = {},
+    previewMomentumForWeights: (WeeklyBodyWeightWeights) -> CycleMomentumState.Active? = { null }
 ) {
     val isImperial = weightUnit.equals("lbs", ignoreCase = true)
     val today7dWindowAvgKg = today7dAvgKg ?: rollingWeightHero?.today7dAvgKg
@@ -2501,7 +2564,11 @@ fun WeightProgressionHeroCard(
                     requiredPace = requiredPace,
                     multiHorizonForecast = multiHorizonForecast,
                     cycleMomentumState = cycleMomentumState,
-                    onUpdateSubcycleType = onUpdateSubcycleType
+                    onUpdateSubcycleType = onUpdateSubcycleType,
+                    globalDefaultWeights = globalDefaultWeights,
+                    onUpdateCycleHorizonWeights = onUpdateCycleHorizonWeights,
+                    onSetGlobalDefaultHorizonWeights = onSetGlobalDefaultHorizonWeights,
+                    previewMomentumForWeights = previewMomentumForWeights
                 )
             }
 
@@ -2721,12 +2788,20 @@ internal fun ForecastBanner(
     cycleMomentumState: CycleMomentumState? = null,
     onUpdateSubcycleType: (WeightSubcycleType) -> Unit = {},
     modifier: Modifier = Modifier,
-    multiHorizonForecast: MultiHorizonForecastState? = null
+    multiHorizonForecast: MultiHorizonForecastState? = null,
+    globalDefaultWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+    onUpdateCycleHorizonWeights: (WeeklyBodyWeightWeights?) -> Unit = {},
+    onSetGlobalDefaultHorizonWeights: (WeeklyBodyWeightWeights) -> Unit = {},
+    previewMomentumForWeights: (WeeklyBodyWeightWeights) -> CycleMomentumState.Active? = { null }
 ) {
     if (cycleMomentumState is CycleMomentumState.Active) {
         CycleMomentumEstimationsCard(
             state = cycleMomentumState,
             onUpdateSubcycleType = onUpdateSubcycleType,
+            globalDefaultWeights = globalDefaultWeights,
+            onUpdateCycleHorizonWeights = onUpdateCycleHorizonWeights,
+            onSetGlobalDefaultHorizonWeights = onSetGlobalDefaultHorizonWeights,
+            previewMomentumForWeights = previewMomentumForWeights,
             modifier = modifier
         )
         return
@@ -3259,26 +3334,42 @@ internal fun resolveWeeklyBodyWeightEstimatedFinishText(
     )
 }
 
+internal fun resolveHorizonWeightsPillText(
+    weights: WeeklyBodyWeightWeights,
+    isCycleOverride: Boolean
+): String = if (isCycleOverride) "Custom · ${weights.ratioString} ▾" else "${weights.ratioString} ▾"
+
+internal fun resolveHorizonWeightsPillContentDescription(
+    weights: WeeklyBodyWeightWeights,
+    isCycleOverride: Boolean
+): String {
+    val scope = if (isCycleOverride) "cycle override" else "global default"
+    return "Weekly body weight weights: ${weights.displayLabel()}, $scope. Double tap to change."
+}
+
 internal fun resolveHorizonMomentumLeftLabel(
     row: HorizonMomentumRow,
     weightUnit: String,
-    calibrationDay: Int = 1
+    calibrationDay: Int = 1,
+    weightSharePct: Int? = null
 ): String {
     val weightStr = String.format(Locale.US, "%.1f %s", FatLossAnalytics.round1(row.currentWeightInUnit), weightUnit)
+    val sharePart = weightSharePct?.let { " ($it%)" } ?: ""
     val pace = row.weeklyPaceInUnit
     val mom = row.weeklyMomentumPct
     if (pace == null || mom == null) {
-        return "${row.windowDays}D Avg: $weightStr (Calibrating Day ${calibrationDay.coerceIn(1, 8)}/8)"
+        return "${row.windowDays}D Avg$sharePart: $weightStr (Calibrating Day ${calibrationDay.coerceIn(1, 8)}/8)"
     }
     val paceStr = FatLossAnalytics.formatSignedTwoDecimals(pace)
     val momStr = FatLossAnalytics.formatSignedPercentage(mom)
-    return "${row.windowDays}D Avg: $weightStr ($paceStr $weightUnit/wk · $momStr/wk)"
+    return "${row.windowDays}D Avg$sharePart: $weightStr ($paceStr $weightUnit/wk · $momStr/wk)"
 }
 
 internal fun resolveHorizonMomentumContentDescription(
     row: HorizonMomentumRow,
     weightUnit: String,
-    calibrationDay: Int = 1
+    calibrationDay: Int = 1,
+    weightSharePct: Int? = null
 ): String = if (row.isPrimaryComposite) {
     val estimatedFinishText = resolveWeeklyBodyWeightEstimatedFinishText(row, weightUnit)
     val base = buildString {
@@ -3295,7 +3386,7 @@ internal fun resolveHorizonMomentumContentDescription(
     val helper = row.diagnosticMessage
     if (helper.isNullOrBlank()) base else "$base, $helper"
 } else {
-    resolveHorizonMomentumLeftLabel(row, weightUnit, calibrationDay)
+    resolveHorizonMomentumLeftLabel(row, weightUnit, calibrationDay, weightSharePct)
 }
 
 @Composable
@@ -3362,9 +3453,14 @@ internal fun CorridorRangeGauge(
 internal fun CycleMomentumEstimationsCard(
     state: CycleMomentumState.Active,
     onUpdateSubcycleType: (WeightSubcycleType) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    globalDefaultWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
+    onUpdateCycleHorizonWeights: (WeeklyBodyWeightWeights?) -> Unit = {},
+    onSetGlobalDefaultHorizonWeights: (WeeklyBodyWeightWeights) -> Unit = {},
+    previewMomentumForWeights: (WeeklyBodyWeightWeights) -> CycleMomentumState.Active? = { null }
 ) {
     var showSubcycleSheet by rememberSaveable { mutableStateOf(false) }
+    var showWeightsSheet by rememberSaveable { mutableStateOf(false) }
     val isDark = isAppDarkTheme()
     val haptic = LocalHapticFeedback.current
     val (pillFill, pillText) = resolveSubcyclePillColors(state.subcycleType, isDark)
@@ -3378,11 +3474,11 @@ internal fun CycleMomentumEstimationsCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Superheader Row: GOAL ARRIVAL ESTIMATIONS + Interactive [Subtype ▾] Pill
-            Row(
+            // Superheader Row: GOAL ARRIVAL ESTIMATIONS + Interactive [Weights ▾] & [Subtype ▾] Pills
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = GOAL_ARRIVAL_ESTIMATIONS_HEADER,
@@ -3391,32 +3487,84 @@ internal fun CycleMomentumEstimationsCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = pillFill,
-                    border = BorderStroke(1.dp, pillText.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showSubcycleSheet = true
-                        }
-                        .semantics {
-                            contentDescription = resolveSubcycleSelectorContentDescription(state.subcycleType)
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = resolveSubcycleSelectorPillText(state.subcycleType),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = pillText,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (state.isUsingCycleWeightOverride) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (state.isUsingCycleWeightOverride) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showWeightsSheet = true
+                            }
+                            .semantics {
+                                contentDescription = resolveHorizonWeightsPillContentDescription(
+                                    weights = state.horizonWeights,
+                                    isCycleOverride = state.isUsingCycleWeightOverride
+                                )
+                            }
+                    ) {
+                        Text(
+                            text = resolveHorizonWeightsPillText(
+                                weights = state.horizonWeights,
+                                isCycleOverride = state.isUsingCycleWeightOverride
+                            ),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.isUsingCycleWeightOverride) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = pillFill,
+                        border = BorderStroke(1.dp, pillText.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSubcycleSheet = true
+                            }
+                            .semantics {
+                                contentDescription = resolveSubcycleSelectorContentDescription(state.subcycleType)
+                            }
+                    ) {
+                        Text(
+                            text = resolveSubcycleSelectorPillText(state.subcycleType),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = pillText,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
@@ -3447,7 +3595,7 @@ internal fun CycleMomentumEstimationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            // Primary Composite Row: ✦ Weekly Body Weight (3:4:2:1)
+            // Primary Composite Row: ✦ Weekly Body Weight
             val primaryRow = state.weeklyBodyWeightRow
             val (badgeFill, badgeText) = resolveMomentumBadgeColors(primaryRow.severity, isDark)
             val primaryDesc = resolveHorizonMomentumContentDescription(primaryRow, state.weightUnit, state.calibrationDay)
@@ -3517,21 +3665,37 @@ internal fun CycleMomentumEstimationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-            // 4 Multi-Horizon Rows (7D, 14D, 21D, 28D) - Clean Telemetry without per-row diagnostic badges
+            // 4 Multi-Horizon Rows (7D, 14D, 21D, 28D) with active % share; 0% rows remain visible but muted.
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 state.horizonRows.forEach { row ->
-                    val rowDesc = resolveHorizonMomentumContentDescription(row, state.weightUnit, state.calibrationDay)
+                    val sharePct = state.horizonWeights.sharePercentForWindow(row.windowDays)
+                    val isMutedZero = sharePct == 0
+                    val rowDesc = resolveHorizonMomentumContentDescription(
+                        row = row,
+                        weightUnit = state.weightUnit,
+                        calibrationDay = state.calibrationDay,
+                        weightSharePct = sharePct
+                    )
                     Text(
-                        text = resolveHorizonMomentumLeftLabel(row, state.weightUnit, state.calibrationDay),
+                        text = resolveHorizonMomentumLeftLabel(
+                            row = row,
+                            weightUnit = state.weightUnit,
+                            calibrationDay = state.calibrationDay,
+                            weightSharePct = sharePct
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics { contentDescription = rowDesc },
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (isMutedZero) FontWeight.Normal else FontWeight.SemiBold,
+                        color = if (isMutedZero) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
                     )
                 }
             }
@@ -3547,6 +3711,25 @@ internal fun CycleMomentumEstimationsCard(
             onApply = { selectedType ->
                 showSubcycleSheet = false
                 onUpdateSubcycleType(selectedType)
+            }
+        )
+    }
+
+    if (showWeightsSheet) {
+        WeeklyBodyWeightWeightsBottomSheet(
+            cycleName = state.cycleName,
+            currentWeights = state.horizonWeights,
+            globalDefaultWeights = globalDefaultWeights,
+            isUsingCycleWeightOverride = state.isUsingCycleWeightOverride,
+            previewStateForWeights = previewMomentumForWeights,
+            onDismiss = { showWeightsSheet = false },
+            onApplyToCycle = { overrideWeights ->
+                showWeightsSheet = false
+                onUpdateCycleHorizonWeights(overrideWeights)
+            },
+            onSetAsGlobalDefault = { newGlobalWeights ->
+                showWeightsSheet = false
+                onSetGlobalDefaultHorizonWeights(newGlobalWeights)
             }
         )
     }
@@ -3852,9 +4035,12 @@ private fun CycleGoalsProgress(
     repMaxes: List<RepMax>,
     weightEntries: List<WeightEntry> = emptyList(),
     weightUnit: String = "kg",
+    defaultHorizonWeights: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT,
     onSelectCycle: (Cycle) -> Unit,
     onLogWeight: () -> Unit = {},
-    onUpdateSubcycleType: (Cycle, WeightSubcycleType) -> Unit = { _, _ -> }
+    onUpdateSubcycleType: (Cycle, WeightSubcycleType) -> Unit = { _, _ -> },
+    onUpdateCycleHorizonWeights: (Cycle, WeeklyBodyWeightWeights?) -> Unit = { _, _ -> },
+    onSetGlobalDefaultHorizonWeights: (Cycle, WeeklyBodyWeightWeights) -> Unit = { _, _ -> }
 ) {
     Dropdown(
         label = "Training cycle",
@@ -3873,7 +4059,10 @@ private fun CycleGoalsProgress(
             weightEntries = weightEntries,
             weightUnit = weightUnit,
             onLogWeight = onLogWeight,
-            onUpdateSubcycleType = { onUpdateSubcycleType(currentCycle, it) }
+            onUpdateSubcycleType = { onUpdateSubcycleType(currentCycle, it) },
+            defaultHorizonWeights = defaultHorizonWeights,
+            onUpdateCycleHorizonWeights = { onUpdateCycleHorizonWeights(currentCycle, it) },
+            onSetGlobalDefaultHorizonWeights = { onSetGlobalDefaultHorizonWeights(currentCycle, it) }
         )
     }
 

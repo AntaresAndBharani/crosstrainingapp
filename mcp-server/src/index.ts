@@ -12,7 +12,9 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createCrossTrainingMcpServer } from "./mcp.js";
 import { OAuthServer, type OAuthConfig } from "./oauth.js";
 import {
+  type HorizonWeights,
   isValidIsoDate,
+  parseHorizonWeightsString,
   type WeightSubcycleType,
   WeightSubcycleTypeValues,
 } from "./schemas.js";
@@ -359,11 +361,26 @@ export function createMcpExpressApp(options: CreateAppOptions): Express {
     const asOfDate = parseOptionalDateQuery("asOfDate");
     if (asOfDate === null) return;
 
+    let horizonWeights: HorizonWeights | undefined = undefined;
+    if (req.query.weights !== undefined) {
+      const rawWeights = req.query.weights;
+      const parsed = typeof rawWeights === "string" ? parseHorizonWeightsString(rawWeights) : null;
+      if (!parsed) {
+        res.status(400).json({
+          error: "invalid_request",
+          error_description:
+            "Invalid 'weights' query parameter (expected 'w7:w14:w21:w28' integers in 0..10 with sum > 0).",
+        });
+        return;
+      }
+      horizonWeights = parsed;
+    }
+
     try {
       const payload = await buildSheetsExport(
         options.backingStore,
         { uid: defaultUid, env: targetEnv },
-        { subcycleType, cycleStartDate, cycleFinishDate, asOfDate }
+        { subcycleType, cycleStartDate, cycleFinishDate, asOfDate, horizonWeights }
       );
       res.status(200).json(payload);
     } catch (err) {

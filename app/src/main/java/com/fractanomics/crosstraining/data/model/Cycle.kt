@@ -40,7 +40,30 @@ data class Cycle(
      */
     @get:androidx.room.Ignore
     val hasExplicitSubcycleType: Boolean
-        get() = parseSubcycleMetadata(goal).first != null
+        get() = parseCycleMetadata(goal).first != null
+
+    /**
+     * Optional per-cycle `[weights=w7:w14:w21:w28]` override encoded in [goal].
+     * Returns `null` when this cycle inherits the global default weights.
+     */
+    @get:androidx.room.Ignore
+    val horizonWeightsOverride: WeeklyBodyWeightWeights?
+        get() = parseCycleMetadata(goal).second
+
+    /**
+     * Whether an explicit `[weights=...]` override is encoded in [goal].
+     */
+    @get:androidx.room.Ignore
+    val hasCustomHorizonWeights: Boolean
+        get() = horizonWeightsOverride != null
+
+    /**
+     * Resolves the effective [WeeklyBodyWeightWeights] for this cycle:
+     * per-cycle override if explicitly configured, otherwise [globalDefault].
+     */
+    fun effectiveHorizonWeights(
+        globalDefault: WeeklyBodyWeightWeights = WeeklyBodyWeightWeights.DEFAULT
+    ): WeeklyBodyWeightWeights = horizonWeightsOverride ?: globalDefault.sanitized()
 
     /**
      * Active [WeightSubcycleType] for this cycle (`FAT_LOSS`, `RECOMPOSITION`, or `MUSCLE_GAIN`).
@@ -49,25 +72,36 @@ data class Cycle(
      */
     @get:androidx.room.Ignore
     val subcycleType: WeightSubcycleType
-        get() = parseSubcycleMetadata(goal).first ?: inferDefaultSubcycleType(
+        get() = parseCycleMetadata(goal).first ?: inferDefaultSubcycleType(
             type = type,
             startingWeightKg = startingWeightKg,
             targetWeightKg = targetWeightKg
         )
 
     /**
-     * User-visible cycle focus / notes with any leading `[subcycle=...]` metadata header stripped.
+     * User-visible cycle focus / notes with any leading `[subcycle=...]` and `[weights=...]`
+     * metadata headers stripped.
      */
     @get:androidx.room.Ignore
     val cleanGoal: String
-        get() = parseSubcycleMetadata(goal).second
+        get() = parseCycleMetadata(goal).third
 
     /**
      * Returns a copy of this [Cycle] with [newSubcycleType] explicitly encoded in [goal]
-     * while preserving [cleanGoal].
+     * while preserving any `[weights=...]` override and [cleanGoal].
      */
     fun withSubcycleType(newSubcycleType: WeightSubcycleType): Cycle =
-        copy(goal = encodeSubcycleMetadata(cleanGoal, newSubcycleType))
+        copy(goal = encodeCycleMetadata(cleanGoal, newSubcycleType, horizonWeightsOverride))
+
+    /**
+     * Returns a copy of this [Cycle] with [newWeights] encoded in [goal] (or stripped when `null`
+     * to inherit the global default), while preserving any explicit `[subcycle=...]` header and [cleanGoal].
+     */
+    fun withHorizonWeights(newWeights: WeeklyBodyWeightWeights?): Cycle {
+        val explicitSubcycle = parseCycleMetadata(goal).first
+        val cleanWeights = newWeights?.takeIf { it.isValid }
+        return copy(goal = encodeCycleMetadata(cleanGoal, explicitSubcycle, cleanWeights))
+    }
 
     @androidx.room.Ignore
     constructor(
@@ -84,13 +118,23 @@ data class Cycle(
         targetWeightKg: Double? = null,
         isBaselineAutoDerived: Boolean = false,
         targetBodyWeightKg: Double? = null,
-        subcycleType: WeightSubcycleType? = null
+        subcycleType: WeightSubcycleType? = null,
+        horizonWeightsOverride: WeeklyBodyWeightWeights? = null
     ) : this(
         id = id,
         name = name,
         startDate = startDate,
         endDate = endDate,
-        goal = if (subcycleType != null) encodeSubcycleMetadata(goal, subcycleType) else goal,
+        goal = if (subcycleType != null || horizonWeightsOverride != null) {
+            val existing = parseCycleMetadata(goal)
+            encodeCycleMetadata(
+                rawGoal = existing.third,
+                subcycleType = subcycleType ?: existing.first,
+                horizonWeights = horizonWeightsOverride ?: existing.second
+            )
+        } else {
+            goal
+        },
         isActive = isActive,
         type = type,
         fastDaysOfWeek = fastDaysOfWeek,
@@ -103,6 +147,8 @@ data class Cycle(
     companion object {
         private val SUBCYCLE_METADATA_REGEX =
             Regex("""^\[subcycle=(FAT_LOSS|WEIGHT_LOSS|RECOMPOSITION|MUSCLE_GAIN|WEIGHT_GAIN)\]\s*""", RegexOption.IGNORE_CASE)
+        private val WEIGHTS_METADATA_REGEX =
+            Regex("""^\[weights=([^\]]+)\]\s*""", RegexOption.IGNORE_CASE)
 
         fun inferDefaultSubcycleType(
             type: CycleType,
@@ -123,20 +169,71 @@ data class Cycle(
             }
         }
 
+        /**
+         * Encodes optional `[subcycle=...]` and `[weights=...]` metadata headers before [rawGoal].
+         * When [horizonWeights] is `null`, output matches the legacy `[subcycle=...] <goal>` format exactly.
+         */
+        fun encodeCycleMetadata(
+            rawGoal: String,
+            subcycleType: WeightSubcycleType?,
+            horizonWeights: WeeklyBodyWeightWeights? = null
+        ): String {
+            val stripped = parseCycleMetadata(rawGoal).third.trim()
+            val parts = mutableListOf<String>()
+            if (subcycleType != null) {
+                parts += "[subcycle=${subcycleType.name}]"
+            }
+            val validWeights = horizonWeights?.takeIf { it.isValid }
+            if (validWeights != null) {
+                parts += "[weights=${validWeights.ratioString}]"
+            }
+            if (stripped.isNotEmpty()) {
+                parts += stripped
+            }
+            return parts.joinToString(" ")
+        }
+
+        /**
+         * Parses leading `[subcycle=...]` and `[weights=...]` headers in any order.
+         * Returns `(subcycleType, horizonWeights, cleanGoal)`.
+         */
+        fun parseCycleMetadata(rawGoal: String): Triple<WeightSubcycleType?, WeeklyBodyWeightWeights?, String> {
+            var remaining = rawGoal
+            var subcycle: WeightSubcycleType? = null
+            var weights: WeeklyBodyWeightWeights? = null
+
+            while (true) {
+                val subMatch = SUBCYCLE_METADATA_REGEX.find(remaining)
+                if (subMatch != null) {
+                    if (subcycle == null) {
+                        subcycle = WeightSubcycleType.fromToken(subMatch.groupValues[1])
+                    }
+                    remaining = remaining.substring(subMatch.range.last + 1)
+                    continue
+                }
+                val weightsMatch = WEIGHTS_METADATA_REGEX.find(remaining)
+                if (weightsMatch != null) {
+                    if (weights == null) {
+                        weights = WeeklyBodyWeightWeights.parseOrNull(weightsMatch.groupValues[1])
+                    }
+                    remaining = remaining.substring(weightsMatch.range.last + 1)
+                    continue
+                }
+                break
+            }
+
+            val stripped = if (remaining === rawGoal) rawGoal else remaining.trim()
+            return Triple(subcycle, weights, stripped)
+        }
+
         fun encodeSubcycleMetadata(rawGoal: String, subcycleType: WeightSubcycleType?): String {
-            val stripped = rawGoal.replace(SUBCYCLE_METADATA_REGEX, "").trim()
-            if (subcycleType == null) return stripped
-            val header = "[subcycle=${subcycleType.name}]"
-            return if (stripped.isEmpty()) header else "$header $stripped"
+            val existingWeights = parseCycleMetadata(rawGoal).second
+            return encodeCycleMetadata(rawGoal, subcycleType, existingWeights)
         }
 
         fun parseSubcycleMetadata(rawGoal: String): Pair<WeightSubcycleType?, String> {
-            val match = SUBCYCLE_METADATA_REGEX.find(rawGoal)
-                ?: return Pair(null, rawGoal)
-            val token = match.groupValues[1]
-            val parsed = WeightSubcycleType.fromToken(token)
-            val stripped = rawGoal.substring(match.range.last + 1).trim()
-            return Pair(parsed, stripped)
+            val (subcycle, _, clean) = parseCycleMetadata(rawGoal)
+            return Pair(subcycle, clean)
         }
     }
 }
