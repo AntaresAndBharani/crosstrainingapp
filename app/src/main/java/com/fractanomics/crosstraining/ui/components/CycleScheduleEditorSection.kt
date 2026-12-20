@@ -255,7 +255,7 @@ fun CycleScheduleEditorSection(
                                                 }
                                             },
                                             enabled = idx > 0,
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.KeyboardArrowUp,
@@ -273,7 +273,7 @@ fun CycleScheduleEditorSection(
                                                 }
                                             },
                                             enabled = idx < selectedDayRoutines.lastIndex,
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.KeyboardArrowDown,
@@ -287,7 +287,7 @@ fun CycleScheduleEditorSection(
                                                 mutable.removeAt(idx)
                                                 onScheduleChanged(scheduleByDay + (selectedDayValue to mutable))
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Close,

@@ -86,7 +86,8 @@ data class DeletedRoutineBackup(
     val blocks: List<RoutineBlock>,
     val linkedSessionBlockIds: List<Long> = emptyList(),
     val linkedSessionIds: List<Long> = emptyList(),
-    val linkedDailyRoutineBlockIds: List<Long> = emptyList()
+    val linkedDailyRoutineBlockIds: List<Long> = emptyList(),
+    val linkedScheduleEntries: List<com.fractanomics.crosstraining.data.model.CycleScheduleEntry> = emptyList()
 )
 
 data class ExerciseDeleteImpact(
@@ -293,8 +294,10 @@ class Repository(
         }
 
     suspend fun deleteCycle(cycle: Cycle) {
-        cycleScheduleDao.markDeletedForCycle(cycle.id, System.currentTimeMillis())
-        cycleDao.delete(cycle)
+        withDatabaseTransaction {
+            cycleScheduleDao.markDeletedForCycle(cycle.id, System.currentTimeMillis())
+            cycleDao.delete(cycle)
+        }
     }
 
     /** Make [id] the only active cycle. */
@@ -1184,6 +1187,8 @@ class Repository(
             val linkedSessionIds = sessionDao.getAllSessionsOnce()
                 .filter { it.dailyRoutineId == capturedRoutine.id }
                 .map { it.id }
+            val linkedScheduleEntries = cycleScheduleDao.getAllActiveOnce()
+                .filter { it.routineId == capturedRoutine.id }
             cycleScheduleDao.markDeletedForRoutine(capturedRoutine.id, System.currentTimeMillis())
             routineDao.delete(capturedRoutine)
             DeletedRoutineBackup(
@@ -1191,7 +1196,8 @@ class Repository(
                 blocks = capturedBlocks,
                 linkedSessionBlockIds = linkedSessionBlockIds,
                 linkedSessionIds = linkedSessionIds,
-                linkedDailyRoutineBlockIds = linkedDailyRoutineBlockIds
+                linkedDailyRoutineBlockIds = linkedDailyRoutineBlockIds,
+                linkedScheduleEntries = linkedScheduleEntries
             )
         }
 
@@ -1238,6 +1244,17 @@ class Repository(
                         blockDao.updateBlock(sb.copy(routineId = newRoutineId, dailyRoutineId = newDailyRoutineId))
                     }
                 }
+            }
+            if (backup.linkedScheduleEntries.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val restoredEntries = backup.linkedScheduleEntries.map { entry ->
+                    entry.copy(
+                        routineId = resolvedId,
+                        updatedAtMillis = maxOf(now, entry.updatedAtMillis + 1L),
+                        deletedAtMillis = null
+                    )
+                }
+                cycleScheduleDao.upsertAll(restoredEntries)
             }
             resolvedId
         }

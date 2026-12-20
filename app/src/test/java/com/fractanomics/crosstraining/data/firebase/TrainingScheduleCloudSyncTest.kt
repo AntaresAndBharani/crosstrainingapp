@@ -198,4 +198,29 @@ class TrainingScheduleCloudSyncTest {
         assertEquals(routineId, added.routineId)
         assertEquals(5, added.dayOfWeek)
     }
+
+    @Test
+    fun deleteRoutineCapturingBackup_andRestore_preservesScheduleEntries() = runTest {
+        val cycleId = repo.saveCycle(Cycle(name = "Strength Block", startDate = LocalDate.of(2026, 12, 1), isActive = true))
+        val routine = Routine(name = "Upper Push", defaultFormat = DAILY_ROUTINE_FORMAT)
+        val routineId = db.routineDao().insert(routine)
+        val savedRoutine = routine.copy(id = routineId)
+
+        repo.replaceCycleSchedule(
+            cycleId = cycleId,
+            scheduleByDay = mapOf(1 to listOf(routineId), 4 to listOf(routineId)),
+            nowMillis = 1000L
+        )
+        assertEquals(2, repo.getAllActiveCycleScheduleEntriesOnce().size)
+
+        val backup = repo.deleteRoutineCapturingBackup(savedRoutine)
+        assertEquals(2, backup.linkedScheduleEntries.size)
+        assertTrue(repo.getAllActiveCycleScheduleEntriesOnce().isEmpty())
+
+        val restoredId = repo.restoreRoutineBackup(backup)
+        val restoredEntries = repo.getAllActiveCycleScheduleEntriesOnce()
+        assertEquals(2, restoredEntries.size)
+        assertTrue(restoredEntries.all { it.routineId == restoredId && it.deletedAtMillis == null })
+        assertEquals(setOf(1, 4), restoredEntries.map { it.dayOfWeek }.toSet())
+    }
 }

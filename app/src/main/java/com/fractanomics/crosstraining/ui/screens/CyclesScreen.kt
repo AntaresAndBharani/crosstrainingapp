@@ -1356,7 +1356,7 @@ fun CycleEditorDialog(
 ) {
     var name by remember { mutableStateOf(original?.name ?: "") }
     var goal by remember { mutableStateOf(original?.cleanGoal ?: "") }
-    var scheduleByDay by remember(original?.id, existingScheduleByDay) {
+    var scheduleByDay by remember(original?.id) {
         mutableStateOf(existingScheduleByDay)
     }
     var useCustomWeights by remember { mutableStateOf(original?.hasCustomHorizonWeights ?: false) }
