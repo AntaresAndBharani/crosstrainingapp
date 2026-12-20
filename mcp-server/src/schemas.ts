@@ -2406,7 +2406,7 @@ export function computeDailyWeightSeries(
 }
 
 /**
- * Pure deterministic multi-horizon (7D/14D/21D/28D) and 3:4:2:1 Weekly Body Weight momentum
+ * Pure deterministic multi-horizon (7D/14D/21D/28D) and configurable (default 3:4:2:1) Weekly Body Weight momentum
  * analytics engine matching Android FatLossAnalytics.computeCycleMomentumState().
  */
 export function computeWeightMomentumAnalytics(

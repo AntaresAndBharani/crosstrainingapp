@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fractanomics.crosstraining.data.analytics.CycleMomentumState
 import com.fractanomics.crosstraining.data.analytics.FatLossAnalytics
@@ -106,10 +107,10 @@ fun WeeklyBodyWeightWeightsEditorContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "Horizon Weights (0–10)",
@@ -149,11 +150,22 @@ fun WeeklyBodyWeightWeightsEditorContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription =
+                                        "${windowDays}D average: horizon weight $value of 10, $sharePct percent of composite"
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "${windowDays}D Avg",
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isDisabledHorizon) FontWeight.Normal else FontWeight.SemiBold,
                                 color = if (isDisabledHorizon) {
@@ -173,6 +185,8 @@ fun WeeklyBodyWeightWeightsEditorContent(
                                 Text(
                                     text = "$sharePct%",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDisabledHorizon) {
@@ -298,7 +312,12 @@ fun WeeklyBodyWeightWeightsBottomSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = "Live Preview (${draftWeights.ratioString})",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -338,6 +357,8 @@ fun WeeklyBodyWeightWeightsBottomSheet(
                     }
                     Text(
                         text = summary,
+                        modifier = Modifier.weight(1f, fill = false),
+                        textAlign = TextAlign.End,
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = if (!draftWeights.isValid) {
                             MaterialTheme.colorScheme.error

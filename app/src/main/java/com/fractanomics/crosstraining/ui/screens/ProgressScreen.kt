@@ -3491,9 +3491,9 @@ internal fun CycleMomentumEstimationsCard(
                     modifier = Modifier.align(Alignment.CenterVertically)
                 )
 
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),

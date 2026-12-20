@@ -636,7 +636,7 @@ data class DailyWeightPoint(
 )
 
 /**
- * Daily multi-horizon moving average snapshot and 3:4:2:1 Weekly Body Weight composite.
+ * Daily multi-horizon moving average snapshot and configurable (default 3:4:2:1) Weekly Body Weight composite.
  */
 data class DailyHorizonSnapshot(
     val date: LocalDate,
@@ -767,7 +767,7 @@ data class EstimatedFinishWeights(
 )
 
 /**
- * Presentation & domain row for either the primary 3:4:2:1 Weekly Body Weight composite
+ * Presentation & domain row for either the primary configurable (default 3:4:2:1) Weekly Body Weight composite
  * ([isPrimaryComposite] == true, [windowDays] == 0) or an individual horizon ([windowDays] in {7, 14, 21, 28}).
  */
 data class HorizonMomentumRow(
@@ -3565,8 +3565,8 @@ object FatLossAnalytics {
     }
 
     /**
-     * Evaluates 7D, 14D, 21D, and 28D moving averages and the 3:4:2:1 Weekly Body Weight composite
-     * for every day in a continuous [timeline].
+     * Evaluates 7D, 14D, 21D, and 28D moving averages and the configurable Weekly Body Weight composite
+     * (default `3:4:2:1`, see [WeeklyBodyWeightWeights]) for every day in a continuous [timeline].
      *
      * Cold Start & Historical Lookback Invariant:
      * - On day index K >= 1 (1-based from the start of [timeline]), each horizon N in {7, 14, 21, 28}
@@ -3574,8 +3574,9 @@ object FatLossAnalytics {
      * - Consequently, on Day 1 all four horizons equal W(1); on Days 1..7 all four equal the cumulative
      *   mean of Days 1..K; on Day 8 the 7D average rolls onto Days 2..8 while 14D/21D/28D average Days 1..8,
      *   and so on until Day 28+.
-     * - Weekly Body Weight composite:
-     *     BW_weekly(t) = (3 * Avg_7D(t) + 4 * Avg_14D(t) + 2 * Avg_21D(t) + 1 * Avg_28D(t)) / 10.0
+     * - Weekly Body Weight composite with sanitized integer [weights] (`0..10`, sum > 0):
+     *     BW_weekly(t) = (w7 * Avg_7D(t) + w14 * Avg_14D(t) + w21 * Avg_21D(t) + w28 * Avg_28D(t)) / (w7 + w14 + w21 + w28)
+     *   With the factory default `3:4:2:1` this reduces to the legacy `(3, 4, 2, 1) / 10.0` blend.
      */
     fun computeDailyHorizonSnapshots(
         timeline: List<DailyWeightPoint>,
@@ -3920,7 +3921,7 @@ object FatLossAnalytics {
      * `FAT_LOSS_BODYBUILDING`), evaluating:
      * - Linearly interpolated daily weight timeline (incorporating pre-cycle history when present)
      * - 7D, 14D, 21D, and 28D moving averages with cumulative cold-start behavior
-     * - 3:4:2:1 Weekly Body Weight composite
+     * - Weekly Body Weight composite using `cycle.horizonWeightsOverride ?: globalDefaultWeights` (default 3:4:2:1)
      * - 8-day calibration gate, weekly pace, weekly momentum %, diagnostic zone, and corridor gauge
      * - Dynamic compounded finish weight window and live previews for all 3 [WeightSubcycleType] options
      */

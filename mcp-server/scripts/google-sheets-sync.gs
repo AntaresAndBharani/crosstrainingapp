@@ -11,6 +11,7 @@
  *      - SUBCYCLE_TYPE     = FAT_LOSS | RECOMPOSITION | MUSCLE_GAIN
  *      - CYCLE_START_DATE  = YYYY-MM-DD
  *      - CYCLE_FINISH_DATE = YYYY-MM-DD
+ *      - HORIZON_WEIGHTS   = w7:w14:w21:w28 (e.g. 3:4:2:1; integers 0..10, sum > 0; defaults to 3:4:2:1)
  * 3. Paste this file into Code.gs, Save, select `syncCrossTrainingData`, and click Run once.
  */
 

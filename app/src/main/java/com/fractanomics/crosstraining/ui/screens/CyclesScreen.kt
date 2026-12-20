@@ -1580,6 +1580,9 @@ fun CycleEditorDialog(
                         ) {
                             Text(
                                 text = "Weekly Body Weight Weights",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
