@@ -298,12 +298,16 @@ object ContinuousTimerUiResolver {
     }
 
     /** Formats a signed baseline delta string (`+30s from 03:00`, `-15s from 03:00`), or `null` when unchanged. */
-    fun formatRemainingOverrideDelta(deltaSeconds: Int, baseSeconds: Int): String? {
+    fun formatRemainingOverrideDelta(
+        deltaSeconds: Int,
+        baseSeconds: Int,
+        isWaveShift: Boolean = false
+    ): String? {
         if (deltaSeconds == 0) return null
         val sign = if (deltaSeconds > 0) "+" else "-"
         val absDelta = abs(deltaSeconds)
         val formattedDelta = if (absDelta >= 120) formatClock(absDelta) else "${absDelta}s"
-        return "$sign$formattedDelta from ${formatDurationChip(baseSeconds)}"
+        return if (isWaveShift) "$sign$formattedDelta shift" else "$sign$formattedDelta from ${formatDurationChip(baseSeconds)}"
     }
 
     /** Formats quick transition pills (`0s (Direct)`, `30s`, `1m`, `90s`, `2m`, `3m`, `5m`). */
@@ -326,6 +330,20 @@ object ContinuousTimerUiResolver {
 
     /** Optional contextual sub-line shown directly under the primary hero clock. */
     fun formatSecondaryClockHint(snapshot: TimerSnapshot): String? = when {
+        snapshot.phase == TimerPhase.WORK && snapshot.activeConfig.isWaveEmom -> {
+            val currentDur = formatClock(snapshot.roundTotalSeconds)
+            if (snapshot.currentRound < snapshot.totalRounds) {
+                val nextDur = formatClock(
+                    snapshot.activeConfig.effectiveWorkDurationSecondsForRound(
+                        round1Based = snapshot.currentRound + 1,
+                        remainingOverrideOrDelta = snapshot.remainingRoundsDurationOverrideSeconds
+                    )
+                )
+                "Round $currentDur • Next: $nextDur"
+            } else {
+                "Round $currentDur • Final round"
+            }
+        }
         snapshot.phase == TimerPhase.WORK && snapshot.mode == TimerMode.TIME_CAP ->
             "Cap ${formatClock(snapshot.roundTotalSeconds)} • Rem ${formatClock(snapshot.roundSecondsRemaining)}"
         snapshot.phase == TimerPhase.TRANSITION -> {
@@ -400,20 +418,26 @@ object ContinuousTimerUiResolver {
         val work = config.baseWorkDurationSeconds()
         val rounds = config.totalRounds.coerceAtLeast(1)
         val labelPrefix = if (config.workoutLabel.isNotBlank()) "${config.workoutLabel} • " else ""
-        val core = when (config.mode) {
-            TimerMode.EMOM -> "EMOM ${formatDurationChip(work)} × $rounds"
-            TimerMode.AMRAP -> if (rounds > 1) "AMRAP ${formatClock(work)} × $rounds" else "AMRAP ${formatClock(work)}"
-            TimerMode.DEATH_BY -> "Death By (${formatDurationChip(work)}) × $rounds"
-            TimerMode.TIME_CAP -> if (rounds > 1) "For Time ${formatClock(work)} × $rounds" else "Cap ${formatClock(work)}"
-            TimerMode.TABATA -> "Tabata ${work}s/${config.baseRestDurationSeconds()}s × $rounds"
-            TimerMode.REST -> if (rounds > 1) "Rest ${formatDurationChip(work)} × $rounds" else "Rest ${formatDurationChip(work)}"
+        val core = when {
+            config.isWaveEmom -> {
+                val first = formatDurationChip(config.baseWorkDurationSecondsForRound(1))
+                val last = formatDurationChip(config.baseWorkDurationSecondsForRound(rounds))
+                val range = if (first == last) first else "$first→$last"
+                "Wave EMOM $range × $rounds"
+            }
+            config.mode == TimerMode.EMOM -> "EMOM ${formatDurationChip(work)} × $rounds"
+            config.mode == TimerMode.AMRAP -> if (rounds > 1) "AMRAP ${formatClock(work)} × $rounds" else "AMRAP ${formatClock(work)}"
+            config.mode == TimerMode.DEATH_BY -> "Death By (${formatDurationChip(work)}) × $rounds"
+            config.mode == TimerMode.TIME_CAP -> if (rounds > 1) "For Time ${formatClock(work)} × $rounds" else "Cap ${formatClock(work)}"
+            config.mode == TimerMode.TABATA -> "Tabata ${work}s/${config.baseRestDurationSeconds()}s × $rounds"
+            else -> if (rounds > 1) "Rest ${formatDurationChip(work)} × $rounds" else "Rest ${formatDurationChip(work)}"
         }
         return "$labelPrefix$core"
     }
 
     /** Describes the starting state shown inside the `TRANSITION` Up Next preview card. */
     fun formatTransitionStartingLine(nextStage: QueuedTimerStage): String {
-        val workFormatted = formatClock(nextStage.config.baseWorkDurationSeconds())
+        val workFormatted = formatClock(nextStage.config.baseWorkDurationSecondsForRound(1))
         val rounds = nextStage.config.totalRounds.coerceAtLeast(1)
         return "Starting Round 1 of $rounds ($workFormatted)"
     }
@@ -446,8 +470,17 @@ object ContinuousTimerUiResolver {
         val activeCfg = snapshot.activeConfig
         val isLastRound = snapshot.currentRound >= snapshot.totalRounds
         val canEditRemaining = !isLastRound
-        val baseWork = activeCfg.baseWorkDurationSeconds()
-        val effectiveWork = snapshot.remainingRoundsDurationOverrideSeconds ?: baseWork
+        val nextRound = (snapshot.currentRound + 1).coerceAtLeast(1)
+        val baseWork = if (activeCfg.isWaveEmom) {
+            activeCfg.baseWorkDurationSecondsForRound(nextRound)
+        } else {
+            activeCfg.baseWorkDurationSeconds()
+        }
+        val effectiveWork = if (activeCfg.isWaveEmom) {
+            activeCfg.effectiveWorkDurationSecondsForRound(nextRound, snapshot.remainingRoundsDurationOverrideSeconds)
+        } else {
+            snapshot.remainingRoundsDurationOverrideSeconds ?: baseWork
+        }
         val workDelta = effectiveWork - baseWork
         val baseRest = activeCfg.baseRestDurationSeconds()
         val effectiveRest = snapshot.remainingRoundsRestOverrideSeconds ?: baseRest
@@ -466,7 +499,11 @@ object ContinuousTimerUiResolver {
             nextRoundIndex = snapshot.currentRound + 1,
             totalRounds = snapshot.totalRounds,
             remainingRoundsCount = (snapshot.totalRounds - snapshot.currentRound).coerceAtLeast(0),
-            stepSeconds = activeCfg.mode.liveStepSeconds,
+            stepSeconds = if (activeCfg.isWaveEmom) {
+                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.STEP_SECONDS
+            } else {
+                activeCfg.mode.liveStepSeconds
+            },
             baseWorkSeconds = baseWork,
             effectiveRemainingWorkSeconds = effectiveWork,
             isRemainingWorkCustomized = snapshot.remainingRoundsDurationOverrideSeconds != null,

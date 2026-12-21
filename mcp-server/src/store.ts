@@ -25,6 +25,7 @@ import {
   decodeAvailableBlockTrackedPrs,
   decodeDailyRoutineAlternativesHeader,
   decodeDailyRoutineItemHeader,
+  decodeDailyRoutineTimerHeader,
   decodeLegacyRoutineSlots,
   decodeLogMetricHeader,
   decodeRoutineHeaderSlots,
@@ -35,8 +36,10 @@ import {
   encodeDailyRoutineAlternativesHeader,
   encodeDailyRoutineBlockHeader,
   encodeDailyRoutineExerciseHeader,
+  encodeDailyRoutineTimerHeader,
   encodeNotesWithLogMetric,
   encodeRoutineBlockTargets,
+  normalizeWaveTimerSeconds,
   extractCleanRoutineNotes,
   formatRoutineBlockTargetSummary,
   formatRoutineExerciseBadge,
@@ -516,6 +519,7 @@ export interface DailyRoutineAlternativeRecord {
   effectiveTargetSpec: RoutineExerciseTargetSlot | null;
   inheritsPrimaryTarget: boolean;
   exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
+  waveTimerSeconds: number[] | null;
   missingBlock?: boolean;
 }
 
@@ -534,6 +538,7 @@ export interface DailyRoutineItemRecord {
   setsCount: number | null;
   targetSpec: RoutineExerciseTargetSlot | null;
   exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
+  waveTimerSeconds: number[] | null;
   alternatives: DailyRoutineAlternativeRecord[];
   missingBlock?: boolean;
 }
@@ -579,6 +584,7 @@ export interface UpsertDailyRoutineAlternativeInput {
     fixed_value?: number;
     per_set_values?: number[];
   }>;
+  wave_timer_seconds?: number[] | null;
 }
 
 export interface UpsertDailyRoutineInput {
@@ -737,6 +743,7 @@ interface ResolvedDailyRoutineAlternativeDraft {
     exerciseName: string;
     slot: RoutineExerciseTargetSlot;
   }>;
+  waveTimerSeconds?: number[] | null;
 }
 
 function sameRoutineSlotOption(
@@ -820,6 +827,7 @@ function toEncodedAlternativeFromDraft(
         exerciseName: t.exerciseName,
         slot: t.slot,
       })),
+      waveTimerSeconds: normalizeWaveTimerSeconds(alt.waveTimerSeconds),
     };
   }
   const ex = alt.resolvedExercise!;
@@ -835,6 +843,7 @@ function toEncodedAlternativeFromDraft(
     })),
     setsCount: alt.targetSetsCount ?? null,
     targetSpec: alt.targetSpec ?? null,
+    waveTimerSeconds: normalizeWaveTimerSeconds(alt.waveTimerSeconds),
   };
 }
 
@@ -5631,6 +5640,7 @@ export class WorkoutDomainService {
             effectiveTargetSpec: null,
             inheritsPrimaryTarget: false,
             exerciseTargets,
+            waveTimerSeconds: rawAlt.waveTimerSeconds,
             missingBlock: false,
           });
         } else {
@@ -5719,6 +5729,7 @@ export class WorkoutDomainService {
             effectiveTargetSpec: eff.effectiveTargetSpec,
             inheritsPrimaryTarget: eff.inheritsPrimaryTarget,
             exerciseTargets: [],
+            waveTimerSeconds: rawAlt.waveTimerSeconds,
             missingBlock: false,
           });
         }
@@ -5729,6 +5740,7 @@ export class WorkoutDomainService {
     for (let idx = 0; idx < sortedBlocks.length; idx++) {
       const rb = sortedBlocks[idx];
       const decoded = decodeDailyRoutineItemHeader(rb.notes);
+      const waveTimerSeconds = decodeDailyRoutineTimerHeader(rb.notes);
       const effectiveType: "BLOCK" | "EXERCISE" =
         decoded?.itemType ??
         ((rb.format ?? "").trim().toUpperCase() === DAILY_ROUTINE_BLOCK_ITEM_FORMAT
@@ -5795,6 +5807,7 @@ export class WorkoutDomainService {
             setsCount: primarySetsCount,
             targetSpec: null,
             exerciseTargets,
+            waveTimerSeconds,
             alternatives,
             missingBlock: false,
           });
@@ -5846,6 +5859,7 @@ export class WorkoutDomainService {
           setsCount: primarySetsCount,
           targetSpec,
           exerciseTargets: [],
+          waveTimerSeconds,
           alternatives,
           missingBlock: false,
         });
@@ -6157,6 +6171,7 @@ export class WorkoutDomainService {
         resolvedBlock: matchedBlock,
         targetSetsCount,
         blockExerciseTargets,
+        waveTimerSeconds: normalizeWaveTimerSeconds(raw.wave_timer_seconds),
       };
     }
 
@@ -6211,6 +6226,7 @@ export class WorkoutDomainService {
       defaultTrackedPrs: normalizedPrs,
       targetSetsCount,
       targetSpec,
+      waveTimerSeconds: normalizeWaveTimerSeconds(raw.wave_timer_seconds),
     };
   }
 
@@ -6259,6 +6275,7 @@ export class WorkoutDomainService {
       const altsHeader = encodeDailyRoutineAlternativesHeader(
         dedupedAlts.map((alt) => toEncodedAlternativeFromDraft(alt, exercisesByLowerName))
       );
+      const timerHeader = encodeDailyRoutineTimerHeader(item.waveTimerSeconds);
 
       if (item.itemType === "BLOCK") {
         const blk = item.resolvedBlock!;
@@ -6285,7 +6302,7 @@ export class WorkoutDomainService {
               .map((t) => t.exerciseId)
               .filter((id) => id > 0)
               .join(",") || blkExIds.join(",");
-          const fullNotes = [rbHeader, drHeader, altsHeader]
+          const fullNotes = [rbHeader, drHeader, altsHeader, timerHeader]
             .filter((part) => part.length > 0)
             .join("\n");
           return {
@@ -6304,7 +6321,7 @@ export class WorkoutDomainService {
             subBlock: blk.routine.name,
           };
         }
-        const fullNotes = [drHeader, altsHeader]
+        const fullNotes = [drHeader, altsHeader, timerHeader]
           .filter((part) => part.length > 0)
           .join("\n");
         return {
@@ -6334,7 +6351,7 @@ export class WorkoutDomainService {
         const setsCount = Math.max(1, Math.trunc(item.targetSetsCount ?? 4));
         const rbHeader = encodeRoutineBlockTargets("", [item.targetSpec], setsCount);
         const summary = formatRoutineBlockTargetSummary([item.targetSpec], setsCount);
-        const fullNotes = [rbHeader, drHeader, altsHeader, noteAndPrs]
+        const fullNotes = [rbHeader, drHeader, altsHeader, timerHeader, noteAndPrs]
           .filter((part) => part.length > 0)
           .join("\n");
         return {
@@ -6353,7 +6370,7 @@ export class WorkoutDomainService {
           subBlock: "",
         };
       }
-      const fullNotes = [drHeader, altsHeader, noteAndPrs]
+      const fullNotes = [drHeader, altsHeader, timerHeader, noteAndPrs]
         .filter((part) => part.length > 0)
         .join("\n");
       return {
@@ -6781,6 +6798,7 @@ export class WorkoutDomainService {
                           slot: et.target,
                         }))
                       : undefined,
+                  waveTimerSeconds: alt.waveTimerSeconds,
                 });
               }
             } else {
@@ -6800,6 +6818,7 @@ export class WorkoutDomainService {
                   })),
                   targetSetsCount: alt.setsCount ?? undefined,
                   targetSpec: alt.targetSpec,
+                  waveTimerSeconds: alt.waveTimerSeconds,
                 });
               }
             }
@@ -6835,6 +6854,7 @@ export class WorkoutDomainService {
                         slot: et.target,
                       }))
                     : undefined,
+                waveTimerSeconds: slotPrimary.waveTimerSeconds,
                 alternatives: resolvePriorAlternativesDrafts(slotPrimary),
                 sourceSlotIdx: slotIdx,
               });
@@ -6860,6 +6880,7 @@ export class WorkoutDomainService {
                 })),
                 targetSetsCount: slotPrimary.setsCount ?? undefined,
                 targetSpec: slotPrimary.targetSpec,
+                waveTimerSeconds: slotPrimary.waveTimerSeconds,
                 alternatives: resolvePriorAlternativesDrafts(slotPrimary),
                 sourceSlotIdx: slotIdx,
               });
@@ -7184,6 +7205,7 @@ export class WorkoutDomainService {
                           slot: et.target,
                         }))
                       : undefined,
+                  waveTimerSeconds: priorBlockItem?.waveTimerSeconds,
                   alternatives: resolvePriorAlternativesDrafts(priorBlockItem),
                   sourceSlotIdx: priorBlockItem?.position,
                 });
@@ -7348,6 +7370,7 @@ export class WorkoutDomainService {
                         })),
                   targetSetsCount: priorExItem?.setsCount ?? undefined,
                   targetSpec: priorExItem?.targetSpec ?? null,
+                  waveTimerSeconds: priorExItem?.waveTimerSeconds,
                   alternatives: resolvePriorAlternativesDrafts(priorExItem),
                   sourceSlotIdx: priorExItem?.position,
                 });
@@ -7591,6 +7614,7 @@ export class WorkoutDomainService {
                     exerciseName: et.exerciseName,
                     slot: et.spec,
                   })),
+                  waveTimerSeconds: rawAlt.waveTimerSeconds,
                 });
               } else {
                 encodedAlts.push({
@@ -7601,6 +7625,7 @@ export class WorkoutDomainService {
                   defaultTrackedPrs: rawAlt.defaultTrackedPrs,
                   setsCount: rawAlt.targetSetsCount,
                   targetSpec: rawAlt.targetSpec,
+                  waveTimerSeconds: rawAlt.waveTimerSeconds,
                 });
               }
             }

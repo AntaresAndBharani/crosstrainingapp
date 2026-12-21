@@ -205,6 +205,7 @@ import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.DailyRoutineItemType
 import com.fractanomics.crosstraining.util.SessionBlockHydrationResult
 import com.fractanomics.crosstraining.util.EvaluatedPrChip
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
@@ -427,7 +428,8 @@ internal fun deriveRoutineItemsFromSessionStates(
                     targetSetsCount = srcBlock?.targetSetsCount,
                     exerciseTargets = srcBlock?.exerciseTargets.orEmpty(),
                     exerciseTargetsByName = srcBlock?.exerciseTargetsByName.orEmpty(),
-                    alternatives = srcBlock?.alternatives.orEmpty()
+                    alternatives = srcBlock?.alternatives.orEmpty(),
+                    timerSpec = srcBlock?.timerSpec
                 )
             }
 
@@ -444,7 +446,8 @@ internal fun deriveRoutineItemsFromSessionStates(
                     resolvedExercise = srcExercise?.resolvedExercise,
                     targetSetsCount = srcExercise?.targetSetsCount,
                     targetSpec = srcExercise?.targetSpec,
-                    alternatives = srcExercise?.alternatives.orEmpty()
+                    alternatives = srcExercise?.alternatives.orEmpty(),
+                    timerSpec = srcExercise?.timerSpec
                 )
             }
         }
@@ -971,11 +974,82 @@ internal fun legacyEditorItemBlockKey(item: EditorBlockItem): String = when (ite
         "legacy_sub_${item.items.firstOrNull()?.first ?: 0}_${item.subBlockName.trim()}"
 }
 
+/**
+ * Resolves the live Wave Timer intervals for a session block from [dailyRoutines], falling back
+ * to the block's hydrated [LoadedAvailableBlockState.sourceRoutineItem] if the routine is absent
+ * (e.g., deleted mid-session). For swapped blocks, prefers the active alternative's wave if set,
+ * otherwise inherits the primary item's wave.
+ */
+internal fun resolveLiveWaveIntervalsForBlock(
+    availState: LoadedAvailableBlockState,
+    dailyRoutines: List<DailyRoutine>,
+    claimedByRoutine: MutableMap<Long, MutableSet<Int>> = mutableMapOf()
+): List<Int>? {
+    val drId = availState.originDailyRoutineId ?: availState.sourceDailyRoutineId
+    val fallbackPrimary = availState.sourceRoutineItem
+    val liveRoutine = drId?.let { id -> dailyRoutines.firstOrNull { it.id == id } }
+    val resolvedItem: DailyRoutineItem? = if (liveRoutine != null) {
+        val claimed = claimedByRoutine.getOrPut(liveRoutine.id) { mutableSetOf() }
+        val targetPrimaryKey = fallbackPrimary?.let { DailyRoutineCodec.primaryIdentityKey(it) }
+            ?: when (availState.itemKind) {
+                SessionItemKind.EXERCISE -> {
+                    val ex = availState.exerciseSections.firstOrNull()
+                    val exId = ex?.exerciseId ?: 0L
+                    val exName = ex?.exerciseName.orEmpty().ifBlank { availState.block.title }
+                    DailyRoutineCodec.slotOptionIdentityKey(DailyRoutineItemType.EXERCISE, exId, exName)
+                }
+                SessionItemKind.BLOCK ->
+                    DailyRoutineCodec.slotOptionIdentityKey(
+                        DailyRoutineItemType.BLOCK,
+                        availState.block.id,
+                        availState.block.title
+                    )
+            }
+        val matchingIndices = liveRoutine.items.indices.filter { idx ->
+            DailyRoutineCodec.primaryIdentityKey(liveRoutine.items[idx]) == targetPrimaryKey
+        }
+        val preferredIdx = matchingIndices.getOrNull(availState.originSlotOccurrenceIndex)
+            ?.takeIf { it !in claimed }
+        val slotIdx = preferredIdx
+            ?: matchingIndices.firstOrNull { it !in claimed }
+            ?: matchingIndices.firstOrNull()
+        if (slotIdx != null) {
+            claimed.add(slotIdx)
+            liveRoutine.items[slotIdx]
+        } else {
+            fallbackPrimary
+        }
+    } else {
+        fallbackPrimary
+    }
+
+    if (resolvedItem == null) return null
+
+    val swapKey = availState.activeSwapOptionKey
+    val timerSpec = if (swapKey != null) {
+        val matchedAlt = if (swapKey.startsWith("alt:")) {
+            val bareKey = swapKey.removePrefix("alt:")
+            resolvedItem.alternatives.firstOrNull { alt ->
+                DailyRoutineCodec.alternativeIdentityKey(alt) == bareKey
+            }
+        } else {
+            null
+        }
+        matchedAlt?.timerSpec ?: resolvedItem.timerSpec
+    } else {
+        resolvedItem.timerSpec
+    }
+
+    return timerSpec?.takeIf { it.isValid() }?.waveIntervalSeconds?.toList()
+}
+
 internal fun buildSessionTimerBlockEntries(
     loadedAvailableBlocks: List<LoadedAvailableBlockState>,
-    legacyBlocks: List<BlockState>
+    legacyBlocks: List<BlockState>,
+    dailyRoutines: List<DailyRoutine> = emptyList()
 ): List<SessionTimerBlockEntry> {
     val entries = mutableListOf<SessionTimerBlockEntry>()
+    val claimedByRoutine = mutableMapOf<Long, MutableSet<Int>>()
 
     loadedAvailableBlocks.forEach { availState ->
         val title = if (availState.itemKind == SessionItemKind.EXERCISE) {
@@ -989,7 +1063,12 @@ internal fun buildSessionTimerBlockEntries(
             blockKey = availState.uiKey,
             positionIndex = entries.size,
             title = title.trim(),
-            defaultSetCount = availState.complexSetCount.coerceAtLeast(1)
+            defaultSetCount = availState.complexSetCount.coerceAtLeast(1),
+            waveIntervalSeconds = resolveLiveWaveIntervalsForBlock(
+                availState = availState,
+                dailyRoutines = dailyRoutines,
+                claimedByRoutine = claimedByRoutine
+            )
         )
     }
 
@@ -2199,7 +2278,8 @@ fun SessionEditorBody(
 
     val sessionTimerEntries = buildSessionTimerBlockEntries(
         loadedAvailableBlocks = loadedAvailableBlocks,
-        legacyBlocks = blocks
+        legacyBlocks = blocks,
+        dailyRoutines = dailyRoutines
     )
     val allowWarmupOption = !isEditMode && sessionTimerEntries.isNotEmpty()
 

@@ -11,7 +11,8 @@ data class SessionTimerBlockEntry(
     val blockKey: String,
     val positionIndex: Int,
     val title: String,
-    val defaultSetCount: Int
+    val defaultSetCount: Int,
+    val waveIntervalSeconds: List<Int>? = null
 )
 
 /**
@@ -107,16 +108,18 @@ object WorkoutTimerQueueBuilder {
         val safeAnchor = anchorIndex.coerceIn(0, entries.lastIndex)
         val anchorEntry = entries[safeAnchor]
         val clampedDefaultTransition = sanitizeTransitionSeconds(defaultTransitionSeconds)
+        val validWave = anchorEntry.waveIntervalSeconds?.takeIf { it.isNotEmpty() }
         val startingConfig = WorkoutTimerConfig(
             mode = TimerMode.EMOM,
-            intervalSeconds = DEFAULT_EXMOM_INTERVAL_SECONDS,
+            intervalSeconds = validWave?.firstOrNull() ?: DEFAULT_EXMOM_INTERVAL_SECONDS,
             totalRounds = anchorEntry.defaultSetCount.coerceAtLeast(1),
             prepCountdownSeconds = baseConfig.prepCountdownSeconds.coerceAtLeast(0),
             soundEnabled = baseConfig.soundEnabled,
             vibrationEnabled = baseConfig.vibrationEnabled,
             workoutLabel = anchorEntry.title.trim(),
             sourceBlockKey = anchorEntry.blockKey,
-            origin = baseConfig.origin
+            origin = baseConfig.origin,
+            perRoundIntervalSeconds = validWave
         )
 
         val queuedStages = entries.drop(safeAnchor + 1).map { entry ->
@@ -138,20 +141,24 @@ object WorkoutTimerQueueBuilder {
         entry: SessionTimerBlockEntry,
         transitionSeconds: Int,
         baseConfig: WorkoutTimerConfig
-    ): QueuedTimerStage = QueuedTimerStage(
-        config = WorkoutTimerConfig(
-            mode = TimerMode.EMOM,
-            intervalSeconds = DEFAULT_EXMOM_INTERVAL_SECONDS,
-            totalRounds = entry.defaultSetCount.coerceAtLeast(1),
-            prepCountdownSeconds = 0,
-            soundEnabled = baseConfig.soundEnabled,
-            vibrationEnabled = baseConfig.vibrationEnabled,
-            workoutLabel = entry.title.trim(),
-            sourceBlockKey = entry.blockKey,
-            origin = baseConfig.origin
-        ),
-        transitionSeconds = sanitizeTransitionSeconds(transitionSeconds)
-    )
+    ): QueuedTimerStage {
+        val validWave = entry.waveIntervalSeconds?.takeIf { it.isNotEmpty() }
+        return QueuedTimerStage(
+            config = WorkoutTimerConfig(
+                mode = TimerMode.EMOM,
+                intervalSeconds = validWave?.firstOrNull() ?: DEFAULT_EXMOM_INTERVAL_SECONDS,
+                totalRounds = entry.defaultSetCount.coerceAtLeast(1),
+                prepCountdownSeconds = 0,
+                soundEnabled = baseConfig.soundEnabled,
+                vibrationEnabled = baseConfig.vibrationEnabled,
+                workoutLabel = entry.title.trim(),
+                sourceBlockKey = entry.blockKey,
+                origin = baseConfig.origin,
+                perRoundIntervalSeconds = validWave
+            ),
+            transitionSeconds = sanitizeTransitionSeconds(transitionSeconds)
+        )
+    }
 
     /** Computes total planned duration (seconds) across starting stage + all transitions + queued stages. */
     fun calculateQueueTotalSeconds(

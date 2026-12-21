@@ -40,7 +40,8 @@ data class ActiveRoutineAlternativeSnapshot(
     val targetSetsCount: Int? = null,
     val targetSpec: ActiveRoutineTargetSpecSnapshot? = null,
     val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
-    val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap()
+    val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
+    val waveTimerSeconds: List<Int>? = null
 )
 
 @Immutable
@@ -56,7 +57,8 @@ data class ActiveRoutineItemSnapshot(
     val targetSpec: ActiveRoutineTargetSpecSnapshot? = null,
     val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
     val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
-    val alternatives: List<ActiveRoutineAlternativeSnapshot> = emptyList()
+    val alternatives: List<ActiveRoutineAlternativeSnapshot> = emptyList(),
+    val waveTimerSeconds: List<Int>? = null
 )
 
 @Immutable

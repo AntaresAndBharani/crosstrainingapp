@@ -166,6 +166,7 @@ import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
+import com.fractanomics.crosstraining.util.DailyRoutineTimerSpec
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
@@ -328,6 +329,7 @@ internal class DailyRoutineComposerState(
     val recentlyRemoved = mutableStateListOf<RemovedRoutineComposerItem>()
     var attemptedSubmit by mutableStateOf(false)
     val expandedTargetUids = mutableStateMapOf<String, Boolean>()
+    val expandedWaveTimerUids = mutableStateMapOf<String, Boolean>()
     val expandedBlockExerciseKeys = mutableStateMapOf<String, String?>()
     val expandedAlternativesUids = mutableStateMapOf<String, Boolean>()
     val expandedAltTargetKeys = mutableStateMapOf<String, Boolean>()
@@ -337,12 +339,19 @@ internal class DailyRoutineComposerState(
     val hasInvalidTargets: Boolean
         get() = items.any { !isDailyRoutineItemTargetValid(it.item) }
 
+    val hasInvalidTimers: Boolean
+        get() = items.any { entry ->
+            !isDailyRoutineTimerSpecValid(entry.item.timerSpec) ||
+                entry.item.alternatives.any { !isDailyRoutineTimerSpecValid(it.timerSpec) }
+        }
+
     val canSave: Boolean
-        get() = title.trim().isNotEmpty() && items.isNotEmpty() && !hasInvalidTargets
+        get() = title.trim().isNotEmpty() && items.isNotEmpty() && !hasInvalidTargets && !hasInvalidTimers
 
     val validationErrorMessage: String?
         get() = when {
             hasInvalidTargets -> DAILY_ROUTINE_ALL_ZERO_TARGET_ERROR
+            hasInvalidTimers -> DAILY_ROUTINE_INVALID_WAVE_TIMER_ERROR
             attemptedSubmit && (title.trim().isEmpty() || items.isEmpty()) ->
                 "Add a routine title and at least 1 complex or exercise."
             else -> null
@@ -801,6 +810,56 @@ internal class DailyRoutineComposerState(
         exerciseMetricCaches.remove(uid)
     }
 
+    private fun DailyRoutineItem.withTimerSpec(timerSpec: DailyRoutineTimerSpec?): DailyRoutineItem = when (this) {
+        is DailyRoutineItem.BlockRef -> copy(timerSpec = timerSpec)
+        is DailyRoutineItem.StandaloneExercise -> copy(timerSpec = timerSpec)
+    }
+
+    private fun DailyRoutineItem.effectiveWaveSetCount(): Int = when (this) {
+        is DailyRoutineItem.BlockRef -> targetSetsCount ?: timerSpec?.waveIntervalSeconds?.size ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
+        is DailyRoutineItem.StandaloneExercise -> targetSetsCount ?: timerSpec?.waveIntervalSeconds?.size ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
+    }
+
+    fun toggleWaveTimerExpanded(uid: String) {
+        expandedWaveTimerUids[uid] = !(expandedWaveTimerUids[uid] ?: false)
+    }
+
+    fun setWaveTimerEnabled(uid: String, enabled: Boolean) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        if (!enabled) {
+            items[idx] = current.copy(item = current.item.withTimerSpec(null))
+            expandedWaveTimerUids.remove(uid)
+            return
+        }
+        val setCount = current.item.effectiveWaveSetCount().coerceAtLeast(1)
+        val existing = current.item.timerSpec?.takeIf { it.waveIntervalSeconds.isNotEmpty() }
+        val nextSpec = existing?.resizedTo(setCount) ?: DailyRoutineTimerSpec.defaultFor(setCount)
+        items[idx] = current.copy(item = current.item.withTimerSpec(nextSpec))
+        expandedWaveTimerUids[uid] = true
+    }
+
+    fun updateWaveTimerSetDuration(uid: String, setIndex: Int, newSeconds: Int) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val existing = current.item.timerSpec ?: return
+        if (setIndex !in existing.waveIntervalSeconds.indices) return
+        val clamped = newSeconds.coerceIn(DailyRoutineTimerSpec.MIN_SECONDS, DailyRoutineTimerSpec.MAX_SECONDS)
+        val nextList = existing.waveIntervalSeconds.toMutableList().apply { set(setIndex, clamped) }
+        items[idx] = current.copy(item = current.item.withTimerSpec(DailyRoutineTimerSpec(nextList)))
+    }
+
+    fun resetWaveTimerToDefault(uid: String) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val setCount = current.item.effectiveWaveSetCount().coerceAtLeast(1)
+        items[idx] = current.copy(item = current.item.withTimerSpec(DailyRoutineTimerSpec.defaultFor(setCount)))
+        expandedWaveTimerUids[uid] = true
+    }
+
     fun updateExerciseSetsCount(uid: String, newSetsCount: Int) {
         val idx = items.indexOfFirst { it.uid == uid }
         if (idx < 0) return
@@ -811,7 +870,8 @@ internal class DailyRoutineComposerState(
         items[idx] = current.copy(
             item = payload.copy(
                 targetSetsCount = cleanSets,
-                targetSpec = resizeTargetSpecSetsCount(spec, cleanSets)
+                targetSpec = resizeTargetSpecSetsCount(spec, cleanSets),
+                timerSpec = payload.timerSpec?.resizedTo(cleanSets)
             )
         )
     }
@@ -928,7 +988,8 @@ internal class DailyRoutineComposerState(
                 },
                 exerciseTargetsByName = payload.exerciseTargetsByName.mapValues { (_, s) ->
                     resizeTargetSpecSetsCount(s, cleanSets)
-                }
+                },
+                timerSpec = payload.timerSpec?.resizedTo(cleanSets)
             )
         )
     }
@@ -3466,6 +3527,26 @@ private fun DailyRoutineComposerSheet(
                                                 )
                                             }
                                         }
+
+                                        val itemTargetSets = when (val item = entry.item) {
+                                            is DailyRoutineItem.BlockRef -> item.targetSetsCount
+                                                ?: item.timerSpec?.waveIntervalSeconds?.size
+                                                ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
+                                            is DailyRoutineItem.StandaloneExercise -> item.targetSetsCount
+                                                ?: item.timerSpec?.waveIntervalSeconds?.size
+                                                ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
+                                        }
+                                        RoutineItemWaveTimerEditor(
+                                            timerSpec = entry.item.timerSpec,
+                                            targetSetsCount = itemTargetSets,
+                                            expanded = state.expandedWaveTimerUids[entry.uid] == true,
+                                            onToggleExpanded = { state.toggleWaveTimerExpanded(entry.uid) },
+                                            onToggleEnabled = { enabled -> state.setWaveTimerEnabled(entry.uid, enabled) },
+                                            onUpdateSetDuration = { setIdx, sec ->
+                                                state.updateWaveTimerSetDuration(entry.uid, setIdx, sec)
+                                            },
+                                            onResetDefaultWave = { state.resetWaveTimerToDefault(entry.uid) }
+                                        )
 
                                         RoutineItemAlternativesSection(
                                             entry = entry,

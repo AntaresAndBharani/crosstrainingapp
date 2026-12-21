@@ -51,11 +51,67 @@ enum class ConstituentTrendDirection {
 }
 
 /**
+ * Per-set incremental EMOM ("Wave Timer") schedule attached to a [DailyRoutineItem] or
+ * [DailyRoutineAlternative]. Each value is a round duration in seconds (work included).
+ */
+data class DailyRoutineTimerSpec(
+    val waveIntervalSeconds: List<Int>
+) {
+    companion object {
+        val DEFAULT_WAVE: List<Int> = listOf(150, 180, 180, 180, 210, 210, 210, 210, 240, 240)
+        const val MIN_SECONDS: Int = 30
+        const val MAX_SECONDS: Int = 600
+        const val STEP_SECONDS: Int = 15
+
+        /** Resizes [list] to [count] sets by repeating the last value or truncating extra entries. */
+        fun resize(list: List<Int>, count: Int): List<Int> {
+            val safeCount = count.coerceAtLeast(1)
+            val source = if (list.isNotEmpty()) list else DEFAULT_WAVE
+            return List(safeCount) { idx ->
+                source[idx.coerceAtMost(source.lastIndex)]
+            }
+        }
+
+        fun defaultFor(setCount: Int): DailyRoutineTimerSpec =
+            DailyRoutineTimerSpec(waveIntervalSeconds = resize(DEFAULT_WAVE, setCount))
+
+        fun formatSecondsMmSs(seconds: Int): String {
+            val safe = seconds.coerceAtLeast(0)
+            return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+        }
+    }
+
+    /** Returns the interval for a 1-based round, repeating the final entry on overflow. */
+    fun intervalForRound(round1Based: Int): Int {
+        if (waveIntervalSeconds.isEmpty()) return 180
+        val idx = (round1Based - 1).coerceIn(0, waveIntervalSeconds.lastIndex)
+        return waveIntervalSeconds[idx]
+    }
+
+    fun resizedTo(setCount: Int): DailyRoutineTimerSpec =
+        DailyRoutineTimerSpec(waveIntervalSeconds = resize(waveIntervalSeconds, setCount))
+
+    fun isValid(): Boolean =
+        waveIntervalSeconds.isNotEmpty() &&
+            waveIntervalSeconds.all { it in MIN_SECONDS..MAX_SECONDS }
+
+    fun formatCompactSummary(): String {
+        if (waveIntervalSeconds.isEmpty()) return ""
+        val first = formatSecondsMmSs(waveIntervalSeconds.first())
+        val last = formatSecondsMmSs(waveIntervalSeconds.last())
+        val total = formatSecondsMmSs(waveIntervalSeconds.sum())
+        val range = if (first == last) first else "$first → $last"
+        return "${waveIntervalSeconds.size} sets • $range • Total $total"
+    }
+}
+
+/**
  * One configured alternative option (1-level flat, cross-type supported) attached to a
  * [DailyRoutineItem] slot inside a [DailyRoutine].
  */
 sealed class DailyRoutineAlternative {
     abstract val itemType: DailyRoutineItemType
+    abstract val timerSpec: DailyRoutineTimerSpec?
 
     data class BlockRef(
         val blockId: Long,
@@ -63,7 +119,8 @@ sealed class DailyRoutineAlternative {
         val resolvedBlock: AvailableBlock? = null,
         val targetSetsCount: Int? = null,
         val exerciseTargets: Map<Long, RoutineExerciseTargetSpec> = emptyMap(),
-        val exerciseTargetsByName: Map<String, RoutineExerciseTargetSpec> = emptyMap()
+        val exerciseTargetsByName: Map<String, RoutineExerciseTargetSpec> = emptyMap(),
+        override val timerSpec: DailyRoutineTimerSpec? = null
     ) : DailyRoutineAlternative() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.BLOCK
 
@@ -79,7 +136,8 @@ sealed class DailyRoutineAlternative {
         val defaultTrackedPrs: List<TrackedPrSlot> = emptyList(),
         val resolvedExercise: Exercise? = null,
         val targetSetsCount: Int? = null,
-        val targetSpec: RoutineExerciseTargetSpec? = null
+        val targetSpec: RoutineExerciseTargetSpec? = null,
+        override val timerSpec: DailyRoutineTimerSpec? = null
     ) : DailyRoutineAlternative() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.EXERCISE
 
@@ -91,6 +149,7 @@ sealed class DailyRoutineAlternative {
 sealed class DailyRoutineItem {
     abstract val itemType: DailyRoutineItemType
     abstract val alternatives: List<DailyRoutineAlternative>
+    abstract val timerSpec: DailyRoutineTimerSpec?
 
     data class BlockRef(
         val blockId: Long,
@@ -99,7 +158,8 @@ sealed class DailyRoutineItem {
         val targetSetsCount: Int? = null,
         val exerciseTargets: Map<Long, RoutineExerciseTargetSpec> = emptyMap(),
         val exerciseTargetsByName: Map<String, RoutineExerciseTargetSpec> = emptyMap(),
-        override val alternatives: List<DailyRoutineAlternative> = emptyList()
+        override val alternatives: List<DailyRoutineAlternative> = emptyList(),
+        override val timerSpec: DailyRoutineTimerSpec? = null
     ) : DailyRoutineItem() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.BLOCK
 
@@ -116,7 +176,8 @@ sealed class DailyRoutineItem {
         val resolvedExercise: Exercise? = null,
         val targetSetsCount: Int? = null,
         val targetSpec: RoutineExerciseTargetSpec? = null,
-        override val alternatives: List<DailyRoutineAlternative> = emptyList()
+        override val alternatives: List<DailyRoutineAlternative> = emptyList(),
+        override val timerSpec: DailyRoutineTimerSpec? = null
     ) : DailyRoutineItem() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.EXERCISE
 
@@ -220,7 +281,8 @@ data class DecodedRawDrAlternative(
     val defaultTrackedPrs: List<TrackedPrSlot> = emptyList(),
     val targetSetsCount: Int? = null,
     val targetSpec: RoutineExerciseTargetSpec? = null,
-    val exerciseTargets: List<DecodedRawAlternativeExerciseTarget> = emptyList()
+    val exerciseTargets: List<DecodedRawAlternativeExerciseTarget> = emptyList(),
+    val timerSpec: DailyRoutineTimerSpec? = null
 )
 
 data class EffectiveAlternativeTarget(
@@ -243,6 +305,7 @@ object DailyRoutineCodec {
 
     private val DR_ITEM_REGEX = Regex("""\[dr_item=([^\]]*)]""", RegexOption.IGNORE_CASE)
     private val DR_ALTS_REGEX = Regex("""\[dr_alts=([^\]]*)]""", RegexOption.IGNORE_CASE)
+    private val DR_TIMER_REGEX = Regex("""\[dr_timer=([^\]]*)]""", RegexOption.IGNORE_CASE)
 
     fun isDailyRoutine(routine: Routine): Boolean =
         routine.defaultFormat.equals(DAILY_ROUTINE_FORMAT, ignoreCase = true)
@@ -372,7 +435,8 @@ object DailyRoutineCodec {
             resolvedBlock = resolvedBlock,
             targetSetsCount = targetSetsCount,
             exerciseTargets = exerciseTargets,
-            exerciseTargetsByName = exerciseTargetsByName
+            exerciseTargetsByName = exerciseTargetsByName,
+            timerSpec = timerSpec
         )
         is DailyRoutineItem.StandaloneExercise -> DailyRoutineAlternative.StandaloneExercise(
             exerciseId = exerciseId,
@@ -381,7 +445,8 @@ object DailyRoutineCodec {
             defaultTrackedPrs = defaultTrackedPrs,
             resolvedExercise = resolvedExercise,
             targetSetsCount = targetSetsCount,
-            targetSpec = targetSpec
+            targetSpec = targetSpec,
+            timerSpec = timerSpec
         )
     }
 
@@ -395,7 +460,8 @@ object DailyRoutineCodec {
             targetSetsCount = targetSetsCount,
             exerciseTargets = exerciseTargets,
             exerciseTargetsByName = exerciseTargetsByName,
-            alternatives = alternatives
+            alternatives = alternatives,
+            timerSpec = timerSpec
         )
         is DailyRoutineAlternative.StandaloneExercise -> DailyRoutineItem.StandaloneExercise(
             exerciseId = exerciseId,
@@ -405,7 +471,8 @@ object DailyRoutineCodec {
             resolvedExercise = resolvedExercise,
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec,
-            alternatives = alternatives
+            alternatives = alternatives,
+            timerSpec = timerSpec
         )
     }
 
@@ -522,6 +589,33 @@ object DailyRoutineCodec {
     }
 
     /**
+     * Serializes a [DailyRoutineTimerSpec] into `[dr_timer=wave:150.180.…]`.
+     * Returns `""` when [timerSpec] is null or invalid.
+     */
+    fun encodeTimerHeader(timerSpec: DailyRoutineTimerSpec?): String {
+        if (timerSpec == null || !timerSpec.isValid()) return ""
+        return "[dr_timer=wave:${timerSpec.waveIntervalSeconds.joinToString(".")}]"
+    }
+
+    /**
+     * Parses `[dr_timer=wave:150.180.…]` from [notes]. Returns `null` on missing, malformed,
+     * or out-of-range values so older/corrupt notes safely fall back to flat E3MOM.
+     */
+    fun decodeTimerHeader(notes: String?): DailyRoutineTimerSpec? {
+        if (notes.isNullOrBlank()) return null
+        val match = DR_TIMER_REGEX.find(notes) ?: return null
+        val payload = match.groupValues.getOrNull(1).orEmpty().trim()
+        if (!payload.startsWith("wave:", ignoreCase = true)) return null
+        val rawList = payload.substringAfter(":").trim()
+        if (rawList.isEmpty()) return null
+        val values = rawList.split('.').map { token ->
+            token.trim().toIntOrNull() ?: return null
+        }
+        val spec = DailyRoutineTimerSpec(values)
+        return spec.takeIf { it.isValid() }
+    }
+
+    /**
      * Serializes [alternatives] into a single `[dr_alts=<base64url-json>]` header line shared
      * byte-for-byte with `mcp-server`. Returns `""` when [alternatives] is empty.
      */
@@ -572,6 +666,11 @@ object DailyRoutineCodec {
                             }
                         }
                     }
+                    alt.timerSpec?.takeIf { it.isValid() }?.let { tm ->
+                        ActiveWorkoutDraftCodec.writeKVRaw(sb, "tm") {
+                            ActiveWorkoutDraftCodec.writeArray(sb, tm.waveIntervalSeconds) { sb.append(it) }
+                        }
+                    }
                 }
 
                 is DailyRoutineAlternative.StandaloneExercise -> {
@@ -601,6 +700,11 @@ object DailyRoutineCodec {
                         val setsCount = (alt.targetSetsCount ?: 4).coerceAtLeast(1)
                         ActiveWorkoutDraftCodec.writeKVInt(sb, "sc", setsCount)
                         ActiveWorkoutDraftCodec.writeKV(sb, "ts", RoutineTargetCodec.encodeTargetSlotToken(spec, setsCount))
+                    }
+                    alt.timerSpec?.takeIf { it.isValid() }?.let { tm ->
+                        ActiveWorkoutDraftCodec.writeKVRaw(sb, "tm") {
+                            ActiveWorkoutDraftCodec.writeArray(sb, tm.waveIntervalSeconds) { sb.append(it) }
+                        }
                     }
                 }
             }
@@ -638,6 +742,11 @@ object DailyRoutineCodec {
                 val refId = ((m["id"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                 val refName = (m["n"] as? String).orEmpty().trim()
                 val rawSets = (m["sc"] as? Number)?.toInt()?.coerceAtLeast(1)
+                val rawTm = (m["tm"] as? List<*>)
+                    ?.mapNotNull { (it as? Number)?.toInt() }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let(::DailyRoutineTimerSpec)
+                    ?.takeIf { it.isValid() }
                 when (itemType) {
                     DailyRoutineItemType.BLOCK -> {
                         val rawEt = (m["et"] as? List<*>)?.mapNotNull { tRaw ->
@@ -656,7 +765,8 @@ object DailyRoutineCodec {
                             refId = refId,
                             refName = refName,
                             targetSetsCount = if (rawSets != null && rawEt.isNotEmpty()) rawSets else null,
-                            exerciseTargets = rawEt
+                            exerciseTargets = rawEt,
+                            timerSpec = rawTm
                         )
                     }
                     DailyRoutineItemType.EXERCISE -> {
@@ -684,7 +794,8 @@ object DailyRoutineCodec {
                             note = note,
                             defaultTrackedPrs = prs,
                             targetSetsCount = if (targetSpec != null) (rawSets ?: 4) else null,
-                            targetSpec = targetSpec
+                            targetSpec = targetSpec,
+                            timerSpec = rawTm
                         )
                     }
                 }
@@ -739,7 +850,8 @@ object DailyRoutineCodec {
                     resolvedBlock = resolvedBlock,
                     targetSetsCount = if (hasTargets) (raw.targetSetsCount ?: 4).coerceAtLeast(1) else null,
                     exerciseTargets = targetById,
-                    exerciseTargetsByName = targetByName
+                    exerciseTargetsByName = targetByName,
+                    timerSpec = raw.timerSpec
                 )
             }
 
@@ -776,7 +888,8 @@ object DailyRoutineCodec {
                     defaultTrackedPrs = resolvedPrs,
                     resolvedExercise = resolvedExercise,
                     targetSetsCount = if (raw.targetSpec != null) raw.targetSetsCount ?: 4 else null,
-                    targetSpec = raw.targetSpec
+                    targetSpec = raw.targetSpec,
+                    timerSpec = raw.timerSpec
                 )
             }
         }
@@ -801,6 +914,7 @@ object DailyRoutineCodec {
         val blocks = routine.items.mapIndexed { idx, item ->
             val dedupedAlts = deduplicateAlternatives(item, item.alternatives)
             val altsHeader = encodeAlternativesHeader(dedupedAlts)
+            val timerHeader = encodeTimerHeader(item.timerSpec)
             when (item) {
                 is DailyRoutineItem.BlockRef -> {
                     val cleanBlockTitle = item.blockTitle.trim().ifEmpty { item.resolvedBlock?.title ?: "Block" }
@@ -838,7 +952,7 @@ object DailyRoutineCodec {
                             .ifEmpty { defaultCsv }
                         val rbHeader = RoutineTargetCodec.encodeNotesWithTargets("", slots, setsCount)
                         val summary = RoutineTargetCodec.formatBlockTargetSummary(slots, setsCount)
-                        val fullNotes = listOf(rbHeader, drHeader, altsHeader)
+                        val fullNotes = listOf(rbHeader, drHeader, altsHeader, timerHeader)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -855,7 +969,7 @@ object DailyRoutineCodec {
                             subBlock = cleanBlockTitle
                         )
                     } else {
-                        val fullNotes = listOf(drHeader, altsHeader)
+                        val fullNotes = listOf(drHeader, altsHeader, timerHeader)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -887,7 +1001,7 @@ object DailyRoutineCodec {
                         val setsCount = (item.targetSetsCount ?: 4).coerceAtLeast(1)
                         val rbHeader = RoutineTargetCodec.encodeNotesWithTargets("", listOf(targetSpec), setsCount)
                         val summary = RoutineTargetCodec.formatBlockTargetSummary(listOf(targetSpec), setsCount)
-                        val fullNotes = listOf(rbHeader, drHeader, altsHeader, noteAndPrs)
+                        val fullNotes = listOf(rbHeader, drHeader, altsHeader, timerHeader, noteAndPrs)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -904,7 +1018,7 @@ object DailyRoutineCodec {
                             subBlock = ""
                         )
                     } else {
-                        val fullNotes = listOf(drHeader, altsHeader, noteAndPrs)
+                        val fullNotes = listOf(drHeader, altsHeader, timerHeader, noteAndPrs)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -950,6 +1064,7 @@ object DailyRoutineCodec {
             val setsCount = rb.setsCount.coerceAtLeast(1)
             val headerSlots = RoutineTargetCodec.decodeHeaderSlots(rb.notes, setsCount)
             val rawAlts = decodeRawAlternativesHeader(rb.notes)
+            val decodedTimerSpec = decodeTimerHeader(rb.notes)
 
             when (effectiveType) {
                 DailyRoutineItemType.BLOCK -> {
@@ -999,7 +1114,8 @@ object DailyRoutineCodec {
                             resolvedBlock = resolvedBlock,
                             targetSetsCount = if (hasTargets) setsCount else null,
                             exerciseTargets = targetMapById,
-                            exerciseTargetsByName = targetMapByName
+                            exerciseTargetsByName = targetMapByName,
+                            timerSpec = decodedTimerSpec
                         )
                         activeItems += primaryItem.copy(
                             alternatives = deduplicateAlternatives(primaryItem, resolvedAlts)
@@ -1046,7 +1162,8 @@ object DailyRoutineCodec {
                         defaultTrackedPrs = trackedPrs,
                         resolvedExercise = resolvedExercise,
                         targetSetsCount = if (targetSpec != null) setsCount else null,
-                        targetSpec = targetSpec
+                        targetSpec = targetSpec,
+                        timerSpec = decodedTimerSpec
                     )
                     activeItems += primaryItem.copy(
                         alternatives = deduplicateAlternatives(primaryItem, resolvedAlts)
