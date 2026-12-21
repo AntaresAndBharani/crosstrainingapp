@@ -1663,6 +1663,13 @@ const makeDailyRoutineAlternativeInputSchema = () =>
       .max(30)
       .optional()
       .describe("For item_type='COMPLEX': optional per-routine exercise target overrides (does not mutate underlying Complex)"),
+    wave_timer_seconds: z
+      .array(z.number().int().min(30).max(600))
+      .min(1)
+      .max(100)
+      .nullable()
+      .optional()
+      .describe("Optional incremental EMOM ('Wave Timer') per-set durations in seconds (30-600 each; null/omit clears)"),
   });
 
 const makeDailyRoutineItemInputSchema = () =>
@@ -1742,6 +1749,13 @@ const makeDailyRoutineItemInputSchema = () =>
       .max(30)
       .optional()
       .describe("For item_type='COMPLEX': optional per-routine exercise target overrides (does not mutate underlying Complex)"),
+    wave_timer_seconds: z
+      .array(z.number().int().min(30).max(600))
+      .min(1)
+      .max(100)
+      .nullable()
+      .optional()
+      .describe("Optional incremental EMOM ('Wave Timer') per-set durations in seconds (30-600 each; null/omit clears)"),
     alternatives: z
       .array(makeDailyRoutineAlternativeInputSchema())
       .max(20)
@@ -2655,8 +2669,58 @@ const DR_ITEM_HEADER_LINE_REGEX = /^\[dr_item=([^\r\n\]]*)\](?:\r?\n)?/i;
 const DR_ITEM_SEARCH_REGEX = /\[dr_item=([^\]]*)\]/i;
 const DR_ALTS_HEADER_LINE_REGEX = /^\[dr_alts=([^\r\n\]]*)\](?:\r?\n)?/i;
 const DR_ALTS_SEARCH_REGEX = /\[dr_alts=([^\]]*)\]/i;
+const DR_TIMER_HEADER_LINE_REGEX = /^\[dr_timer=([^\r\n\]]*)\](?:\r?\n)?/i;
+const DR_TIMER_SEARCH_REGEX = /\[dr_timer=([^\]]*)\]/i;
 const LOG_METRIC_HEADER_LINE_REGEX = /^\[log_metric=([^\r\n\]]*)\](?:\r?\n)?/i;
 const LOG_METRIC_SEARCH_REGEX = /\[log_metric=([^\]]*)\]/i;
+
+export const WAVE_TIMER_MIN_SECONDS = 30;
+export const WAVE_TIMER_MAX_SECONDS = 600;
+
+export function normalizeWaveTimerSeconds(
+  raw?: number[] | null
+): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const values: number[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "number" || !Number.isFinite(entry)) return null;
+    const rounded = Math.trunc(entry);
+    if (rounded < WAVE_TIMER_MIN_SECONDS || rounded > WAVE_TIMER_MAX_SECONDS) {
+      return null;
+    }
+    values.push(rounded);
+  }
+  return values;
+}
+
+export function encodeDailyRoutineTimerHeader(
+  waveSeconds?: number[] | null
+): string {
+  const normalized = normalizeWaveTimerSeconds(waveSeconds);
+  if (!normalized) return "";
+  return `[dr_timer=wave:${normalized.join(".")}]`;
+}
+
+export function decodeDailyRoutineTimerHeader(
+  notes?: string | null
+): number[] | null {
+  if (!notes) return null;
+  const match = DR_TIMER_SEARCH_REGEX.exec(notes);
+  if (!match) return null;
+  const payload = (match[1] ?? "").trim();
+  if (!/^wave:/i.test(payload)) return null;
+  const rawList = payload.slice(payload.indexOf(":") + 1).trim();
+  if (!rawList) return null;
+  const parsed: number[] = [];
+  for (const token of rawList.split(".")) {
+    const trimmed = token.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number.parseInt(trimmed, 10);
+    if (n < WAVE_TIMER_MIN_SECONDS || n > WAVE_TIMER_MAX_SECONDS) return null;
+    parsed.push(n);
+  }
+  return parsed.length > 0 ? parsed : null;
+}
 
 export function isDailyRoutineFormat(defaultFormat?: string | null): boolean {
   return (defaultFormat ?? "").trim().toUpperCase() === DAILY_ROUTINE_FORMAT;
@@ -2892,6 +2956,10 @@ function findLeadingRbV2HeaderMatch(notes?: string): RegExpExecArray | null {
       remaining = remaining.replace(DR_ALTS_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
+    if (DR_TIMER_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_TIMER_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
     if (AB_PRS_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(AB_PRS_HEADER_LINE_REGEX, "").trimStart();
       continue;
@@ -2919,6 +2987,10 @@ export function extractCleanRoutineNotes(notes?: string): string {
     }
     if (DR_ALTS_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(DR_ALTS_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
+    if (DR_TIMER_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_TIMER_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
     if (RB_V2_HEADER_LINE_REGEX.test(remaining)) {
@@ -3101,6 +3173,7 @@ export type EncodedDailyRoutineAlternative =
       blockTitle: string;
       setsCount?: number | null;
       exerciseTargets?: EncodedDailyRoutineAlternativeBlockExerciseTarget[];
+      waveTimerSeconds?: number[] | null;
     }
   | {
       itemType: "EXERCISE";
@@ -3114,6 +3187,7 @@ export type EncodedDailyRoutineAlternative =
       }>;
       setsCount?: number | null;
       targetSpec?: RoutineExerciseTargetSlot | null;
+      waveTimerSeconds?: number[] | null;
     };
 
 export interface DecodedDailyRoutineAlternativeExerciseTarget {
@@ -3135,6 +3209,7 @@ export interface DecodedDailyRoutineAlternative {
   targetSetsCount: number | null;
   targetSpec: RoutineExerciseTargetSlot | null;
   exerciseTargets: DecodedDailyRoutineAlternativeExerciseTarget[];
+  waveTimerSeconds: number[] | null;
 }
 
 export function encodeDailyRoutineAlternativesHeader(
@@ -3159,6 +3234,10 @@ export function encodeDailyRoutineAlternativesHeader(
           n: (t.exerciseName ?? "").trim(),
           s: encodeTargetSlotToken(t.slot, setsCount),
         }));
+      }
+      const normTm = normalizeWaveTimerSeconds(alt.waveTimerSeconds);
+      if (normTm) {
+        entry.tm = normTm;
       }
       return entry;
     }
@@ -3197,6 +3276,10 @@ export function encodeDailyRoutineAlternativesHeader(
       const setsCount = Math.max(1, Math.trunc(alt.setsCount ?? 4));
       entry.sc = setsCount;
       entry.ts = encodeTargetSlotToken(alt.targetSpec, setsCount);
+    }
+    const normTm = normalizeWaveTimerSeconds(alt.waveTimerSeconds);
+    if (normTm) {
+      entry.tm = normTm;
     }
     return entry;
   });
@@ -3241,6 +3324,9 @@ export function decodeDailyRoutineAlternativesHeader(
         typeof m.sc === "number" && Number.isFinite(m.sc) && Math.trunc(m.sc) >= 1
           ? Math.trunc(m.sc)
           : null;
+      const waveTimerSeconds = Array.isArray(m.tm)
+        ? normalizeWaveTimerSeconds(m.tm as number[])
+        : null;
       if (itemType === "BLOCK") {
         const rawEt = Array.isArray(m.et) ? m.et : [];
         const exerciseTargets: DecodedDailyRoutineAlternativeExerciseTarget[] = [];
@@ -3266,6 +3352,7 @@ export function decodeDailyRoutineAlternativesHeader(
           targetSetsCount: rawSets !== null && exerciseTargets.length > 0 ? rawSets : null,
           targetSpec: null,
           exerciseTargets,
+          waveTimerSeconds,
         });
       } else {
         const note = extractCleanRoutineNotes(typeof m.nt === "string" ? m.nt : "");
@@ -3305,6 +3392,7 @@ export function decodeDailyRoutineAlternativesHeader(
           targetSetsCount: targetSpec ? (rawSets ?? 4) : null,
           targetSpec,
           exerciseTargets: [],
+          waveTimerSeconds,
         });
       }
     }

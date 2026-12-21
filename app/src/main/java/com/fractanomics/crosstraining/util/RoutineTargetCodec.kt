@@ -169,12 +169,13 @@ object RoutineTargetCodec {
 
     /**
      * Any machine-readable metadata header line (`[rb_v2=...]`, Available Block `[ab_prs=...]`,
-     * Daily Routine item `[dr_item=...]`, Daily Routine alternatives `[dr_alts=...]`, or session
-     * `[log_metric=...]`) stripped from human-visible notes. Kept separate from
-     * [HEADER_LINE_REGEX] so non-`rb_v2` payloads are never decoded as `rb_v2` target slots.
+     * Daily Routine item `[dr_item=...]`, Daily Routine alternatives `[dr_alts=...]`,
+     * Daily Routine timer `[dr_timer=...]`, or session `[log_metric=...]`) stripped from
+     * human-visible notes. Kept separate from [HEADER_LINE_REGEX] so non-`rb_v2` payloads
+     * are never decoded as `rb_v2` target slots.
      */
     private val METADATA_HEADER_LINE_REGEX = Regex(
-        """^\[(?:rb_v2|ab_prs|dr_item|dr_alts|log_metric)=([^\]]*)]\s*\r?\n?""",
+        """^\[(?:rb_v2|ab_prs|dr_item|dr_alts|dr_timer|log_metric)=([^\]]*)]\s*\r?\n?""",
         RegexOption.IGNORE_CASE
     )
 

@@ -317,23 +317,23 @@ fun TimerModeSetupForm(
             when (config.mode) {
                 TimerMode.EMOM -> {
                     FilterChip(
-                        selected = config.intervalSeconds == 60 && config.totalRounds == 10 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 10, targetDurationSeconds = null)) },
+                        selected = !config.isWaveEmom && config.intervalSeconds == 60 && config.totalRounds == 10 && config.targetDurationSeconds == null,
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 10, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
                         label = { Text("EMOM 10m") }
                     )
                     FilterChip(
-                        selected = config.intervalSeconds == 120 && config.totalRounds == 6 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 120, totalRounds = 6, targetDurationSeconds = null)) },
+                        selected = !config.isWaveEmom && config.intervalSeconds == 120 && config.totalRounds == 6 && config.targetDurationSeconds == null,
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 120, totalRounds = 6, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
                         label = { Text("E2MOM 12m") }
                     )
                     FilterChip(
-                        selected = config.intervalSeconds == 180 && config.totalRounds == 5 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 180, totalRounds = 5, targetDurationSeconds = null)) },
+                        selected = !config.isWaveEmom && config.intervalSeconds == 180 && config.totalRounds == 5 && config.targetDurationSeconds == null,
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 180, totalRounds = 5, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
                         label = { Text("E3MOM 15m") }
                     )
                     FilterChip(
-                        selected = config.intervalSeconds == 60 && config.totalRounds == 20 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 20, targetDurationSeconds = null)) },
+                        selected = !config.isWaveEmom && config.intervalSeconds == 60 && config.totalRounds == 20 && config.targetDurationSeconds == null,
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 20, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
                         label = { Text("EMOM 20m") }
                     )
                 }
@@ -404,7 +404,7 @@ fun TimerModeSetupForm(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AppNumericTextField(
                         value = config.intervalSeconds,
-                        onValueChange = { onConfigChange(config.copy(intervalSeconds = it, targetDurationSeconds = null)) },
+                        onValueChange = { onConfigChange(config.copy(intervalSeconds = it, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
                         label = { Text("Interval (s)") },
                         minValue = 5,
                         maxValue = 3600,
@@ -2242,13 +2242,31 @@ fun ActiveContinuousTimerCard(
                                 }
                                 val workDeltaLabel = ContinuousTimerUiResolver.formatRemainingOverrideDelta(
                                     deltaSeconds = liveState.workDeltaFromBaseSeconds,
-                                    baseSeconds = liveState.baseWorkSeconds
+                                    baseSeconds = liveState.baseWorkSeconds,
+                                    isWaveShift = snapshot.activeConfig.isWaveEmom
                                 )
                                 val workFormatted = ContinuousTimerUiResolver.formatDurationChip(liveState.effectiveRemainingWorkSeconds)
                                 val workChipDesc = if (workDeltaLabel != null) {
                                     "Edit $workScopeNoun $rangeSpoken duration, currently $workFormatted, $workDeltaLabel"
                                 } else {
                                     "Edit $workScopeNoun $rangeSpoken duration, currently $workFormatted"
+                                }
+
+                                val isWaveEmom = snapshot.activeConfig.isWaveEmom
+                                val workMinSeconds = if (isWaveEmom) {
+                                    com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS
+                                } else {
+                                    5
+                                }
+                                val workMaxSeconds = if (isWaveEmom) {
+                                    com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+                                } else {
+                                    86400
+                                }
+                                val helperBoundsText = if (isWaveEmom) {
+                                    "Range 0:30–10:00 (shifts remaining wave rounds together)."
+                                } else {
+                                    "Minimum 5s."
                                 }
 
                                 LiveStepperRow(
@@ -2261,8 +2279,8 @@ fun ActiveContinuousTimerCard(
                                         timerEngine.resetRemainingRoundsDuration()
                                         announceWorkChange()
                                     },
-                                    canDecrement = liveState.effectiveRemainingWorkSeconds > 5,
-                                    canIncrement = liveState.effectiveRemainingWorkSeconds < 86400,
+                                    canDecrement = liveState.effectiveRemainingWorkSeconds > workMinSeconds,
+                                    canIncrement = liveState.effectiveRemainingWorkSeconds < workMaxSeconds,
                                     decrementContentDescription = "Decrease $workScopeNoun by ${liveState.stepSeconds} seconds",
                                     incrementContentDescription = "Increase $workScopeNoun by ${liveState.stepSeconds} seconds",
                                     valueContentDescription = workChipDesc,
@@ -2279,9 +2297,9 @@ fun ActiveContinuousTimerCard(
                                         dialogTarget = NumericDialogTarget(
                                             title = workRowLabel,
                                             initialSeconds = liveState.effectiveRemainingWorkSeconds,
-                                            minSeconds = 5,
-                                            maxSeconds = 86400,
-                                            helperText = "Applies to $workScopeNoun $rangeLabel (current set R${snapshot.currentRound} continues unchanged). Minimum 5s.",
+                                            minSeconds = workMinSeconds,
+                                            maxSeconds = workMaxSeconds,
+                                            helperText = "Applies to $workScopeNoun $rangeLabel (current set R${snapshot.currentRound} continues unchanged). $helperBoundsText",
                                             onConfirm = { secs ->
                                                 timerEngine.setRemainingRoundsDuration(secs)
                                                 announceWorkChange()

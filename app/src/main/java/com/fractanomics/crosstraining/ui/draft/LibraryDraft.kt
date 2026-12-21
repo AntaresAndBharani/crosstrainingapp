@@ -8,6 +8,7 @@ import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.DailyRoutine
 import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineItem
+import com.fractanomics.crosstraining.util.DailyRoutineTimerSpec
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineExerciseTargetSpec
 import com.fractanomics.crosstraining.util.TargetMode
@@ -348,7 +349,8 @@ internal fun DailyRoutineAlternative.toActiveSnapshot(): ActiveRoutineAlternativ
         blockTitle = blockTitle,
         targetSetsCount = targetSetsCount,
         exerciseTargets = exerciseTargets.mapValues { it.value.toActiveSnapshot() },
-        exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toActiveSnapshot() }
+        exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toActiveSnapshot() },
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
     )
 
     is DailyRoutineAlternative.StandaloneExercise -> ActiveRoutineAlternativeSnapshot(
@@ -360,44 +362,53 @@ internal fun DailyRoutineAlternative.toActiveSnapshot(): ActiveRoutineAlternativ
             ActiveTrackedPrSlotSnapshot(it.movementId, it.movementName, it.rmReps)
         },
         targetSetsCount = targetSetsCount,
-        targetSpec = targetSpec?.toActiveSnapshot()
+        targetSpec = targetSpec?.toActiveSnapshot(),
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
     )
 }
 
 internal fun ActiveRoutineAlternativeSnapshot.toDailyRoutineAlternative(
     availableBlocks: List<AvailableBlock>,
     exercises: List<Exercise>
-): DailyRoutineAlternative = if (kind.equals("EXERCISE", ignoreCase = true)) {
-    val cleanLower = exerciseName.trim().lowercase()
-    val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
-        exercises.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.name.trim().lowercase() == cleanLower) }
-    } ?: exercises.firstOrNull { it.name.trim().lowercase() == cleanLower }
-        ?: exerciseId.takeIf { it > 0L }?.let { id -> exercises.firstOrNull { it.id == id } }
-    DailyRoutineAlternative.StandaloneExercise(
-        exerciseId = exerciseId,
-        exerciseName = exerciseName,
-        note = note,
-        defaultTrackedPrs = defaultTrackedPrs.map {
-            TrackedPrSlot(it.movementId, it.movementName, it.rmReps)
-        },
-        resolvedExercise = resolvedEx,
-        targetSetsCount = targetSetsCount,
-        targetSpec = targetSpec?.toDomain()
-    )
-} else {
-    val cleanLower = blockTitle.trim().lowercase()
-    val resolvedBlk = blockId.takeIf { it > 0L }?.let { id ->
-        availableBlocks.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.title.trim().lowercase() == cleanLower) }
-    } ?: availableBlocks.firstOrNull { it.title.trim().lowercase() == cleanLower }
-        ?: blockId.takeIf { it > 0L }?.let { id -> availableBlocks.firstOrNull { it.id == id } }
-    DailyRoutineAlternative.BlockRef(
-        blockId = blockId,
-        blockTitle = blockTitle,
-        resolvedBlock = resolvedBlk,
-        targetSetsCount = targetSetsCount,
-        exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },
-        exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toDomain() }
-    )
+): DailyRoutineAlternative {
+    val restoredTimerSpec = waveTimerSeconds
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { DailyRoutineTimerSpec(it.toList()) }
+        ?.takeIf { it.isValid() }
+    return if (kind.equals("EXERCISE", ignoreCase = true)) {
+        val cleanLower = exerciseName.trim().lowercase()
+        val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
+            exercises.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.name.trim().lowercase() == cleanLower) }
+        } ?: exercises.firstOrNull { it.name.trim().lowercase() == cleanLower }
+            ?: exerciseId.takeIf { it > 0L }?.let { id -> exercises.firstOrNull { it.id == id } }
+        DailyRoutineAlternative.StandaloneExercise(
+            exerciseId = exerciseId,
+            exerciseName = exerciseName,
+            note = note,
+            defaultTrackedPrs = defaultTrackedPrs.map {
+                TrackedPrSlot(it.movementId, it.movementName, it.rmReps)
+            },
+            resolvedExercise = resolvedEx,
+            targetSetsCount = targetSetsCount,
+            targetSpec = targetSpec?.toDomain(),
+            timerSpec = restoredTimerSpec
+        )
+    } else {
+        val cleanLower = blockTitle.trim().lowercase()
+        val resolvedBlk = blockId.takeIf { it > 0L }?.let { id ->
+            availableBlocks.firstOrNull { it.id == id && (cleanLower.isEmpty() || it.title.trim().lowercase() == cleanLower) }
+        } ?: availableBlocks.firstOrNull { it.title.trim().lowercase() == cleanLower }
+            ?: blockId.takeIf { it > 0L }?.let { id -> availableBlocks.firstOrNull { it.id == id } }
+        DailyRoutineAlternative.BlockRef(
+            blockId = blockId,
+            blockTitle = blockTitle,
+            resolvedBlock = resolvedBlk,
+            targetSetsCount = targetSetsCount,
+            exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },
+            exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toDomain() },
+            timerSpec = restoredTimerSpec
+        )
+    }
 }
 
 internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = when (this) {
@@ -408,7 +419,8 @@ internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = wh
         targetSetsCount = targetSetsCount,
         exerciseTargets = exerciseTargets.mapValues { it.value.toActiveSnapshot() },
         exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toActiveSnapshot() },
-        alternatives = alternatives.map { it.toActiveSnapshot() }
+        alternatives = alternatives.map { it.toActiveSnapshot() },
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
     )
 
     is DailyRoutineItem.StandaloneExercise -> ActiveRoutineItemSnapshot(
@@ -421,7 +433,8 @@ internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = wh
         },
         targetSetsCount = targetSetsCount,
         targetSpec = targetSpec?.toActiveSnapshot(),
-        alternatives = alternatives.map { it.toActiveSnapshot() }
+        alternatives = alternatives.map { it.toActiveSnapshot() },
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
     )
 }
 
@@ -430,6 +443,10 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
     exercises: List<Exercise>
 ): DailyRoutineItem {
     val resolvedAlternatives = alternatives.map { it.toDailyRoutineAlternative(availableBlocks, exercises) }
+    val restoredTimerSpec = waveTimerSeconds
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { DailyRoutineTimerSpec(it.toList()) }
+        ?.takeIf { it.isValid() }
     return if (kind.equals("EXERCISE", ignoreCase = true)) {
         val cleanLower = exerciseName.trim().lowercase()
         val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
@@ -448,7 +465,8 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
             resolvedExercise = resolvedEx,
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec?.toDomain(),
-            alternatives = resolvedAlternatives
+            alternatives = resolvedAlternatives,
+            timerSpec = restoredTimerSpec
         )
     } else {
         val cleanLower = blockTitle.trim().lowercase()
@@ -462,7 +480,8 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
             targetSetsCount = targetSetsCount,
             exerciseTargets = exerciseTargets.mapValues { it.value.toDomain() },
             exerciseTargetsByName = exerciseTargetsByName.mapValues { it.value.toDomain() },
-            alternatives = resolvedAlternatives
+            alternatives = resolvedAlternatives,
+            timerSpec = restoredTimerSpec
         )
     }
 }

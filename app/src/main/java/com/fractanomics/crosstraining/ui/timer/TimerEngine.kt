@@ -446,18 +446,62 @@ class TimerEngine(
         )
     }
 
-    /** Adjusts the carry-forward work/interval duration override for all remaining rounds `currentRound + 1..totalRounds`. */
+    /**
+     * Adjusts the carry-forward work/interval duration for all remaining rounds `currentRound + 1..totalRounds`.
+     * - For Wave EMOM, shifts every remaining round by [deltaSeconds] so the wave shape is preserved.
+     * - For all other modes, adjusts the uniform remaining-rounds override as before.
+     */
     fun adjustRemainingRoundsDuration(deltaSeconds: Int) {
         val current = _snapshot.value
         if (!canEditRemainingRounds(current)) return
+        if (config.isWaveEmom) {
+            val firstFuture = (current.currentRound + 1).coerceAtLeast(1)
+            val lastFuture = current.totalRounds.coerceAtLeast(firstFuture)
+            var minUsefulDelta = 0
+            var maxUsefulDelta = 0
+            var first = true
+            for (r in firstFuture..lastFuture) {
+                val base = config.baseWorkDurationSecondsForRound(r)
+                val low = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS - base
+                val high = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS - base
+                if (first) {
+                    minUsefulDelta = low
+                    maxUsefulDelta = high
+                    first = false
+                } else {
+                    if (low < minUsefulDelta) minUsefulDelta = low
+                    if (high > maxUsefulDelta) maxUsefulDelta = high
+                }
+            }
+            val currentDelta = current.remainingRoundsDurationOverrideSeconds ?: 0
+            val nextDelta = (currentDelta + deltaSeconds).coerceIn(minUsefulDelta, maxUsefulDelta)
+            val effective = if (nextDelta == 0) null else nextDelta
+            updateOverrides(effective, current.remainingRoundsRestOverrideSeconds)
+            return
+        }
         val baseline = current.remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds().coerceAtLeast(5)
         setRemainingRoundsDuration(baseline + deltaSeconds)
     }
 
-    /** Sets the carry-forward work/interval duration override for all remaining rounds `currentRound + 1..totalRounds`, clamped `>= 5s`. */
+    /**
+     * Sets the carry-forward work/interval duration for all remaining rounds `currentRound + 1..totalRounds`.
+     * - For Wave EMOM, computes the shift delta relative to the next round's baseline so the wave shape is preserved.
+     * - For all other modes, clamps `>= 5s` and sets the uniform override as before.
+     */
     fun setRemainingRoundsDuration(newSeconds: Int) {
         val current = _snapshot.value
         if (!canEditRemainingRounds(current)) return
+        if (config.isWaveEmom) {
+            val clamped = newSeconds.coerceIn(
+                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS,
+                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+            )
+            val nextRoundBase = config.baseWorkDurationSecondsForRound((current.currentRound + 1).coerceAtLeast(1))
+            val delta = clamped - nextRoundBase
+            val effective = if (delta == 0) null else delta
+            updateOverrides(effective, current.remainingRoundsRestOverrideSeconds)
+            return
+        }
         val clamped = newSeconds.coerceIn(5, 86400)
         val effectiveOverride = if (clamped == config.baseWorkDurationSeconds()) null else clamped
         updateOverrides(effectiveOverride, current.remainingRoundsRestOverrideSeconds)
@@ -1023,7 +1067,7 @@ class TimerEngine(
             }
             stopLoop()
             val finalRound = current.totalRounds.coerceAtLeast(1)
-            val roundSecs = config.baseWorkDurationSeconds()
+            val roundSecs = config.baseWorkDurationSecondsForRound(finalRound)
             val restSecs = config.baseRestDurationSeconds()
             val remainingTotal = calculateTotalSecondsRemaining(
                 config = config,
@@ -1088,7 +1132,7 @@ class TimerEngine(
         val prevRound = current.currentRound - 1
         val carriedWorkOverride = current.remainingRoundsDurationOverrideSeconds
         val carriedRestOverride = current.remainingRoundsRestOverrideSeconds
-        val roundSecs = (carriedWorkOverride ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
+        val roundSecs = config.effectiveWorkDurationSecondsForRound(prevRound, carriedWorkOverride).coerceAtLeast(1)
         val restSecs = (carriedRestOverride ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
         val remainingTotal = calculateTotalSecondsRemaining(
             config = config,
@@ -1486,7 +1530,7 @@ class TimerEngine(
         val nextRound = current.currentRound + 1
         val carriedWorkOverride = current.remainingRoundsDurationOverrideSeconds
         val carriedRestOverride = current.remainingRoundsRestOverrideSeconds
-        val nextWorkSecs = (carriedWorkOverride ?: config.baseWorkDurationSeconds()).coerceAtLeast(1)
+        val nextWorkSecs = config.effectiveWorkDurationSecondsForRound(nextRound, carriedWorkOverride).coerceAtLeast(1)
         val nextRestSecs = (carriedRestOverride ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
         val nextTargetReps = if (config.mode == TimerMode.DEATH_BY) nextRound else 1
         val totalRem = calculateTotalSecondsRemaining(
@@ -1789,13 +1833,20 @@ class TimerEngine(
 
             fun futureAfter(roundIndex: Int): Int {
                 if (roundIndex >= safeRounds) return 0
-                val remainingCount = (safeRounds - roundIndex).coerceAtLeast(0)
-                val perRoundWork = (remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(0)
                 val perRoundRest = if (config.mode == TimerMode.TABATA) {
                     (remainingRoundsRestOverrideSeconds ?: config.baseRestDurationSeconds()).coerceAtLeast(0)
                 } else {
                     0
                 }
+                if (config.isWaveEmom) {
+                    var sum = 0
+                    for (r in (roundIndex + 1)..safeRounds) {
+                        sum += config.effectiveWorkDurationSecondsForRound(r, remainingRoundsDurationOverrideSeconds) + perRoundRest
+                    }
+                    return sum
+                }
+                val remainingCount = (safeRounds - roundIndex).coerceAtLeast(0)
+                val perRoundWork = (remainingRoundsDurationOverrideSeconds ?: config.baseWorkDurationSeconds()).coerceAtLeast(0)
                 return remainingCount * (perRoundWork + perRoundRest)
             }
 

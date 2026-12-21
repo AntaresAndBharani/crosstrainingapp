@@ -67,15 +67,51 @@ data class WorkoutTimerConfig(
     val workoutLabel: String = "",
     val targetDurationSeconds: Int? = null, // Optional exact seconds override for setup/presets
     val sourceBlockKey: String? = null, // Originating Log Session block/exercise key for sync
-    val origin: TimerOrigin = TimerOrigin.STANDALONE
+    val origin: TimerOrigin = TimerOrigin.STANDALONE,
+    val perRoundIntervalSeconds: List<Int>? = null // Optional per-round intervals for Wave EMOM
 ) {
+    /** True when running an incremental EMOM ("Wave Timer") with explicit per-round durations. */
+    val isWaveEmom: Boolean
+        get() = mode == TimerMode.EMOM && !perRoundIntervalSeconds.isNullOrEmpty()
+
     /** Base duration of the active work/countdown segment for a single round (in seconds). */
     fun baseWorkDurationSeconds(): Int = when (mode) {
-        TimerMode.EMOM -> (targetDurationSeconds ?: intervalSeconds).coerceAtLeast(0)
+        TimerMode.EMOM -> perRoundIntervalSeconds?.firstOrNull()?.coerceAtLeast(0)
+            ?: (targetDurationSeconds ?: intervalSeconds).coerceAtLeast(0)
         TimerMode.DEATH_BY -> (targetDurationSeconds ?: intervalSeconds).coerceAtLeast(0)
         TimerMode.AMRAP, TimerMode.TIME_CAP -> (targetDurationSeconds ?: (targetMinutes * 60)).coerceAtLeast(0)
         TimerMode.TABATA -> (targetDurationSeconds ?: workSeconds).coerceAtLeast(0)
         TimerMode.REST -> (targetDurationSeconds ?: restSeconds).coerceAtLeast(0)
+    }
+
+    /** Base duration of the active work/countdown segment for a specific 1-based round (in seconds). */
+    fun baseWorkDurationSecondsForRound(round1Based: Int): Int {
+        if (isWaveEmom) {
+            val list = perRoundIntervalSeconds!!
+            val idx = (round1Based - 1).coerceIn(0, list.lastIndex)
+            return list[idx].coerceAtLeast(0)
+        }
+        return baseWorkDurationSeconds()
+    }
+
+    /**
+     * Effective work duration for a 1-based round given [remainingOverrideOrDelta].
+     * - For Wave EMOM, [remainingOverrideOrDelta] is a signed shift delta (each round clamped 30..600s).
+     * - For all other modes, it is an absolute duration override (legacy behavior unchanged).
+     */
+    fun effectiveWorkDurationSecondsForRound(
+        round1Based: Int,
+        remainingOverrideOrDelta: Int?
+    ): Int {
+        if (isWaveEmom) {
+            val base = baseWorkDurationSecondsForRound(round1Based)
+            val delta = remainingOverrideOrDelta ?: 0
+            return (base + delta).coerceIn(
+                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS,
+                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+            )
+        }
+        return (remainingOverrideOrDelta ?: baseWorkDurationSeconds()).coerceAtLeast(0)
     }
 
     /** Base duration of the rest segment per round (in seconds, >0 for Tabata when configured). */
@@ -88,7 +124,18 @@ data class WorkoutTimerConfig(
     fun singleRoundTotalSeconds(): Int = baseWorkDurationSeconds() + baseRestDurationSeconds()
 
     /** Total duration of this full stage without live overrides or prep countdown. */
-    fun stageTotalSeconds(): Int = singleRoundTotalSeconds() * totalRounds.coerceAtLeast(1)
+    fun stageTotalSeconds(): Int {
+        val rounds = totalRounds.coerceAtLeast(1)
+        if (isWaveEmom) {
+            val rest = baseRestDurationSeconds()
+            var sum = 0
+            for (r in 1..rounds) {
+                sum += baseWorkDurationSecondsForRound(r) + rest
+            }
+            return sum
+        }
+        return singleRoundTotalSeconds() * rounds
+    }
 
     /** Whether this stage represents the pre-workout session Warm-up stage. */
     val isWarmupStage: Boolean

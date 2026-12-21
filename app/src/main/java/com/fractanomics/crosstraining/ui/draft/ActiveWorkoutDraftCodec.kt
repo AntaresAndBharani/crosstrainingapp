@@ -236,6 +236,11 @@ object ActiveWorkoutDraftCodec {
             }
             sb.append('}')
         }
+        if (!alt.waveTimerSeconds.isNullOrEmpty()) {
+            writeKVRaw(sb, "waveTimerSeconds") {
+                writeArray(sb, alt.waveTimerSeconds) { sb.append(it) }
+            }
+        }
         sb.append('}')
     }
 
@@ -283,6 +288,11 @@ object ActiveWorkoutDraftCodec {
         if (item.alternatives.isNotEmpty()) {
             writeKVRaw(sb, "alternatives") {
                 writeArray(sb, item.alternatives) { writeRoutineAlternative(sb, it) }
+            }
+        }
+        if (!item.waveTimerSeconds.isNullOrEmpty()) {
+            writeKVRaw(sb, "waveTimerSeconds") {
+                writeArray(sb, item.waveTimerSeconds) { sb.append(it) }
             }
         }
         sb.append('}')
@@ -631,6 +641,9 @@ object ActiveWorkoutDraftCodec {
             val specMap = v as? Map<*, *> ?: return@forEach
             targetsByName[key] = readRoutineTargetSpec(specMap)
         }
+        val waveTimerSeconds = (m["waveTimerSeconds"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt() }
+            ?.takeIf { it.isNotEmpty() }
         return ActiveRoutineAlternativeSnapshot(
             kind = m["kind"] as? String ?: "BLOCK",
             blockId = (m["blockId"] as? Number)?.toLong() ?: 0L,
@@ -642,7 +655,8 @@ object ActiveWorkoutDraftCodec {
             targetSetsCount = (m["targetSetsCount"] as? Number)?.toInt(),
             targetSpec = targetSpec,
             exerciseTargets = targetsById,
-            exerciseTargetsByName = targetsByName
+            exerciseTargetsByName = targetsByName,
+            waveTimerSeconds = waveTimerSeconds
         )
     }
 
@@ -666,6 +680,9 @@ object ActiveWorkoutDraftCodec {
         val alternatives = (m["alternatives"] as? List<*>)?.mapNotNull {
             (it as? Map<*, *>)?.let(::readRoutineAlternative)
         }.orEmpty()
+        val waveTimerSeconds = (m["waveTimerSeconds"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt() }
+            ?.takeIf { it.isNotEmpty() }
         return ActiveRoutineItemSnapshot(
             kind = m["kind"] as? String ?: "BLOCK",
             blockId = (m["blockId"] as? Number)?.toLong() ?: 0L,
@@ -678,7 +695,8 @@ object ActiveWorkoutDraftCodec {
             targetSpec = targetSpec,
             exerciseTargets = targetsById,
             exerciseTargetsByName = targetsByName,
-            alternatives = alternatives
+            alternatives = alternatives,
+            waveTimerSeconds = waveTimerSeconds
         )
     }
 
