@@ -677,10 +677,15 @@ class FakeSampleAppDatabase : AppDatabase() {
             routines.forEach { insert(it) }
         }
         override suspend fun insertBlock(block: RoutineBlock): Long {
-            val nextId = (routineBlocksStorage.maxOfOrNull { it.id } ?: 0L) + 1L
-            val created = block.copy(id = nextId)
-            routineBlocksStorage.add(created)
-            return nextId
+            val targetId = if (block.id > 0L) block.id else (routineBlocksStorage.maxOfOrNull { it.id } ?: 0L) + 1L
+            val created = block.copy(id = targetId)
+            val existingIdx = routineBlocksStorage.indexOfFirst { it.id == targetId }
+            if (existingIdx >= 0) {
+                routineBlocksStorage[existingIdx] = created
+            } else {
+                routineBlocksStorage.add(created)
+            }
+            return targetId
         }
         override suspend fun update(routine: Routine) {
             val idx = routinesStorage.indexOfFirst { it.id == routine.id }

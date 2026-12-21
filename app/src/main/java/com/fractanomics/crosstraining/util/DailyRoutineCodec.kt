@@ -58,7 +58,8 @@ data class DailyRoutineTimerSpec(
     val waveIntervalSeconds: List<Int>
 ) {
     companion object {
-        val DEFAULT_WAVE: List<Int> = listOf(150, 180, 180, 180, 210, 210, 210, 210, 240, 240)
+        val DEFAULT_WAVE: List<Int> = listOf(150, 180, 180, 180, 210, 210, 210, 240, 240, 240)
+        val LEGACY_DEFAULT_WAVE_V1: List<Int> = listOf(150, 180, 180, 180, 210, 210, 210, 210, 240, 240)
         const val MIN_SECONDS: Int = 30
         const val MAX_SECONDS: Int = 600
         const val STEP_SECONDS: Int = 15
@@ -69,6 +70,21 @@ data class DailyRoutineTimerSpec(
             val source = if (list.isNotEmpty()) list else DEFAULT_WAVE
             return List(safeCount) { idx ->
                 source[idx.coerceAtMost(source.lastIndex)]
+            }
+        }
+
+        /**
+         * Migrates a wave schedule that exactly matches [LEGACY_DEFAULT_WAVE_V1] (resized to its
+         * length) to the corrected 3-per-step [DEFAULT_WAVE]. Only applies when length >= 8, since
+         * shorter prefixes are identical between V1 and V2. Returns `null` when unchanged.
+         */
+        fun migrateLegacyDefaultV1OrNull(intervals: List<Int>): List<Int>? {
+            val size = intervals.size
+            if (size < 8) return null
+            return if (intervals == resize(LEGACY_DEFAULT_WAVE_V1, size)) {
+                resize(DEFAULT_WAVE, size)
+            } else {
+                null
             }
         }
 
@@ -613,6 +629,107 @@ object DailyRoutineCodec {
         }
         val spec = DailyRoutineTimerSpec(values)
         return spec.takeIf { it.isValid() }
+    }
+
+    /**
+     * Rewrites legacy 4×210s default wave schedules inside `[dr_timer=wave:...]` headers and
+     * `tm` arrays of `[dr_alts=...]` payloads to the corrected 3-per-step default. Preserves all
+     * other headers, text, and unknown JSON keys verbatim. Returns `null` when nothing changed.
+     */
+    fun migrateLegacyWaveDefaultInNotes(notes: String?): String? {
+        if (notes.isNullOrBlank()) return null
+        var changed = false
+
+        val afterTimer = DR_TIMER_REGEX.replace(notes) { match ->
+            val payload = match.groupValues.getOrNull(1).orEmpty().trim()
+            if (!payload.startsWith("wave:", ignoreCase = true)) return@replace match.value
+            val rawList = payload.substringAfter(":").trim()
+            if (rawList.isEmpty()) return@replace match.value
+            val values = rawList.split('.').map { token ->
+                token.trim().toIntOrNull() ?: return@replace match.value
+            }
+            val migrated = DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(values)
+                ?: return@replace match.value
+            changed = true
+            encodeTimerHeader(DailyRoutineTimerSpec(migrated))
+        }
+
+        val afterAlts = DR_ALTS_REGEX.replace(afterTimer) { match ->
+            val rawToken = match.groupValues.getOrNull(1).orEmpty()
+                .filterNot { it.isWhitespace() }
+                .replace('+', '-')
+                .replace('/', '_')
+                .trimEnd('=')
+            if (rawToken.isEmpty()) return@replace match.value
+            runCatching {
+                val json = String(Base64.getUrlDecoder().decode(rawToken), StandardCharsets.UTF_8)
+                val parsed = ActiveWorkoutDraftCodec.parseJsonRoot(json) as? List<*>
+                    ?: return@runCatching match.value
+                var altsChanged = false
+                val updatedEntries = parsed.map { entry ->
+                    val map = entry as? Map<*, *> ?: return@map entry
+                    val rawTm = map["tm"] as? List<*> ?: return@map entry
+                    val ints = ArrayList<Int>(rawTm.size)
+                    for (el in rawTm) {
+                        val intVal = when (el) {
+                            is Long -> if (el in Int.MIN_VALUE..Int.MAX_VALUE) el.toInt() else return@map entry
+                            is Int -> el
+                            is Double -> if (el.isFinite() && el == el.toInt().toDouble()) el.toInt() else return@map entry
+                            else -> return@map entry
+                        }
+                        ints.add(intVal)
+                    }
+                    val migratedTm = DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(ints)
+                        ?: return@map entry
+                    altsChanged = true
+                    LinkedHashMap<Any?, Any?>(map).apply { put("tm", migratedTm) }
+                }
+                if (!altsChanged) return@runCatching match.value
+                changed = true
+                val sb = StringBuilder(json.length + 16)
+                writeJsonValue(sb, updatedEntries)
+                val b64 = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    sb.toString().toByteArray(StandardCharsets.UTF_8)
+                )
+                "[dr_alts=$b64]"
+            }.getOrDefault(match.value)
+        }
+
+        return if (changed) afterAlts else null
+    }
+
+    private fun writeJsonValue(sb: StringBuilder, value: Any?) {
+        when (value) {
+            null -> sb.append("null")
+            is Boolean -> sb.append(value)
+            is Double -> sb.append(if (value.isFinite()) value.toString() else "null")
+            is Float -> sb.append(if (value.isFinite()) value.toString() else "null")
+            is Number -> sb.append(value.toString())
+            is String -> ActiveWorkoutDraftCodec.writeString(sb, value)
+            is List<*> -> {
+                sb.append('[')
+                value.forEachIndexed { idx, el ->
+                    if (idx > 0) sb.append(',')
+                    writeJsonValue(sb, el)
+                }
+                sb.append(']')
+            }
+            is Map<*, *> -> {
+                sb.append('{')
+                var first = true
+                value.forEach { (k, v) ->
+                    if (k is String) {
+                        if (!first) sb.append(',')
+                        first = false
+                        ActiveWorkoutDraftCodec.writeString(sb, k)
+                        sb.append(':')
+                        writeJsonValue(sb, v)
+                    }
+                }
+                sb.append('}')
+            }
+            else -> ActiveWorkoutDraftCodec.writeString(sb, value.toString())
+        }
     }
 
     /**

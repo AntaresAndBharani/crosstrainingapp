@@ -276,9 +276,56 @@ data class LibraryDraftsSnapshot(
         exerciseBanner = exerciseDraft?.toBannerItem()
     )
 
+    /**
+     * One-time helper rewriting legacy 4×210s wave schedules inside `routineDraft`
+     * (`items`, `originalItems`, and nested alternatives) to the corrected 3-per-step default.
+     * Returns `(updatedSnapshot, changed)`.
+     */
+    fun migrateLegacyWaveDefaultV1(): Pair<LibraryDraftsSnapshot, Boolean> {
+        val draft = routineDraft ?: return this to false
+        var changed = false
+        val newItems = draft.items.map { item ->
+            val (migratedItem, itemChanged) = item.migrateLegacyWaveDefaultV1()
+            if (itemChanged) changed = true
+            migratedItem
+        }
+        val newOriginalItems = draft.originalItems.map { item ->
+            val (migratedItem, itemChanged) = item.migrateLegacyWaveDefaultV1()
+            if (itemChanged) changed = true
+            migratedItem
+        }
+        if (!changed) return this to false
+        return copy(
+            routineDraft = draft.copy(
+                items = newItems,
+                originalItems = newOriginalItems
+            )
+        ) to true
+    }
+
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
     }
+}
+
+private fun ActiveRoutineItemSnapshot.migrateLegacyWaveDefaultV1(): Pair<ActiveRoutineItemSnapshot, Boolean> {
+    var changed = false
+    val migratedWave = waveTimerSeconds?.let { DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(it) }
+    if (migratedWave != null) changed = true
+    val migratedAlts = alternatives.map { alt ->
+        val altMigrated = alt.waveTimerSeconds?.let { DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(it) }
+        if (altMigrated != null) {
+            changed = true
+            alt.copy(waveTimerSeconds = altMigrated)
+        } else {
+            alt
+        }
+    }
+    if (!changed) return this to false
+    return copy(
+        waveTimerSeconds = migratedWave ?: waveTimerSeconds,
+        alternatives = migratedAlts
+    ) to true
 }
 
 @Immutable

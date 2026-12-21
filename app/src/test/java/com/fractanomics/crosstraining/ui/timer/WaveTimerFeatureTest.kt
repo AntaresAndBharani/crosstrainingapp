@@ -33,7 +33,8 @@ import org.junit.Test
 
 class WaveTimerFeatureTest {
 
-    private val defaultWave = listOf(150, 180, 180, 180, 210, 210, 210, 210, 240, 240)
+    private val defaultWave = listOf(150, 180, 180, 180, 210, 210, 210, 240, 240, 240)
+    private val legacyWaveV1 = listOf(150, 180, 180, 180, 210, 210, 210, 210, 240, 240)
 
     private val exClean = Exercise(1L, "Clean", ExerciseCategory.BARBELL, MetricType.WEIGHT)
     private val exJerk = Exercise(2L, "Jerk", ExerciseCategory.BARBELL, MetricType.WEIGHT)
@@ -108,7 +109,7 @@ class WaveTimerFeatureTest {
         )
 
         val rwb = DailyRoutineCodec.toRoutineWithBlocks(routine)
-        assertTrue(rwb.blocks[0].notes.contains("[dr_timer=wave:150.180.180.180.210.210.210.210.240.240]"))
+        assertTrue(rwb.blocks[0].notes.contains("[dr_timer=wave:150.180.180.180.210.210.210.240.240.240]"))
         assertEquals("", RoutineTargetCodec.extractCleanNotes(rwb.blocks[0].notes))
         assertEquals("Keep chest up", RoutineTargetCodec.extractCleanNotes(rwb.blocks[1].notes))
 
@@ -369,5 +370,165 @@ class WaveTimerFeatureTest {
         } finally {
             engine.release()
         }
+    }
+
+    @Test
+    fun `DEFAULT_WAVE uses 3 sets per step and 9 sets total 30m00s`() {
+        assertEquals(
+            listOf(150, 180, 180, 180, 210, 210, 210, 240, 240, 240),
+            DailyRoutineTimerSpec.DEFAULT_WAVE
+        )
+        val nineSets = DailyRoutineTimerSpec.defaultFor(9).waveIntervalSeconds
+        assertEquals(listOf(150, 180, 180, 180, 210, 210, 210, 240, 240), nineSets)
+        assertEquals(240, nineSets[7]) // Set 8 is 4:00
+        assertEquals(1800, nineSets.sum()) // 30:00 total
+    }
+
+    @Test
+    fun `migrateLegacyDefaultV1OrNull migrates 8, 9, 10, 12-set legacy defaults and leaves others untouched`() {
+        assertEquals(
+            listOf(150, 180, 180, 180, 210, 210, 210, 240),
+            DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(DailyRoutineTimerSpec.resize(legacyWaveV1, 8))
+        )
+        assertEquals(
+            listOf(150, 180, 180, 180, 210, 210, 210, 240, 240),
+            DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(DailyRoutineTimerSpec.resize(legacyWaveV1, 9))
+        )
+        assertEquals(
+            defaultWave,
+            DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(legacyWaveV1)
+        )
+        assertEquals(
+            defaultWave + listOf(240, 240),
+            DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(DailyRoutineTimerSpec.resize(legacyWaveV1, 12))
+        )
+
+        // Shorter prefixes (<= 7) are identical between V1 and V2
+        assertNull(DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(DailyRoutineTimerSpec.resize(legacyWaveV1, 7)))
+        // Already-correct V2 waves stay untouched (idempotent)
+        assertNull(DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(defaultWave))
+        assertNull(DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(DailyRoutineTimerSpec.resize(defaultWave, 9)))
+        // Custom waves stay untouched
+        assertNull(DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(listOf(150, 180, 180, 180, 210, 210, 210, 210, 255)))
+        assertNull(DailyRoutineTimerSpec.migrateLegacyDefaultV1OrNull(listOf(120, 150, 180, 180, 210, 210, 210, 210, 240)))
+    }
+
+    @Test
+    fun `migrateLegacyWaveDefaultInNotes rewrites primary header and dr_alts tm preserving other data`() {
+        val altLegacy9 = DailyRoutineTimerSpec.resize(legacyWaveV1, 9)
+        val altCustom = listOf(120, 150, 180, 180, 210, 210, 210, 210, 255)
+        val altsJson = """[{"t":"B","id":20,"n":"Alt Legacy","x":"keep","tm":[${altLegacy9.joinToString(",")}]},{"t":"E","id":4,"n":"Alt Custom","tm":[${altCustom.joinToString(",")}]}]"""
+        val altsB64 = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(altsJson.toByteArray(Charsets.UTF_8))
+        val rawNotes = """
+            [rb_v2=REPS:FIXED:9]
+            [dr_item=BLOCK:id=10:name=Snatch]
+            [dr_alts=$altsB64]
+            [dr_timer=wave:${altLegacy9.joinToString(".")}]
+            Keep hips low
+        """.trimIndent()
+
+        val migrated = DailyRoutineCodec.migrateLegacyWaveDefaultInNotes(rawNotes)
+        assertNotNull(migrated)
+        assertEquals(
+            DailyRoutineTimerSpec(listOf(150, 180, 180, 180, 210, 210, 210, 240, 240)),
+            DailyRoutineCodec.decodeTimerHeader(migrated)
+        )
+        val decodedAlts = DailyRoutineCodec.decodeRawAlternativesHeader(migrated)
+        assertEquals(2, decodedAlts.size)
+        assertEquals(
+            DailyRoutineTimerSpec(listOf(150, 180, 180, 180, 210, 210, 210, 240, 240)),
+            decodedAlts[0].timerSpec
+        )
+        assertEquals(DailyRoutineTimerSpec(altCustom), decodedAlts[1].timerSpec)
+        // Unknown key inside dr_alts payload is preserved verbatim
+        val migratedAltsMatch = Regex("""\[dr_alts=([^\]]*)]""").find(migrated!!)!!
+        val migratedAltsJson = String(java.util.Base64.getUrlDecoder().decode(migratedAltsMatch.groupValues[1]), Charsets.UTF_8)
+        assertTrue(migratedAltsJson.contains(""""x":"keep""""))
+        assertEquals("Keep hips low", RoutineTargetCodec.extractCleanNotes(migrated))
+        assertTrue(migrated.contains("[rb_v2=REPS:FIXED:9]"))
+        assertTrue(migrated.contains("[dr_item=BLOCK:id=10:name=Snatch]"))
+
+        // Second pass returns null (idempotent)
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes(migrated))
+        // Non-integer float and out-of-range Long tokens do not falsely match legacy ints
+        val floatAltsJson = """[{"t":"B","id":20,"n":"Float","tm":[150,180,180,180,210,210,210,210.5,240]}]"""
+        val floatB64 = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(floatAltsJson.toByteArray(Charsets.UTF_8))
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes("[dr_alts=$floatB64]"))
+        val overflowAltsJson = """[{"t":"B","id":20,"n":"Overflow","tm":[4294967446,180,180,180,210,210,210,210,240]}]"""
+        val overflowB64 = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(overflowAltsJson.toByteArray(Charsets.UTF_8))
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes("[dr_alts=$overflowB64]"))
+        // Blank / unrelated notes return null
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes(""))
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes(null))
+        assertNull(DailyRoutineCodec.migrateLegacyWaveDefaultInNotes("Plain coaching note"))
+    }
+
+    @Test
+    fun `LibraryDraftsSnapshot migrateLegacyWaveDefaultV1 updates items, originalItems, and alternatives`() {
+        val legacy9 = DailyRoutineTimerSpec.resize(legacyWaveV1, 9)
+        val expected9 = DailyRoutineTimerSpec.resize(defaultWave, 9)
+        val customWave = listOf(150, 180, 180, 180, 210, 210, 210, 210, 255)
+        val itemWithLegacyAlt = DailyRoutineItem.BlockRef(
+            blockId = complexA.id,
+            blockTitle = complexA.title,
+            resolvedBlock = complexA,
+            timerSpec = DailyRoutineTimerSpec(legacy9),
+            alternatives = listOf(
+                DailyRoutineAlternative.BlockRef(
+                    blockId = complexB.id,
+                    blockTitle = complexB.title,
+                    resolvedBlock = complexB,
+                    timerSpec = DailyRoutineTimerSpec(legacyWaveV1)
+                )
+            )
+        ).toActiveSnapshot()
+        val itemCustom = DailyRoutineItem.StandaloneExercise(
+            exerciseId = exSquat.id,
+            exerciseName = exSquat.name,
+            resolvedExercise = exSquat,
+            timerSpec = DailyRoutineTimerSpec(customWave)
+        ).toActiveSnapshot()
+
+        val draft = LibraryDraftsSnapshot(
+            routineDraft = RoutineDraftSnapshot(
+                editingRoutineId = 5L,
+                title = "Snatch Wave",
+                originalItems = listOf(itemWithLegacyAlt),
+                items = listOf(itemWithLegacyAlt, itemCustom)
+            )
+        )
+        val (migrated, changed) = draft.migrateLegacyWaveDefaultV1()
+        assertTrue(changed)
+        assertEquals(expected9, migrated.routineDraft!!.originalItems[0].waveTimerSeconds)
+        assertEquals(defaultWave, migrated.routineDraft!!.originalItems[0].alternatives[0].waveTimerSeconds)
+        assertEquals(expected9, migrated.routineDraft!!.items[0].waveTimerSeconds)
+        assertEquals(defaultWave, migrated.routineDraft!!.items[0].alternatives[0].waveTimerSeconds)
+        assertEquals(customWave, migrated.routineDraft!!.items[1].waveTimerSeconds)
+
+        // Second pass reports no changes
+        val (secondPass, secondChanged) = migrated.migrateLegacyWaveDefaultV1()
+        assertFalse(secondChanged)
+        assertEquals(migrated, secondPass)
+
+        // Preserves dirty state when user edited S8 on items relative to legacy originalItems
+        val userEdited = itemWithLegacyAlt.copy(
+            waveTimerSeconds = listOf(150, 180, 180, 180, 210, 210, 210, 195, 240)
+        )
+        val dirtyDraft = LibraryDraftsSnapshot(
+            routineDraft = RoutineDraftSnapshot(
+                editingRoutineId = 6L,
+                title = "Dirty Wave",
+                originalItems = listOf(itemWithLegacyAlt),
+                items = listOf(userEdited)
+            )
+        )
+        val (dirtyMigrated, dirtyChanged) = dirtyDraft.migrateLegacyWaveDefaultV1()
+        assertTrue(dirtyChanged)
+        assertEquals(expected9, dirtyMigrated.routineDraft!!.originalItems[0].waveTimerSeconds)
+        assertEquals(userEdited.waveTimerSeconds, dirtyMigrated.routineDraft!!.items[0].waveTimerSeconds)
+        assertTrue(dirtyMigrated.routineDraft!!.hasUnsavedChanges())
     }
 }

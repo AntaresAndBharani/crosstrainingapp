@@ -265,6 +265,40 @@ class DataModeManagerTest {
         assertFalse(fakePrefs.contains("weeklyBodyWeightWeights"))
     }
 
+    @Test
+    fun waveDefaultV2MigrationFlags_isolateRealDemoCloudAndPersist() {
+        val fakePrefs = FakeTrackingSharedPreferences()
+        val manager = DataModeManager(context = null, sharedPreferences = fakePrefs)
+
+        assertFalse(manager.hasMigratedWaveDefaultV2(demoMode = false))
+        assertFalse(manager.hasMigratedWaveDefaultV2(demoMode = true))
+        assertFalse(manager.hasMigratedWaveDefaultV2Cloud())
+
+        manager.markWaveDefaultV2Migrated(demoMode = false)
+        assertTrue(manager.hasMigratedWaveDefaultV2(demoMode = false))
+        assertFalse(manager.hasMigratedWaveDefaultV2(demoMode = true))
+        assertFalse(manager.hasMigratedWaveDefaultV2Cloud())
+        assertTrue(fakePrefs.getBoolean("wave_default_v2_migrated_real", false))
+
+        manager.markWaveDefaultV2Migrated(demoMode = true)
+        manager.markWaveDefaultV2CloudMigrated()
+
+        val reloaded = DataModeManager(context = null, sharedPreferences = fakePrefs)
+        assertTrue(reloaded.hasMigratedWaveDefaultV2(demoMode = false))
+        assertTrue(reloaded.hasMigratedWaveDefaultV2(demoMode = true))
+        assertTrue(reloaded.hasMigratedWaveDefaultV2Cloud())
+
+        // In-memory fallback when prefs == null
+        val memOnly = DataModeManager(context = null, sharedPreferences = null)
+        assertFalse(memOnly.hasMigratedWaveDefaultV2(demoMode = false))
+        memOnly.markWaveDefaultV2Migrated(demoMode = false)
+        assertTrue(memOnly.hasMigratedWaveDefaultV2(demoMode = false))
+        assertFalse(memOnly.hasMigratedWaveDefaultV2(demoMode = true))
+        assertFalse(memOnly.hasMigratedWaveDefaultV2Cloud())
+        memOnly.markWaveDefaultV2CloudMigrated()
+        assertTrue(memOnly.hasMigratedWaveDefaultV2Cloud())
+    }
+
     /**
      * In-memory SharedPreferences fake to track read/write operations on preference keys.
      */

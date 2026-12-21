@@ -1841,6 +1841,28 @@ class Repository(
     suspend fun getAllSessionsWithBlocksOnce(): List<SessionWithBlocks> =
         sessionDao.getAllSessionsOnce().mapNotNull { s -> sessionDao.getByIdOnce(s.id) }
 
+    /**
+     * One-time migration rewriting daily-routine wave timer schedules that match the legacy
+     * 4×210s default (`[dr_timer=wave:...]` and `[dr_alts]` `tm` arrays) to the corrected
+     * 3-per-step default. Updates only changed blocks inside a single transaction.
+     */
+    suspend fun migrateLegacyWaveTimerDefaultV1(): Int = withDatabaseTransaction {
+        val changedBlocks = routineDao.getAllWithBlocksOnce()
+            .asSequence()
+            .filter { DailyRoutineCodec.isDailyRoutine(it) }
+            .flatMap { it.blocks.asSequence() }
+            .mapNotNull { block ->
+                val migratedNotes = DailyRoutineCodec.migrateLegacyWaveDefaultInNotes(block.notes)
+                    ?: return@mapNotNull null
+                block.copy(notes = migratedNotes)
+            }
+            .toList()
+        if (changedBlocks.isNotEmpty()) {
+            routineDao.insertBlocks(changedBlocks)
+        }
+        changedBlocks.size
+    }
+
     // --- Backup / restore -----------------------------------------------------
     /** Read the whole database into an in-memory snapshot. */
     suspend fun exportSnapshot(): BackupData = BackupData(
