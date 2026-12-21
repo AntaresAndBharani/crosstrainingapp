@@ -142,6 +142,24 @@ class WaveTimerFeatureTest {
     }
 
     @Test
+    fun `dr_alts tm rejects whole wave on non-numeric or out-of-range entries matching mcp-server`() {
+        fun altsNotes(tmJson: String): String {
+            val json = """[{"t":"B","id":20,"n":"Alt Complex","tm":$tmJson}]"""
+            val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(json.toByteArray(Charsets.UTF_8))
+            return "[dr_alts=$b64]"
+        }
+        assertEquals(
+            DailyRoutineTimerSpec(listOf(120, 150)),
+            DailyRoutineCodec.decodeRawAlternativesHeader(altsNotes("[120,150]")).single().timerSpec
+        )
+        // A non-numeric token must not silently shorten the wave to [120, 150].
+        assertNull(DailyRoutineCodec.decodeRawAlternativesHeader(altsNotes("""[120,"x",150]""")).single().timerSpec)
+        assertNull(DailyRoutineCodec.decodeRawAlternativesHeader(altsNotes("[120,601]")).single().timerSpec)
+        assertNull(DailyRoutineCodec.decodeRawAlternativesHeader(altsNotes("[]")).single().timerSpec)
+    }
+
+    @Test
     fun `LibraryDraftCodec and ActiveWorkoutDraftCodec round-trip waveTimerSeconds`() {
         val item = DailyRoutineItem.BlockRef(
             blockId = complexA.id,

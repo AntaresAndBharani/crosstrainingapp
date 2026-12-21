@@ -742,9 +742,11 @@ object DailyRoutineCodec {
                 val refId = ((m["id"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                 val refName = (m["n"] as? String).orEmpty().trim()
                 val rawSets = (m["sc"] as? Number)?.toInt()?.coerceAtLeast(1)
+                // Strict parity with mcp-server `normalizeWaveTimerSeconds`: any non-numeric entry
+                // rejects the whole wave (never silently shortens it), then range-validates 30..600s.
                 val rawTm = (m["tm"] as? List<*>)
-                    ?.mapNotNull { (it as? Number)?.toInt() }
-                    ?.takeIf { it.isNotEmpty() }
+                    ?.takeIf { list -> list.isNotEmpty() && list.all { it is Number } }
+                    ?.map { (it as Number).toInt() }
                     ?.let(::DailyRoutineTimerSpec)
                     ?.takeIf { it.isValid() }
                 when (itemType) {
