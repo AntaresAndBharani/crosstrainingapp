@@ -12,9 +12,9 @@ import {
 
 describe("Wave Timer (incremental EMOM)", () => {
   it("encodes/decodes [dr_timer=wave:...] and strips it from clean notes", () => {
-    const wave = [150, 180, 180, 180, 210, 210, 210, 210, 240, 240];
+    const wave = [150, 180, 180, 180, 210, 210, 210, 240, 240, 240];
     const header = encodeDailyRoutineTimerHeader(wave);
-    assert.equal(header, "[dr_timer=wave:150.180.180.180.210.210.210.210.240.240]");
+    assert.equal(header, "[dr_timer=wave:150.180.180.180.210.210.210.240.240.240]");
     const rawNotes = `[rb_v2=REPS:FIXED:3]\n[dr_item=EXERCISE:id=1:name=Back+Squat]\n${header}\nKeep chest up`;
     assert.deepEqual(decodeDailyRoutineTimerHeader(rawNotes), wave);
     assert.equal(extractCleanRoutineNotes(rawNotes), "Keep chest up");
@@ -39,7 +39,7 @@ describe("Wave Timer (incremental EMOM)", () => {
       exercises: ["Snatch"],
     });
 
-    const primaryWave = [150, 180, 180, 180, 210, 210, 210, 210, 240, 240];
+    const primaryWave = [150, 180, 180, 180, 210, 210, 210, 240, 240, 240];
     const altWave = [120, 150, 180];
     const exWave = [150, 180, 210];
 

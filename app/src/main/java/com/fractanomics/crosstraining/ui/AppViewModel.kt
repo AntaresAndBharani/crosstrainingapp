@@ -120,22 +120,50 @@ class AppViewModel(
         _progressMode.value = mode
     }
 
-    init {
-        viewModelScope.launch {
-            runCatching { repo.provisionDefaultCycleIfNeeded() }
-            runCatching { repo.cleanupDuplicateData() }
-            val persisted = runCatching { data.getPersistedAuthUser() }.getOrNull()
-            if (persisted != null) {
-                if (persisted.uid.contains("@")) {
-                    data.clearAuthSession()
-                    UserCloudSyncManager.setAuthenticatedUser(null)
-                    _legacySessionRequiresReauth.value = true
-                } else {
-                    UserCloudSyncManager.setAuthenticatedUser(persisted)
-                    val role = data.resolveRoleForUser(persisted.email)
-                    data.setUserRole(role)
-                }
+    /**
+     * One-time local migration for Real or Demo mode rewriting legacy 4×210s default wave schedules
+     * in persisted daily-routine blocks and hydrated library drafts. Marks the flag only after
+     * repository work succeeds so a transient error retries on the next launch. Remote cloud
+     * reconciliation happens after a download (login or manual `triggerCloudSync`), never via an
+     * unprompted cold-start upload that could overwrite pending MCP edits.
+     */
+    private suspend fun runWaveDefaultV2MigrationIfNeeded(isDemo: Boolean) {
+        if (data.hasMigratedWaveDefaultV2(isDemo)) return
+        runCatching {
+            data.repositoryForMode(isDemo).migrateLegacyWaveTimerDefaultV1()
+        }.getOrElse { return }
+        val currentDrafts = getLibraryDraftsCacheForMode(isDemo)
+        val (migratedDrafts, draftsChanged) = currentDrafts.migrateLegacyWaveDefaultV1()
+        if (draftsChanged) {
+            // A debounced persist job started during the cold-start suspension window captured the
+            // pre-migration snapshot; cancel it so it cannot overwrite the migrated JSON 500ms later.
+            // The migrated cache already contains the latest edit, so nothing is lost.
+            if (data.demoMode.value == isDemo) {
+                libraryDraftsPersistJob?.cancel()
             }
+            setLibraryDraftsCacheForMode(isDemo, migratedDrafts)
+            data.writeLibraryDraftsJson(isDemo, LibraryDraftCodec.encode(migratedDrafts))
+            if (data.demoMode.value == isDemo) {
+                setCurrentLibraryDraftsState(migratedDrafts)
+            }
+        }
+        data.markWaveDefaultV2Migrated(isDemo)
+    }
+
+    /**
+     * Re-runs the one-time wave default migration right after a successful login cloud download
+     * (which may overwrite local routines with legacy remote copies), uploading fixes back once.
+     */
+    private suspend fun runWaveDefaultV2CloudMigrationAfterDownload() {
+        if (data.hasMigratedWaveDefaultV2Cloud()) return
+        val migratedBlocks = runCatching { data.realRepository.migrateLegacyWaveTimerDefaultV1() }.getOrElse { return }
+        if (migratedBlocks > 0) {
+            val uploadRes = UserCloudSyncManager.uploadUserData(data.realRepository)
+            if (uploadRes.isSuccess) {
+                data.markWaveDefaultV2CloudMigrated()
+            }
+        } else {
+            data.markWaveDefaultV2CloudMigrated()
         }
     }
 
@@ -177,7 +205,10 @@ class AppViewModel(
             if (u != null) {
                 data.saveAuthSession(u.email, u.uid, u.isAnonymous, remember = remember)
             }
-            UserCloudSyncManager.downloadUserData(data.realRepository)
+            val downloadRes = UserCloudSyncManager.downloadUserData(data.realRepository)
+            if (downloadRes.isSuccess) {
+                runWaveDefaultV2CloudMigrationAfterDownload()
+            }
             onResult(true, null)
         }.onFailure { err ->
             onResult(false, err.localizedMessage)
@@ -192,7 +223,10 @@ class AppViewModel(
             if (u != null) {
                 data.saveAuthSession(u.email, u.uid, u.isAnonymous, remember = remember)
             }
-            UserCloudSyncManager.downloadUserData(data.realRepository)
+            val downloadRes = UserCloudSyncManager.downloadUserData(data.realRepository)
+            if (downloadRes.isSuccess) {
+                runWaveDefaultV2CloudMigrationAfterDownload()
+            }
             onResult(true, null)
         }.onFailure { err ->
             onResult(false, err.localizedMessage)
@@ -207,7 +241,10 @@ class AppViewModel(
             if (u != null) {
                 data.saveAuthSession(u.email, u.uid, u.isAnonymous, remember = remember)
             }
-            UserCloudSyncManager.downloadUserData(data.realRepository)
+            val downloadRes = UserCloudSyncManager.downloadUserData(data.realRepository)
+            if (downloadRes.isSuccess) {
+                runWaveDefaultV2CloudMigrationAfterDownload()
+            }
             onResult(true, null)
         }.onFailure { err ->
             onResult(false, err.localizedMessage)
@@ -244,6 +281,11 @@ class AppViewModel(
                 data.realRepository,
                 importUnmarkedRemoteRecords = false
             )
+            val cloudWaveMigrationOk = if (downloadRes.isSuccess && !data.hasMigratedWaveDefaultV2Cloud()) {
+                runCatching { data.realRepository.migrateLegacyWaveTimerDefaultV1() }.isSuccess
+            } else {
+                true
+            }
             val uploadRes = UserCloudSyncManager.uploadUserData(data.realRepository)
 
             val uploadOk = uploadRes.isSuccess
@@ -262,6 +304,9 @@ class AppViewModel(
                 }
                 _lastSyncError.value = err
             } else {
+                if (cloudWaveMigrationOk && !data.hasMigratedWaveDefaultV2Cloud()) {
+                    data.markWaveDefaultV2CloudMigrated()
+                }
                 UserCloudSyncManager.setSyncStatus(SyncStatus.SUCCESS)
                 _legacySessionRequiresReauth.value = false
                 _lastSyncError.value = null
@@ -553,6 +598,28 @@ class AppViewModel(
     val libraryDraftsSummary: StateFlow<LibraryDraftsSummary> = _libraryDraftsSummary.asStateFlow()
 
     private var libraryDraftsPersistJob: Job? = null
+
+    // Placed after authUser and library draft caches/StateFlows are initialized so eager
+    // dispatchers (e.g. UnconfinedTestDispatcher) never observe uninitialized fields.
+    init {
+        viewModelScope.launch {
+            runCatching { repo.provisionDefaultCycleIfNeeded() }
+            runCatching { repo.cleanupDuplicateData() }
+            val persisted = runCatching { data.getPersistedAuthUser() }.getOrNull()
+            if (persisted != null) {
+                if (persisted.uid.contains("@")) {
+                    data.clearAuthSession()
+                    UserCloudSyncManager.setAuthenticatedUser(null)
+                    _legacySessionRequiresReauth.value = true
+                } else {
+                    UserCloudSyncManager.setAuthenticatedUser(persisted)
+                    val role = data.resolveRoleForUser(persisted.email)
+                    data.setUserRole(role)
+                }
+            }
+            runWaveDefaultV2MigrationIfNeeded(data.demoMode.value)
+        }
+    }
 
     private fun setCurrentLibraryDraftsState(snapshot: LibraryDraftsSnapshot) {
         val clean = snapshot.normalized()
@@ -907,6 +974,7 @@ class AppViewModel(
         flushActiveWorkoutDraftNow()
         flushLibraryDraftsNow()
         data.setDemoMode(enabled)
+        runWaveDefaultV2MigrationIfNeeded(enabled)
         _activeSessionTiming.value = timingFor(enabled)
         setCurrentWorkoutDraftState(getDraftCacheForMode(enabled))
         setCurrentLibraryDraftsState(getLibraryDraftsCacheForMode(enabled))

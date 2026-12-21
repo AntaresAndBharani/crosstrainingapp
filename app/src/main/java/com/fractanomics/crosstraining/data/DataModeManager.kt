@@ -216,13 +216,17 @@ open class DataModeManager(
     val realRepository: Repository
         get() = testRepository ?: underlyingRealRepository
 
+    /** Repository for [demoMode], honoring test overrides. */
+    open fun repositoryForMode(demoMode: Boolean): Repository =
+        if (demoMode) (testDemoRepository ?: testRepository ?: demoRepository) else realRepository
+
     /** Repository currently backing the UI. */
     val current: Repository
-        get() = if (_demoMode.value) (testDemoRepository ?: testRepository ?: demoRepository) else realRepository
+        get() = repositoryForMode(_demoMode.value)
 
     /** Emits the active repository, switching live when the mode changes. */
     val repositoryFlow: Flow<Repository> =
-        _demoMode.map { demo -> if (demo) (testDemoRepository ?: testRepository ?: demoRepository) else realRepository }
+        _demoMode.map { demo -> repositoryForMode(demo) }
 
     /** Enable/disable demo mode in-memory; seeds the demo database on first use. */
     suspend fun setDemoMode(enabled: Boolean) {
@@ -312,6 +316,43 @@ open class DataModeManager(
         }
     }
 
+    private val inMemoryBooleanFallback = mutableMapOf<String, Boolean>()
+
+    private fun waveDefaultV2MigratedKey(demoMode: Boolean): String =
+        if (demoMode) KEY_WAVE_DEFAULT_V2_MIGRATED_DEMO else KEY_WAVE_DEFAULT_V2_MIGRATED_REAL
+
+    /** Whether the one-time legacy 4×210s → 3-per-step wave default migration ran for [demoMode]. */
+    open fun hasMigratedWaveDefaultV2(demoMode: Boolean): Boolean {
+        val key = waveDefaultV2MigratedKey(demoMode)
+        return prefs?.getBoolean(key, false) ?: inMemoryBooleanFallback[key] ?: false
+    }
+
+    /** Marks the one-time legacy wave default migration complete for [demoMode]. */
+    open fun markWaveDefaultV2Migrated(demoMode: Boolean) {
+        val key = waveDefaultV2MigratedKey(demoMode)
+        if (prefs != null) {
+            prefs.edit().putBoolean(key, true).apply()
+        } else {
+            inMemoryBooleanFallback[key] = true
+        }
+    }
+
+    /** Whether the one-time cloud-download wave default migration ran for the signed-in account. */
+    open fun hasMigratedWaveDefaultV2Cloud(): Boolean {
+        val key = KEY_WAVE_DEFAULT_V2_MIGRATED_CLOUD
+        return prefs?.getBoolean(key, false) ?: inMemoryBooleanFallback[key] ?: false
+    }
+
+    /** Marks the one-time cloud-download wave default migration complete. */
+    open fun markWaveDefaultV2CloudMigrated() {
+        val key = KEY_WAVE_DEFAULT_V2_MIGRATED_CLOUD
+        if (prefs != null) {
+            prefs.edit().putBoolean(key, true).apply()
+        } else {
+            inMemoryBooleanFallback[key] = true
+        }
+    }
+
     private companion object {
         const val KEY_SEED_VERSION = "demoSeedVersion"
         const val KEY_THEME_MODE = "themeMode"
@@ -328,5 +369,8 @@ open class DataModeManager(
         const val KEY_WORKOUT_WARMUP_DEFAULTS = "workoutWarmupDefaults"
         const val KEY_DEFAULT_TRANSITION_SECONDS = "defaultTransitionSeconds"
         const val KEY_WEEKLY_BW_WEIGHTS = "weeklyBodyWeightWeights"
+        const val KEY_WAVE_DEFAULT_V2_MIGRATED_REAL = "wave_default_v2_migrated_real"
+        const val KEY_WAVE_DEFAULT_V2_MIGRATED_DEMO = "wave_default_v2_migrated_demo"
+        const val KEY_WAVE_DEFAULT_V2_MIGRATED_CLOUD = "wave_default_v2_migrated_cloud"
     }
 }
