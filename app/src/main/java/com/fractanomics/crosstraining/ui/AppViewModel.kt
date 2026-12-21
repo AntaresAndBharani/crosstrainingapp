@@ -135,6 +135,12 @@ class AppViewModel(
         val currentDrafts = getLibraryDraftsCacheForMode(isDemo)
         val (migratedDrafts, draftsChanged) = currentDrafts.migrateLegacyWaveDefaultV1()
         if (draftsChanged) {
+            // A debounced persist job started during the cold-start suspension window captured the
+            // pre-migration snapshot; cancel it so it cannot overwrite the migrated JSON 500ms later.
+            // The migrated cache already contains the latest edit, so nothing is lost.
+            if (data.demoMode.value == isDemo) {
+                libraryDraftsPersistJob?.cancel()
+            }
             setLibraryDraftsCacheForMode(isDemo, migratedDrafts)
             data.writeLibraryDraftsJson(isDemo, LibraryDraftCodec.encode(migratedDrafts))
             if (data.demoMode.value == isDemo) {
