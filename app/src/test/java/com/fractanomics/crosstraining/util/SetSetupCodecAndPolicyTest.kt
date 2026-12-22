@@ -50,6 +50,39 @@ class SetSetupCodecAndPolicyTest {
     }
 
     @Test
+    fun `fromLegacyTarget seeds straight sets from legacy per-set and fixed rep targets`() {
+        val perSetSpec = RoutineExerciseTargetSpec(
+            metric = ExerciseTargetMetric.REPS,
+            mode = TargetMode.PER_SET,
+            fixedValue = 10,
+            perSetValues = listOf(10, 12, 8)
+        )
+        val perSet = SetSetupCodec.fromLegacyTarget(setsCount = 3, targetSpec = perSetSpec)
+        assertEquals(SetPattern.STRAIGHT, perSet.pattern)
+        assertFalse(perSet.isAdvanced())
+        assertEquals(listOf(10, 12, 8), perSet.sets.map { (it.reps as RepTarget.Fixed).reps })
+        assertTrue(perSet.sets.all { it.role == SetRole.WORKING && it.load == LoadPrescription.Autoregulated })
+        // Opening + applying an unchanged straight setup must round-trip the legacy target exactly.
+        assertEquals(3 to perSetSpec, SetSetupCodec.toLegacyTargetFallback(perSet))
+
+        val fixedSpec = RoutineExerciseTargetSpec(
+            metric = ExerciseTargetMetric.REPS,
+            mode = TargetMode.FIXED,
+            fixedValue = 5,
+            perSetValues = emptyList()
+        )
+        val fixed = SetSetupCodec.fromLegacyTarget(setsCount = 4, targetSpec = fixedSpec)
+        assertEquals(listOf(5, 5, 5, 5), fixed.sets.map { (it.reps as RepTarget.Fixed).reps })
+
+        // Per-set list shorter than setsCount is resized (Set N copies Set N-1).
+        val grown = SetSetupCodec.fromLegacyTarget(setsCount = 4, targetSpec = perSetSpec)
+        assertEquals(listOf(10, 12, 8, 8), grown.sets.map { (it.reps as RepTarget.Fixed).reps })
+
+        val noSpec = SetSetupCodec.fromLegacyTarget(setsCount = null, targetSpec = null)
+        assertEquals(listOf(8, 8, 8), noSpec.sets.map { (it.reps as RepTarget.Fixed).reps })
+    }
+
+    @Test
     fun `advanced Top and Backoff round-trips through dr_setup and strips cleanly from notes`() {
         val setup = ExerciseSetSetup(
             pattern = SetPattern.TOP_AND_BACKOFF,
