@@ -180,7 +180,9 @@ data class ActiveLegacySetSnapshot(
     val value: String = "",
     val group: String = "",
     val isWarmup: Boolean = false,
-    val isFailed: Boolean = false
+    val isFailed: Boolean = false,
+    /** Raw `BlockSet.notes` (may carry a `[set_meta=...]` header); preserved across draft restore. */
+    val notes: String = ""
 )
 
 @Immutable

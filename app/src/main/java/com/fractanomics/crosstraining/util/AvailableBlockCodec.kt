@@ -132,6 +132,7 @@ data class SessionBlockHydrationResult(
 object AvailableBlockCodec {
 
     private const val HEADER_PREFIX = "[ab_prs="
+    private const val SET_META_HEADER_MARKER = "[set_meta="
     private val HEADER_REGEX = Regex("""\[ab_prs=([^\]]*)]""", RegexOption.IGNORE_CASE)
 
     fun hasAbPrsHeader(notes: String?): Boolean {
@@ -750,6 +751,11 @@ object AvailableBlockCodec {
         // Unweighted rep-only sets, metricValue (cal/time/meters) sets, and groupIndex rounds
         // hydrate cleanly into SimplifiedBlockLogCard / SimplifiedExerciseLogCard.
         if (bws.sets.any { it.isWarmup || it.isFailed }) return true
+        // Bodybuilding / Heavy Duty set setup rows carry `[set_meta=...]` (role, effort, sub-bout
+        // identity) in `BlockSet.notes`. The simplified editor does not round-trip per-set notes,
+        // so keep these blocks on CompactBlockEditor (which preserves `SetState.notes`) to avoid
+        // dropping metadata and demoting drop/rest-pause sub-bouts into primary working sets.
+        if (bws.sets.any { it.notes.contains(SET_META_HEADER_MARKER, ignoreCase = true) }) return true
         if (matchedBlock != null) return false
         val blk = bws.block
         if (blk.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)) {

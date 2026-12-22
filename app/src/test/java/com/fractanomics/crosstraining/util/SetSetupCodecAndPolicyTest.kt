@@ -2,6 +2,7 @@ package com.fractanomics.crosstraining.util
 
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockSet
+import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.DropKind
 import com.fractanomics.crosstraining.data.model.DropStep
 import com.fractanomics.crosstraining.data.model.EffortTarget
@@ -14,7 +15,9 @@ import com.fractanomics.crosstraining.data.model.PausedBoutKind
 import com.fractanomics.crosstraining.data.model.PrescribedSet
 import com.fractanomics.crosstraining.data.model.RepTarget
 import com.fractanomics.crosstraining.data.model.RomZone
+import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
+import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.data.model.SetPattern
 import com.fractanomics.crosstraining.data.model.SetRole
 import com.fractanomics.crosstraining.data.model.StructuralModifier
@@ -22,6 +25,10 @@ import com.fractanomics.crosstraining.data.model.TempoTarget
 import com.fractanomics.crosstraining.ui.BlockPerformance
 import com.fractanomics.crosstraining.ui.components.MicroTimerMode
 import com.fractanomics.crosstraining.ui.components.MicroTimerReducer
+import com.fractanomics.crosstraining.ui.draft.ActiveLegacyBlockSnapshot
+import com.fractanomics.crosstraining.ui.draft.ActiveLegacySetSnapshot
+import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftCodec
+import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -272,5 +279,81 @@ class SetSetupCodecAndPolicyTest {
         assertEquals("CLUSTER", decoded.subKind)
         assertEquals(2, decoded.subIndex)
         assertEquals(listOf("PARTIALS:+4:LENGTHENED"), decoded.tags)
+    }
+
+    @Test
+    fun `editing a session keeps set_meta blocks on legacy editor so per-set metadata is never dropped`() {
+        val press = Exercise(id = 10L, name = "Neutral Grip Press Machine")
+        val topMeta = SetSetupCodec.encodeSetMetaHeader(LoggedSetMetadata(role = SetRole.TOP, rir = 0.0))
+        val rpMeta = SetSetupCodec.encodeSetMetaHeader(
+            LoggedSetMetadata(role = SetRole.TOP, subKind = "RP", subIndex = 1)
+        )
+        val session = SessionWithBlocks(
+            session = Session(id = 50L, cycleId = 1L, date = LocalDate.of(2026, 12, 20), title = "HIT"),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 501L, sessionId = 50L, position = 0, name = press.name,
+                        kind = BlockKind.STRENGTH, mainExerciseId = press.id,
+                        format = STANDALONE_EXERCISE_SESSION_FORMAT
+                    ),
+                    sets = listOf(
+                        BlockSet(blockId = 501L, position = 0, groupIndex = 1, reps = 8, weight = 60.0, notes = topMeta),
+                        BlockSet(blockId = 501L, position = 1, groupIndex = 1, reps = 3, weight = 60.0, notes = rpMeta)
+                    )
+                ),
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 502L, sessionId = 50L, position = 1, name = press.name,
+                        kind = BlockKind.STRENGTH, mainExerciseId = press.id,
+                        format = STANDALONE_EXERCISE_SESSION_FORMAT
+                    ),
+                    sets = listOf(
+                        BlockSet(blockId = 502L, position = 0, reps = 8, weight = 50.0),
+                        BlockSet(blockId = 502L, position = 1, reps = 8, weight = 50.0)
+                    )
+                )
+            )
+        )
+
+        val hydrated = AvailableBlockCodec.hydrateSessionBlocksForEditor(
+            session = session,
+            availableBlocks = emptyList(),
+            exercises = listOf(press),
+            sessionRepMaxes = emptyList()
+        )
+
+        assertEquals(listOf(501L), hydrated.residualLegacyBlocks.map { it.block.id })
+        assertEquals(listOf(listOf(502L)), hydrated.simplifiedBlocks.map { it.sourceBlockIds })
+    }
+
+    @Test
+    fun `legacy block draft snapshot round-trips per-set notes carrying set_meta`() {
+        val rpNotes = SetSetupCodec.encodeSetNotesWithMeta(
+            "beltless",
+            LoggedSetMetadata(role = SetRole.TOP, subKind = "RP", subIndex = 2)
+        )
+        val original = ActiveWorkoutDraftSnapshot(
+            dateEpochDay = LocalDate.of(2026, 12, 20).toEpochDay(),
+            legacyBlocks = listOf(
+                ActiveLegacyBlockSnapshot(
+                    name = "Neutral Grip Press Machine",
+                    kind = BlockKind.STRENGTH.name,
+                    sets = listOf(
+                        ActiveLegacySetSnapshot(reps = "8", value = "60", group = "1"),
+                        ActiveLegacySetSnapshot(reps = "3", value = "60", group = "1", notes = rpNotes)
+                    )
+                )
+            )
+        )
+
+        val decoded = ActiveWorkoutDraftCodec.decode(ActiveWorkoutDraftCodec.encode(original))
+
+        assertNotNull(decoded)
+        assertEquals(original.legacyBlocks, decoded!!.legacyBlocks)
+        val restoredNotes = decoded.legacyBlocks.single().sets[1].notes
+        assertEquals("beltless", SetSetupCodec.stripSetMeta(restoredNotes))
+        assertEquals("RP", SetSetupCodec.decodeSetMeta(restoredNotes)?.subKind)
+        assertEquals("", decoded.legacyBlocks.single().sets[0].notes)
     }
 }

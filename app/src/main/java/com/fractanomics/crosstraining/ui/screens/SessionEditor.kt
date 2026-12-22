@@ -1196,7 +1196,8 @@ internal fun BlockState.toActiveLegacyBlockSnapshot(): ActiveLegacyBlockSnapshot
                 value = it.value,
                 group = it.group,
                 isWarmup = it.isWarmup,
-                isFailed = it.isFailed
+                isFailed = it.isFailed,
+                notes = it.notes
             )
         }
     )
@@ -1218,7 +1219,7 @@ internal fun restoreLegacyBlockState(
         description = snap.description,
         resultText = snap.resultText,
         resultValue = snap.resultValue,
-        sets = snap.sets.map { SetState(it.reps, it.value, it.group, it.isWarmup, it.isFailed) }
+        sets = snap.sets.map { SetState(it.reps, it.value, it.group, it.isWarmup, it.isFailed, it.notes) }
             .ifEmpty { listOf(SetState()) },
         section = snap.section,
         exerciseIdsCsv = snap.exerciseIdsCsv,

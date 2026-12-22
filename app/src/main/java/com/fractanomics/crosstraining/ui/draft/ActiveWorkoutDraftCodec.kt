@@ -377,6 +377,9 @@ object ActiveWorkoutDraftCodec {
                 writeKV(sb, "group", st.group)
                 writeKVBool(sb, "isWarmup", st.isWarmup)
                 writeKVBool(sb, "isFailed", st.isFailed)
+                if (st.notes.isNotEmpty()) {
+                    writeKV(sb, "notes", st.notes)
+                }
                 sb.append('}')
             }
         }
@@ -761,7 +764,8 @@ object ActiveWorkoutDraftCodec {
                 value = sm["value"] as? String ?: "",
                 group = sm["group"] as? String ?: "",
                 isWarmup = sm["isWarmup"] as? Boolean ?: false,
-                isFailed = sm["isFailed"] as? Boolean ?: false
+                isFailed = sm["isFailed"] as? Boolean ?: false,
+                notes = sm["notes"] as? String ?: ""
             )
         }.orEmpty().ifEmpty { listOf(ActiveLegacySetSnapshot()) }
 
