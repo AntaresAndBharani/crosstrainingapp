@@ -524,7 +524,7 @@ object SetSetupCodec {
     ): ExerciseSetSetup {
         val count = (setsCount ?: 3).coerceIn(1, 20)
         val repsList = if (targetSpec != null && targetSpec.metric == ExerciseTargetMetric.REPS) {
-            targetSpec.resolvedPerSetValues(count)
+            targetSpec.effectiveValues(count)
         } else {
             List(count) { 8 }
         }
