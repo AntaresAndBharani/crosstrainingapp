@@ -241,6 +241,9 @@ object ActiveWorkoutDraftCodec {
                 writeArray(sb, alt.waveTimerSeconds) { sb.append(it) }
             }
         }
+        if (!alt.setSetupJson.isNullOrBlank()) {
+            writeKV(sb, "setSetupJson", alt.setSetupJson)
+        }
         sb.append('}')
     }
 
@@ -295,6 +298,9 @@ object ActiveWorkoutDraftCodec {
                 writeArray(sb, item.waveTimerSeconds) { sb.append(it) }
             }
         }
+        if (!item.setSetupJson.isNullOrBlank()) {
+            writeKV(sb, "setSetupJson", item.setSetupJson)
+        }
         sb.append('}')
     }
 
@@ -323,6 +329,21 @@ object ActiveWorkoutDraftCodec {
         writeKVNullableString(sb, "targetBanner", sec.targetBanner)
         writeKV(sb, "rawNotes", sec.rawNotes)
         writeKV(sb, "libraryMetricType", sec.libraryMetricType)
+        if (sec.setNotes.isNotEmpty()) {
+            writeKVRaw(sb, "setNotes") { writeArray(sb, sec.setNotes) { writeString(sb, it) } }
+        }
+        if (sec.warmupFlags.isNotEmpty()) {
+            writeKVRaw(sb, "warmupFlags") { writeArray(sb, sec.warmupFlags) { sb.append(it) } }
+        }
+        if (sec.failedFlags.isNotEmpty()) {
+            writeKVRaw(sb, "failedFlags") { writeArray(sb, sec.failedFlags) { sb.append(it) } }
+        }
+        if (!sec.setSetupJson.isNullOrBlank()) {
+            writeKV(sb, "setSetupJson", sec.setSetupJson)
+        }
+        if (!sec.subBoutsJson.isNullOrBlank()) {
+            writeKV(sb, "subBoutsJson", sec.subBoutsJson)
+        }
         sb.append('}')
     }
 
@@ -656,7 +677,8 @@ object ActiveWorkoutDraftCodec {
             targetSpec = targetSpec,
             exerciseTargets = targetsById,
             exerciseTargetsByName = targetsByName,
-            waveTimerSeconds = waveTimerSeconds
+            waveTimerSeconds = waveTimerSeconds,
+            setSetupJson = (m["setSetupJson"] as? String)?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -696,7 +718,8 @@ object ActiveWorkoutDraftCodec {
             exerciseTargets = targetsById,
             exerciseTargetsByName = targetsByName,
             alternatives = alternatives,
-            waveTimerSeconds = waveTimerSeconds
+            waveTimerSeconds = waveTimerSeconds,
+            setSetupJson = (m["setSetupJson"] as? String)?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -722,7 +745,12 @@ object ActiveWorkoutDraftCodec {
             subBlockTitle = m["subBlockTitle"] as? String ?: "",
             targetBanner = m["targetBanner"] as? String,
             rawNotes = m["rawNotes"] as? String ?: "",
-            libraryMetricType = m["libraryMetricType"] as? String ?: "WEIGHT"
+            libraryMetricType = m["libraryMetricType"] as? String ?: "WEIGHT",
+            setNotes = readStringList(m["setNotes"] as? List<*>),
+            warmupFlags = (m["warmupFlags"] as? List<*>)?.map { it as? Boolean ?: false }.orEmpty(),
+            failedFlags = (m["failedFlags"] as? List<*>)?.map { it as? Boolean ?: false }.orEmpty(),
+            setSetupJson = (m["setSetupJson"] as? String)?.takeIf { it.isNotBlank() },
+            subBoutsJson = (m["subBoutsJson"] as? String)?.takeIf { it.isNotBlank() }
         )
 
     private fun readLegacyBlock(m: Map<*, *>): ActiveLegacyBlockSnapshot {

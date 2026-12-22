@@ -303,7 +303,8 @@ internal fun expandDailyRoutineForSession(
                     sourceRoutineItem = item,
                     routineFilter = routine,
                     occurrenceIndex = occIdx,
-                    totalOccurrences = totalOcc
+                    totalOccurrences = totalOcc,
+                    setSetup = item.setSetup
                 )
             }
         }
@@ -567,7 +568,8 @@ data class SetSeed(
     val value: String = "",
     val group: String = "",
     val warm: Boolean = false,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val notes: String = ""
 )
 
 data class BlockSeed(
@@ -630,7 +632,8 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
                         value = (st.weight ?: st.metricValue)?.trimmed() ?: "",
                         group = st.groupIndex?.toString() ?: "",
                         warm = st.isWarmup,
-                        failed = st.isFailed
+                        failed = st.isFailed,
+                        notes = st.notes
                     )
                 }.ifEmpty { listOf(SetSeed()) },
                 section = bws.block.section,
@@ -672,13 +675,15 @@ internal fun residualLegacyBlockSeeds(
 
 internal class SetState(
     reps: String = "", value: String = "", group: String = "",
-    warm: Boolean = false, failed: Boolean = false
+    warm: Boolean = false, failed: Boolean = false,
+    notes: String = ""
 ) {
     var reps by mutableStateOf(reps)
     var value by mutableStateOf(value)
     var group by mutableStateOf(group)
     var isWarmup by mutableStateOf(warm)
     var isFailed by mutableStateOf(failed)
+    var notes by mutableStateOf(notes)
 }
 
 internal class BlockState(
@@ -731,7 +736,7 @@ internal fun buildBlockState(
         description = seed.description,
         resultText = seed.resultText,
         resultValue = seed.resultValue,
-        sets = seed.sets.map { SetState(it.reps, it.value, it.group, it.warm, it.failed) },
+        sets = seed.sets.map { SetState(it.reps, it.value, it.group, it.warm, it.failed, it.notes) },
         section = seed.section,
         exerciseIdsCsv = seed.exerciseIdsCsv,
         subBlock = seed.subBlock,
@@ -750,7 +755,8 @@ internal fun BlockState.toDraftOrNull(): BlockDraft? {
             metricValue = if (metric != MetricType.WEIGHT) v else null,
             groupIndex = ss.group.toIntOrNull(),
             isWarmup = ss.isWarmup,
-            isFailed = ss.isFailed
+            isFailed = ss.isFailed,
+            notes = ss.notes
         )
     }
     val hasContent = name.isNotBlank() || exercise != null || newExerciseName.isNotBlank() ||

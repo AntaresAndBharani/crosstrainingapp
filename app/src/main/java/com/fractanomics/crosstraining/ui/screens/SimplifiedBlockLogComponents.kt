@@ -236,9 +236,17 @@ internal class LoadedAvailableBlockExerciseState(
     val rawNotes: String = "",
     val libraryMetricType: MetricType = MetricType.WEIGHT,
     initialSkippedFlags: List<Boolean> = List(initialWeights.size.coerceAtLeast(1)) { false },
-    var isIsometric: Boolean = false
+    var isIsometric: Boolean = false,
+    initialSetNotes: List<String> = emptyList(),
+    initialWarmupFlags: List<Boolean> = emptyList(),
+    initialFailedFlags: List<Boolean> = emptyList(),
+    initialSetSetup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup? = null,
+    initialSubBouts: Map<Int, List<LoggedSubBoutState>> = emptyMap(),
+    var recorded1RmWeight: Double? = null,
+    var lastSessionTopWeight: Double? = null
 ) {
     var activeMetric by mutableStateOf(initialMetric)
+    var setSetup by mutableStateOf(initialSetSetup)
     val weights: SnapshotStateList<String> = initialWeights.ifEmpty { listOf("") }.toMutableStateList()
     val perSetReps: SnapshotStateList<Int> = List(this.weights.size) { idx ->
         initialPerSetReps.getOrNull(idx)?.coerceAtLeast(1) ?: defaultReps.coerceAtLeast(1)
@@ -257,6 +265,35 @@ internal class LoadedAvailableBlockExerciseState(
     val skippedFlags: SnapshotStateList<Boolean> = List(this.weights.size) { idx ->
         initialSkippedFlags.getOrNull(idx) ?: false
     }.toMutableStateList()
+    val setNotes: SnapshotStateList<String> = List(this.weights.size) { idx ->
+        initialSetNotes.getOrNull(idx).orEmpty()
+    }.toMutableStateList()
+    val warmupFlags: SnapshotStateList<Boolean> = List(this.weights.size) { idx ->
+        initialWarmupFlags.getOrNull(idx) ?: false
+    }.toMutableStateList()
+    val failedFlags: SnapshotStateList<Boolean> = List(this.weights.size) { idx ->
+        initialFailedFlags.getOrNull(idx) ?: false
+    }.toMutableStateList()
+    val completedSetFlags: SnapshotStateList<Boolean> = List(this.weights.size) { false }.toMutableStateList()
+    val subBoutsBySetIndex: MutableMap<Int, List<LoggedSubBoutState>> =
+        androidx.compose.runtime.mutableStateMapOf<Int, List<LoggedSubBoutState>>().apply {
+            putAll(initialSubBouts)
+        }
+
+    fun ensureIndex(idx: Int) {
+        while (weights.size <= idx) {
+            weights.add("")
+            perSetReps.add(defaultReps.coerceAtLeast(1))
+            repsInputs.add("")
+            metricInputs.add("")
+            groupIndices.add(idx + 1)
+            skippedFlags.add(false)
+            setNotes.add("")
+            warmupFlags.add(false)
+            failedFlags.add(false)
+            completedSetFlags.add(false)
+        }
+    }
 
     val supportsSharedWeight: Boolean
         get() = activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT
@@ -1036,12 +1073,39 @@ internal class LoadedAvailableBlockState(
                         val finalReps = parsedReps
                             ?: exState.perSetReps.getOrNull(setIdx)?.coerceAtLeast(1)
                             ?: exState.defaultReps.coerceAtLeast(1)
+                        val rowGroup = groupIdx ?: (setIdx + 1)
+                        val setRole = exState.setSetup?.sets?.getOrNull(setIdx)?.role
+                        val isWarmup = exState.warmupFlags.getOrElse(setIdx) { setRole?.isWarmupOrFeeder == true }
+                        val isFailed = exState.failedFlags.getOrElse(setIdx) { false }
+                        val rowNote = exState.setNotes.getOrElse(setIdx) { "" }
                         mappedSets += SetDraft(
                             reps = finalReps,
                             weight = weight,
                             metricValue = null,
-                            groupIndex = groupIdx
+                            groupIndex = if (exState.setSetup?.isAdvanced() == true) rowGroup else groupIdx,
+                            isWarmup = isWarmup,
+                            isFailed = isFailed,
+                            notes = rowNote
                         )
+                        // Emit logged extension sub-bouts (drop steps / rest-pause / myo / cluster)
+                        exState.subBoutsBySetIndex[setIdx].orEmpty().forEach { bout ->
+                            val bReps = bout.reps.trim().toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                            val bWeight = AvailableBlockCodec.normalizedPositiveWeight(bout.weight) ?: weight
+                            val meta = com.fractanomics.crosstraining.data.model.LoggedSetMetadata(
+                                role = setRole ?: com.fractanomics.crosstraining.data.model.SetRole.WORKING,
+                                subKind = bout.subKind,
+                                subIndex = bout.subIndex
+                            )
+                            mappedSets += SetDraft(
+                                reps = bReps,
+                                weight = bWeight,
+                                metricValue = null,
+                                groupIndex = rowGroup,
+                                isWarmup = false,
+                                isFailed = false,
+                                notes = com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetMetaHeader(meta)
+                            )
+                        }
                     }
                 } else {
                     val metricVal = AvailableBlockCodec.normalizedPositiveWeight(
@@ -1052,7 +1116,10 @@ internal class LoadedAvailableBlockState(
                             reps = 1,
                             weight = null,
                             metricValue = metricVal,
-                            groupIndex = groupIdx
+                            groupIndex = groupIdx,
+                            isWarmup = exState.warmupFlags.getOrElse(setIdx) { false },
+                            isFailed = exState.failedFlags.getOrElse(setIdx) { false },
+                            notes = exState.setNotes.getOrElse(setIdx) { "" }
                         )
                     }
                 }
@@ -2055,7 +2122,8 @@ internal fun buildLoadedStandaloneExerciseState(
     sourceRoutineItem: DailyRoutineItem? = null,
     routineFilter: DailyRoutine? = null,
     occurrenceIndex: Int = 0,
-    totalOccurrences: Int = 1
+    totalOccurrences: Int = 1,
+    setSetup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup? = null
 ): LoadedAvailableBlockState {
     val last = DailyRoutineCodec.resolveLastExerciseSession(
         exercise = exercise,
@@ -2067,27 +2135,84 @@ internal fun buildLoadedStandaloneExerciseState(
         totalOccurrences = totalOccurrences
     )
     val meaningfulLast = last?.takeIf { it.topWeight != null }
-    val exState = buildTargetOrPrefillExerciseState(
-        exerciseId = exercise.id,
-        exerciseName = exercise.name,
-        libraryMetricType = exercise.metricType,
-        targetSetsCount = if (targetSpec != null) targetSetsCount else null,
-        targetSpec = targetSpec,
-        lastWeights = meaningfulLast?.weights,
-        lastReps = meaningfulLast?.reps,
-        lastMetricValues = meaningfulLast?.metricValues,
-        lastLoggedMetric = meaningfulLast?.loggedMetric,
-        lastGroupIndices = meaningfulLast?.groupIndices,
-        lastDateFormatted = meaningfulLast?.dateFormatted,
-        hasMeaningfulPriorHistory = meaningfulLast != null,
-        defaultEmptyTileCount = 4,
-        rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
-        routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
-    )
     val filteredRepMaxes = if (editingSessionId != null) {
         repMaxes.filter { it.sessionId != editingSessionId }
     } else {
         repMaxes
+    }
+    val recorded1Rm = filteredRepMaxes
+        .filter { it.exerciseId == exercise.id && it.reps == 1 && it.weight > 0.0 }
+        .maxOfOrNull { it.weight }
+    val activeAdvancedSetup = setSetup?.takeIf {
+        it.isAdvanced() && exercise.category != ExerciseCategory.ISOMETRIC
+    }
+    val exState = if (activeAdvancedSetup != null) {
+        val count = activeAdvancedSetup.sets.size.coerceAtLeast(1)
+        val initWeights = List(count) { idx ->
+            when (val ld = activeAdvancedSetup.sets[idx].load) {
+                is com.fractanomics.crosstraining.data.model.LoadPrescription.FixedWeight ->
+                    if (ld.value > 0.0) com.fractanomics.crosstraining.util.SetSetupSummaryFormatter.formatNum(ld.value) else ""
+                else -> ""
+            }
+        }
+        val initReps = activeAdvancedSetup.sets.map { s ->
+            when (val r = s.reps) {
+                is com.fractanomics.crosstraining.data.model.RepTarget.Fixed -> r.reps.coerceAtLeast(1)
+                is com.fractanomics.crosstraining.data.model.RepTarget.Range -> r.max.coerceAtLeast(1)
+                is com.fractanomics.crosstraining.data.model.RepTarget.Amrap -> 10
+                is com.fractanomics.crosstraining.data.model.RepTarget.IsometricHold -> r.seconds.coerceAtLeast(1)
+            }
+        }
+        val initWarmups = activeAdvancedSetup.sets.map { it.role.isWarmupOrFeeder }
+        val initMetaNotes = activeAdvancedSetup.sets.map { s ->
+            val meta = com.fractanomics.crosstraining.data.model.LoggedSetMetadata(
+                role = s.role,
+                rir = s.effort?.rir,
+                beyondFailure = s.effort?.beyondFailure == true,
+                tempo = s.tempo?.format(),
+                tags = s.executionTags.map(com.fractanomics.crosstraining.util.SetSetupSummaryFormatter::formatExecutionTagMetaToken)
+            )
+            com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetMetaHeader(meta)
+        }
+        val (line1, line2) = com.fractanomics.crosstraining.util.SetSetupSummaryFormatter.formatCollapsedLines(activeAdvancedSetup)
+        LoadedAvailableBlockExerciseState(
+            exerciseId = exercise.id,
+            exerciseName = exercise.name,
+            lastSessionDateLabel = meaningfulLast?.dateFormatted?.let { "Last: $it" },
+            initialWeights = initWeights,
+            initialPerSetReps = initReps,
+            initialRepsInputs = initReps.map { it.toString() },
+            initialGroupIndices = (1..count).toList(),
+            defaultReps = initReps.firstOrNull() ?: 8,
+            rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
+            targetBanner = if (line2 != null) "$line1 · $line2" else line1,
+            libraryMetricType = exercise.metricType,
+            initialSetNotes = initMetaNotes,
+            initialWarmupFlags = initWarmups,
+            initialFailedFlags = List(count) { false },
+            initialSetSetup = activeAdvancedSetup.copy(sets = activeAdvancedSetup.sets.toList()),
+            initialSubBouts = SubBoutSnapshotCodec.seedFromSetup(activeAdvancedSetup),
+            recorded1RmWeight = recorded1Rm,
+            lastSessionTopWeight = meaningfulLast?.topWeight
+        )
+    } else {
+        buildTargetOrPrefillExerciseState(
+            exerciseId = exercise.id,
+            exerciseName = exercise.name,
+            libraryMetricType = exercise.metricType,
+            targetSetsCount = if (targetSpec != null) targetSetsCount else null,
+            targetSpec = targetSpec,
+            lastWeights = meaningfulLast?.weights,
+            lastReps = meaningfulLast?.reps,
+            lastMetricValues = meaningfulLast?.metricValues,
+            lastLoggedMetric = meaningfulLast?.loggedMetric,
+            lastGroupIndices = meaningfulLast?.groupIndices,
+            lastDateFormatted = meaningfulLast?.dateFormatted,
+            hasMeaningfulPriorHistory = meaningfulLast != null,
+            defaultEmptyTileCount = 4,
+            rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
+            routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
+        )
     }
     val resolvedPrSlots = DailyRoutineCodec.resolveDefaultTrackedPrSlotsForExercise(
         exercise = exercise,
@@ -2177,7 +2302,12 @@ private fun buildRestoredExerciseSections(
             targetBanner = sec.targetBanner,
             rawNotes = sec.rawNotes,
             libraryMetricType = libMetric,
-            initialSkippedFlags = sec.skippedFlags
+            initialSkippedFlags = sec.skippedFlags,
+            initialSetNotes = sec.setNotes,
+            initialWarmupFlags = sec.warmupFlags,
+            initialFailedFlags = sec.failedFlags,
+            initialSetSetup = sec.setSetupJson?.let { com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetupJsonString(it) },
+            initialSubBouts = SubBoutSnapshotCodec.decode(sec.subBoutsJson)
         )
     }
 }
@@ -2227,7 +2357,12 @@ internal fun LoadedAvailableBlockState.toOptionCacheSnapshot(): ActiveSwappedOpt
                 subBlockTitle = sec.subBlockTitle,
                 targetBanner = sec.targetBanner,
                 rawNotes = sec.rawNotes,
-                libraryMetricType = sec.libraryMetricType.name
+                libraryMetricType = sec.libraryMetricType.name,
+                setNotes = sec.setNotes.toList(),
+                warmupFlags = sec.warmupFlags.toList(),
+                failedFlags = sec.failedFlags.toList(),
+                setSetupJson = sec.setSetup?.let { com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetupJsonString(it) },
+                subBoutsJson = SubBoutSnapshotCodec.encode(sec.subBoutsBySetIndex)
             )
         }
     )
@@ -2418,7 +2553,8 @@ internal fun swapLoadedBlockInPlace(
                             sourceRoutineItem = src,
                             routineFilter = effectiveOriginRoutine,
                             occurrenceIndex = blockState.originSlotOccurrenceIndex,
-                            totalOccurrences = blockState.originSlotTotalOccurrences
+                            totalOccurrences = blockState.originSlotTotalOccurrences,
+                            setSetup = src.setSetup
                         )
                     }
                 }
@@ -2484,6 +2620,12 @@ internal fun swapLoadedBlockInPlace(
                                 alt = alt.copy(resolvedExercise = ex)
                             )
                         }
+                        val effSetup = blockState.sourceRoutineItem?.let { src ->
+                            DailyRoutineCodec.resolveEffectiveExerciseAlternativeSetSetup(
+                                primary = src,
+                                alt = alt.copy(resolvedExercise = ex)
+                            ).setSetup
+                        } ?: alt.setSetup
                         buildLoadedStandaloneExerciseState(
                             exercise = ex,
                             note = alt.note,
@@ -2498,7 +2640,8 @@ internal fun swapLoadedBlockInPlace(
                             sourceRoutineItem = blockState.sourceRoutineItem,
                             routineFilter = effectiveOriginRoutine,
                             occurrenceIndex = blockState.originSlotOccurrenceIndex,
-                            totalOccurrences = blockState.originSlotTotalOccurrences
+                            totalOccurrences = blockState.originSlotTotalOccurrences,
+                            setSetup = effSetup
                         )
                     }
                 }
@@ -2934,13 +3077,24 @@ internal fun SimplifiedExerciseLogCard(
             }
 
             blockState.exerciseSections.forEach { section ->
-                SessionExerciseSetTilesSection(
-                    exState = section,
-                    blockState = blockState,
-                    weightUnit = weightUnit,
-                    showExerciseHeading = false,
-                    onShowUndoSnackbar = onShowUndoSnackbar
-                )
+                val activeSetup = section.setSetup?.takeIf { it.isAdvanced() }
+                if (activeSetup != null && section.activeMetric == ExerciseTargetMetric.REPS) {
+                    StructuredSetSetupLogSection(
+                        exState = section,
+                        blockState = blockState,
+                        setup = activeSetup,
+                        weightUnit = weightUnit,
+                        waveTimerOn = blockState.sourceRoutineItem?.timerSpec != null
+                    )
+                } else {
+                    SessionExerciseSetTilesSection(
+                        exState = section,
+                        blockState = blockState,
+                        weightUnit = weightUnit,
+                        showExerciseHeading = false,
+                        onShowUndoSnackbar = onShowUndoSnackbar
+                    )
+                }
             }
 
             TrackedPrChipsFlowSection(

@@ -981,23 +981,42 @@ private fun HistoryBlockCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 bws.sets.sortedBy { it.position }.forEachIndexed { setIdx, st ->
                     val setLabelNum = st.groupIndex?.takeIf { it > 0 } ?: (setIdx + 1)
+                    val meta = com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetMeta(st.notes)
+                    val subSuffix = meta?.subKind?.let { sk ->
+                        val si = meta.subIndex?.let { "$it" }.orEmpty()
+                        ".$sk$si"
+                    }.orEmpty()
+                    val roleTag = when {
+                        meta != null && meta.subKind == null && meta.role != com.fractanomics.crosstraining.data.model.SetRole.WORKING ->
+                            " [${meta.unknownRoleToken ?: meta.role.shortTag}]"
+                        else -> ""
+                    }
+                    val effortTag = when {
+                        meta?.beyondFailure == true -> " @Fail+"
+                        meta?.isMuscularFailure == true -> " @Fail"
+                        meta?.rir != null -> " RIR ${com.fractanomics.crosstraining.util.SetSetupSummaryFormatter.formatNum(meta.rir)}"
+                        else -> ""
+                    }
+                    val isWarmupOrFeeder = st.isWarmup || meta?.role?.isWarmupOrFeeder == true
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = when {
                             st.isFailed -> MaterialTheme.colorScheme.errorContainer
-                            st.isWarmup -> if (isDark) OchreContainerDark else OchreContainerLight
+                            isWarmupOrFeeder -> if (isDark) OchreContainerDark else OchreContainerLight
+                            meta?.isSubBout == true -> MaterialTheme.colorScheme.secondaryContainer
                             else -> MaterialTheme.colorScheme.surface
                         },
                         modifier = Modifier.padding(vertical = 2.dp)
                     ) {
                         Text(
-                            "#${setLabelNum}: ${formatBlockSetToken(st, b.notes, blockEx)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            "#${setLabelNum}${subSuffix}${roleTag}: ${formatBlockSetToken(st, b.notes, blockEx)}${effortTag}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             color = when {
                                 st.isFailed -> MaterialTheme.colorScheme.onErrorContainer
-                                st.isWarmup -> if (isDark) OchreOnContainerDark else OchreOnContainerLight
+                                isWarmupOrFeeder -> if (isDark) OchreOnContainerDark else OchreOnContainerLight
+                                meta?.isSubBout == true -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
                         )

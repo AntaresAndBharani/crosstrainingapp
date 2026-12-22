@@ -53,6 +53,15 @@ import {
   resolveSessionBlockMetric,
   routineMetricCompactUnit,
   stripAvailableBlockTrackedPrHeaders,
+  encodeRoutineSetSetupHeader,
+  decodeRoutineSetSetupHeader,
+  encodeSetNotesWithMeta,
+  decodeSetMeta,
+  stripSetMeta,
+  isSubBoutMeta,
+  isWarmupOrFeederMeta,
+  type ExerciseSetSetupDto,
+  type LoggedSetMetadataDto,
 } from "./schemas.js";
 
 export type AppEnv = "production" | "snapshot";
@@ -520,6 +529,7 @@ export interface DailyRoutineAlternativeRecord {
   inheritsPrimaryTarget: boolean;
   exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
   waveTimerSeconds: number[] | null;
+  setSetup?: ExerciseSetSetupDto | null;
   missingBlock?: boolean;
 }
 
@@ -539,6 +549,7 @@ export interface DailyRoutineItemRecord {
   targetSpec: RoutineExerciseTargetSlot | null;
   exerciseTargets: DailyRoutineBlockExerciseTargetRecord[];
   waveTimerSeconds: number[] | null;
+  setSetup?: ExerciseSetSetupDto | null;
   alternatives: DailyRoutineAlternativeRecord[];
   missingBlock?: boolean;
 }
@@ -585,6 +596,7 @@ export interface UpsertDailyRoutineAlternativeInput {
     per_set_values?: number[];
   }>;
   wave_timer_seconds?: number[] | null;
+  set_setup?: ExerciseSetSetupDto | null;
 }
 
 export interface UpsertDailyRoutineInput {
@@ -744,6 +756,7 @@ interface ResolvedDailyRoutineAlternativeDraft {
     slot: RoutineExerciseTargetSlot;
   }>;
   waveTimerSeconds?: number[] | null;
+  setSetup?: ExerciseSetSetupDto | null;
 }
 
 function sameRoutineSlotOption(
@@ -844,6 +857,7 @@ function toEncodedAlternativeFromDraft(
     setsCount: alt.targetSetsCount ?? null,
     targetSpec: alt.targetSpec ?? null,
     waveTimerSeconds: normalizeWaveTimerSeconds(alt.waveTimerSeconds),
+    setSetup: alt.setSetup ?? null,
   };
 }
 
@@ -1661,9 +1675,14 @@ export class WorkoutDomainService {
         if (workingWeightedSets.length === 0) {
           return entry;
         }
+        const primaryWeightedSets = workingWeightedSets.filter(
+          (st) => !isSubBoutMeta(decodeSetMeta(st.notes))
+        );
+        const avgSourceSets = primaryWeightedSets.length > 0 ? primaryWeightedSets : workingWeightedSets;
         const weights = workingWeightedSets.map((st) => Number(st.weight));
+        const avgWeights = avgSourceSets.map((st) => Number(st.weight));
         const topW = this.round2dp(Math.max(...weights));
-        const avgW = this.round2dp(weights.reduce((s, w) => s + w, 0) / weights.length);
+        const avgW = this.round2dp(avgWeights.reduce((s, w) => s + w, 0) / avgWeights.length);
         const volW = this.round2dp(
           workingWeightedSets.reduce(
             (s, st) => s + Number(st.weight) * Math.max(1, Number(st.reps) || 1),
@@ -4477,18 +4496,25 @@ export class WorkoutDomainService {
             .map((n) => exerciseMap.get(n.trim().toLowerCase()))
             .filter((e): e is ExerciseRecord => Boolean(e));
 
-          const sets: SessionSetRecord[] = (b.sets ?? []).map((st, sIdx) => ({
-            id: sIdx + 1,
-            blockId,
-            position: sIdx,
-            groupIndex: st.groupIndex ?? 0,
-            reps: st.reps,
-            weight: st.weight ?? 0.0,
-            metricValue: st.metricValue ?? 0.0,
-            isWarmup: st.isWarmup ?? false,
-            isFailed: st.isFailed ?? false,
-            notes: st.notes ?? "",
-          }));
+          const sets: SessionSetRecord[] = (b.sets ?? []).map((st, sIdx) => {
+            const setMeta = (st as { set_meta?: LoggedSetMetadataDto | null }).set_meta ?? null;
+            const encodedNotes = setMeta
+              ? encodeSetNotesWithMeta(st.notes ?? "", setMeta)
+              : st.notes ?? "";
+            const isWarmup = (st.isWarmup ?? false) || isWarmupOrFeederMeta(setMeta);
+            return {
+              id: sIdx + 1,
+              blockId,
+              position: sIdx,
+              groupIndex: st.groupIndex ?? 0,
+              reps: st.reps,
+              weight: st.weight ?? 0.0,
+              metricValue: st.metricValue ?? 0.0,
+              isWarmup,
+              isFailed: st.isFailed ?? false,
+              notes: encodedNotes,
+            };
+          });
 
           const explicitBlkDrId =
             b.daily_routine_id !== undefined ? b.daily_routine_id : b.dailyRoutineId;
@@ -5422,6 +5448,10 @@ export class WorkoutDomainService {
       weight?: number;
       metric_value?: number;
       group_index?: number;
+      is_warmup?: boolean;
+      is_failed?: boolean;
+      notes?: string;
+      set_meta?: LoggedSetMetadataDto | null;
     }>;
     weights?: number[];
     setCountForEmpty?: number;
@@ -5456,6 +5486,11 @@ export class WorkoutDomainService {
           Number(st.group_index) > 0
             ? Math.trunc(Number(st.group_index))
             : 0;
+        const setMeta = st.set_meta ?? null;
+        const encodedNotes = setMeta
+          ? encodeSetNotesWithMeta(st.notes ?? "", setMeta)
+          : st.notes ?? "";
+        const isWarmup = Boolean(st.is_warmup) || isWarmupOrFeederMeta(setMeta);
         return {
           id: params.nextSetIdFn(),
           blockId: params.blockId,
@@ -5464,9 +5499,9 @@ export class WorkoutDomainService {
           reps: repsVal,
           weight: weightVal,
           metricValue: metricVal,
-          isWarmup: false,
-          isFailed: false,
-          notes: "",
+          isWarmup,
+          isFailed: Boolean(st.is_failed),
+          notes: encodedNotes,
         };
       });
 
@@ -5730,6 +5765,7 @@ export class WorkoutDomainService {
             inheritsPrimaryTarget: eff.inheritsPrimaryTarget,
             exerciseTargets: [],
             waveTimerSeconds: rawAlt.waveTimerSeconds,
+            setSetup: rawAlt.setSetup ?? null,
             missingBlock: false,
           });
         }
@@ -5741,6 +5777,7 @@ export class WorkoutDomainService {
       const rb = sortedBlocks[idx];
       const decoded = decodeDailyRoutineItemHeader(rb.notes);
       const waveTimerSeconds = decodeDailyRoutineTimerHeader(rb.notes);
+      const setSetup = decodeRoutineSetSetupHeader(rb.notes);
       const effectiveType: "BLOCK" | "EXERCISE" =
         decoded?.itemType ??
         ((rb.format ?? "").trim().toUpperCase() === DAILY_ROUTINE_BLOCK_ITEM_FORMAT
@@ -5860,6 +5897,7 @@ export class WorkoutDomainService {
           targetSpec,
           exerciseTargets: [],
           waveTimerSeconds,
+          setSetup: setSetup ?? null,
           alternatives,
           missingBlock: false,
         });
@@ -6227,6 +6265,7 @@ export class WorkoutDomainService {
       targetSetsCount,
       targetSpec,
       waveTimerSeconds: normalizeWaveTimerSeconds(raw.wave_timer_seconds),
+      setSetup: raw.set_setup ?? null,
     };
   }
 
@@ -6343,6 +6382,7 @@ export class WorkoutDomainService {
 
       const ex = item.resolvedExercise!;
       const drHeader = encodeDailyRoutineExerciseHeader(ex.id, ex.name);
+      const setupHeader = encodeRoutineSetSetupHeader(item.setSetup);
       const noteAndPrs = encodeAvailableBlockTrackedPrs(
         (item.note ?? "").trim(),
         item.defaultTrackedPrs ?? []
@@ -6351,7 +6391,7 @@ export class WorkoutDomainService {
         const setsCount = Math.max(1, Math.trunc(item.targetSetsCount ?? 4));
         const rbHeader = encodeRoutineBlockTargets("", [item.targetSpec], setsCount);
         const summary = formatRoutineBlockTargetSummary([item.targetSpec], setsCount);
-        const fullNotes = [rbHeader, drHeader, altsHeader, timerHeader, noteAndPrs]
+        const fullNotes = [rbHeader, drHeader, altsHeader, timerHeader, setupHeader, noteAndPrs]
           .filter((part) => part.length > 0)
           .join("\n");
         return {
@@ -6370,7 +6410,7 @@ export class WorkoutDomainService {
           subBlock: "",
         };
       }
-      const fullNotes = [drHeader, altsHeader, timerHeader, noteAndPrs]
+      const fullNotes = [drHeader, altsHeader, timerHeader, setupHeader, noteAndPrs]
         .filter((part) => part.length > 0)
         .join("\n");
       return {
@@ -6819,6 +6859,7 @@ export class WorkoutDomainService {
                   targetSetsCount: alt.setsCount ?? undefined,
                   targetSpec: alt.targetSpec,
                   waveTimerSeconds: alt.waveTimerSeconds,
+                  setSetup: alt.setSetup ?? null,
                 });
               }
             }
@@ -6881,6 +6922,7 @@ export class WorkoutDomainService {
                 targetSetsCount: slotPrimary.setsCount ?? undefined,
                 targetSpec: slotPrimary.targetSpec,
                 waveTimerSeconds: slotPrimary.waveTimerSeconds,
+                setSetup: slotPrimary.setSetup ?? null,
                 alternatives: resolvePriorAlternativesDrafts(slotPrimary),
                 sourceSlotIdx: slotIdx,
               });
@@ -7371,6 +7413,7 @@ export class WorkoutDomainService {
                   targetSetsCount: priorExItem?.setsCount ?? undefined,
                   targetSpec: priorExItem?.targetSpec ?? null,
                   waveTimerSeconds: priorExItem?.waveTimerSeconds,
+                  setSetup: priorExItem?.setSetup ?? null,
                   alternatives: resolvePriorAlternativesDrafts(priorExItem),
                   sourceSlotIdx: priorExItem?.position,
                 });
@@ -7626,6 +7669,7 @@ export class WorkoutDomainService {
                   setsCount: rawAlt.targetSetsCount,
                   targetSpec: rawAlt.targetSpec,
                   waveTimerSeconds: rawAlt.waveTimerSeconds,
+                  setSetup: rawAlt.setSetup ?? null,
                 });
               }
             }
@@ -7934,8 +7978,11 @@ export class WorkoutDomainService {
             for (const st of targetSets) {
               const w = Number(st.weight);
               if (Number.isFinite(w) && w > 0) {
-                values.push(w);
-                weightsKg.push(w);
+                const meta = decodeSetMeta(st.notes);
+                if (!isSubBoutMeta(meta)) {
+                  values.push(w);
+                  weightsKg.push(w);
+                }
                 const mult = Math.max(1, Number(st.reps) || 1);
                 volume += w * mult;
                 volumeKg += w * mult;

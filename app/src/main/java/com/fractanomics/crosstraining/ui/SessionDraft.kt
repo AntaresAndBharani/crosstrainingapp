@@ -10,7 +10,8 @@ data class SetDraft(
     val metricValue: Double? = null,
     val groupIndex: Int? = null,
     val isWarmup: Boolean = false,
-    val isFailed: Boolean = false
+    val isFailed: Boolean = false,
+    val notes: String = ""
 )
 
 /** UI-side draft of a tracked movement PR recorded inside a logged block. */

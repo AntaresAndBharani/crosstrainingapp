@@ -5,6 +5,7 @@ import com.fractanomics.crosstraining.data.analytics.RelativeStrengthAnalytics
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.data.model.ExerciseSetSetup
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.data.model.RepMax
 import com.fractanomics.crosstraining.data.model.Routine
@@ -153,12 +154,16 @@ sealed class DailyRoutineAlternative {
         val resolvedExercise: Exercise? = null,
         val targetSetsCount: Int? = null,
         val targetSpec: RoutineExerciseTargetSpec? = null,
-        override val timerSpec: DailyRoutineTimerSpec? = null
+        override val timerSpec: DailyRoutineTimerSpec? = null,
+        val setSetup: ExerciseSetSetup? = null
     ) : DailyRoutineAlternative() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.EXERCISE
 
         val hasConfiguredTarget: Boolean
             get() = targetSetsCount != null && targetSpec != null
+
+        val hasAdvancedSetSetup: Boolean
+            get() = setSetup?.isAdvanced() == true
     }
 }
 
@@ -193,12 +198,16 @@ sealed class DailyRoutineItem {
         val targetSetsCount: Int? = null,
         val targetSpec: RoutineExerciseTargetSpec? = null,
         override val alternatives: List<DailyRoutineAlternative> = emptyList(),
-        override val timerSpec: DailyRoutineTimerSpec? = null
+        override val timerSpec: DailyRoutineTimerSpec? = null,
+        val setSetup: ExerciseSetSetup? = null
     ) : DailyRoutineItem() {
         override val itemType: DailyRoutineItemType = DailyRoutineItemType.EXERCISE
 
         val hasConfiguredTarget: Boolean
             get() = targetSetsCount != null && targetSpec != null
+
+        val hasAdvancedSetSetup: Boolean
+            get() = setSetup?.isAdvanced() == true
     }
 }
 
@@ -298,12 +307,18 @@ data class DecodedRawDrAlternative(
     val targetSetsCount: Int? = null,
     val targetSpec: RoutineExerciseTargetSpec? = null,
     val exerciseTargets: List<DecodedRawAlternativeExerciseTarget> = emptyList(),
-    val timerSpec: DailyRoutineTimerSpec? = null
+    val timerSpec: DailyRoutineTimerSpec? = null,
+    val setSetup: ExerciseSetSetup? = null
 )
 
 data class EffectiveAlternativeTarget(
     val setsCount: Int?,
     val targetSpec: RoutineExerciseTargetSpec?,
+    val isInherited: Boolean
+)
+
+data class EffectiveAlternativeSetSetup(
+    val setSetup: ExerciseSetSetup?,
     val isInherited: Boolean
 )
 
@@ -462,7 +477,8 @@ object DailyRoutineCodec {
             resolvedExercise = resolvedExercise,
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec,
-            timerSpec = timerSpec
+            timerSpec = timerSpec,
+            setSetup = setSetup
         )
     }
 
@@ -488,7 +504,8 @@ object DailyRoutineCodec {
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec,
             alternatives = alternatives,
-            timerSpec = timerSpec
+            timerSpec = timerSpec,
+            setSetup = setSetup
         )
     }
 
@@ -523,9 +540,26 @@ object DailyRoutineCodec {
     }
 
     /**
+     * Resolves the effective [ExerciseSetSetup] for a standalone exercise alternative.
+     * `alt.setSetup == null` means Inherited from the primary standalone exercise; non-null means Custom override.
+     */
+    fun resolveEffectiveExerciseAlternativeSetSetup(
+        primary: DailyRoutineItem,
+        alt: DailyRoutineAlternative.StandaloneExercise
+    ): EffectiveAlternativeSetSetup {
+        if (alt.setSetup != null) {
+            return EffectiveAlternativeSetSetup(setSetup = alt.setSetup, isInherited = false)
+        }
+        if (primary is DailyRoutineItem.StandaloneExercise && primary.setSetup != null) {
+            return EffectiveAlternativeSetSetup(setSetup = primary.setSetup, isInherited = true)
+        }
+        return EffectiveAlternativeSetSetup(setSetup = null, isInherited = false)
+    }
+
+    /**
      * Promotes `primary.alternatives[altIndex]` to become the slot's Primary item while rotating
-     * the former primary into `alternatives` at `altIndex`. Any inherited primary targets on a
-     * standalone exercise alternative are materialized so targets are preserved across promotion.
+     * the former primary into `alternatives` at `altIndex`. Any inherited primary targets or
+     * set setup on a standalone exercise alternative are materialized so prescriptions are preserved.
      */
     fun promoteAlternativeToPrimary(
         primary: DailyRoutineItem,
@@ -537,13 +571,19 @@ object DailyRoutineCodec {
             is DailyRoutineAlternative.BlockRef -> chosen
             is DailyRoutineAlternative.StandaloneExercise -> {
                 val effective = resolveEffectiveExerciseAlternativeTarget(primary, chosen)
-                if (!chosen.hasConfiguredTarget && effective.isInherited && effective.setsCount != null && effective.targetSpec != null) {
+                val effectiveSetup = resolveEffectiveExerciseAlternativeSetSetup(primary, chosen)
+                val withTarget = if (!chosen.hasConfiguredTarget && effective.isInherited && effective.setsCount != null && effective.targetSpec != null) {
                     chosen.copy(
                         targetSetsCount = effective.setsCount,
                         targetSpec = effective.targetSpec
                     )
                 } else {
                     chosen
+                }
+                if (withTarget.setSetup == null && effectiveSetup.isInherited && effectiveSetup.setSetup != null) {
+                    withTarget.copy(setSetup = effectiveSetup.setSetup)
+                } else {
+                    withTarget
                 }
             }
         }
@@ -823,6 +863,11 @@ object DailyRoutineCodec {
                             ActiveWorkoutDraftCodec.writeArray(sb, tm.waveIntervalSeconds) { sb.append(it) }
                         }
                     }
+                    alt.setSetup?.takeIf { it.sets.isNotEmpty() && it.isAdvanced() }?.let { ss ->
+                        ActiveWorkoutDraftCodec.writeKVRaw(sb, "ss") {
+                            SetSetupCodec.writeSetupJson(sb, ss)
+                        }
+                    }
                 }
             }
             sb.append('}')
@@ -906,6 +951,7 @@ object DailyRoutineCodec {
                         } else {
                             null
                         }
+                        val setSetup = (m["ss"] as? Map<*, *>)?.let { SetSetupCodec.parseSetupFromMap(it) }
                         DecodedRawDrAlternative(
                             itemType = DailyRoutineItemType.EXERCISE,
                             refId = refId,
@@ -914,7 +960,8 @@ object DailyRoutineCodec {
                             defaultTrackedPrs = prs,
                             targetSetsCount = if (targetSpec != null) (rawSets ?: 4) else null,
                             targetSpec = targetSpec,
-                            timerSpec = rawTm
+                            timerSpec = rawTm,
+                            setSetup = setSetup
                         )
                     }
                 }
@@ -1008,7 +1055,8 @@ object DailyRoutineCodec {
                     resolvedExercise = resolvedExercise,
                     targetSetsCount = if (raw.targetSpec != null) raw.targetSetsCount ?: 4 else null,
                     targetSpec = raw.targetSpec,
-                    timerSpec = raw.timerSpec
+                    timerSpec = raw.timerSpec,
+                    setSetup = raw.setSetup
                 )
             }
         }
@@ -1115,12 +1163,18 @@ object DailyRoutineCodec {
                         cleanInstructions = item.note,
                         trackedPrs = item.defaultTrackedPrs
                     )
+                    val setupHeader = SetSetupCodec.encodeRoutineSetupHeader(item.setSetup)
                     val targetSpec = item.targetSpec
-                    if (item.hasConfiguredTarget && targetSpec != null) {
-                        val setsCount = (item.targetSetsCount ?: 4).coerceAtLeast(1)
+                        ?: item.setSetup?.takeIf { it.sets.isNotEmpty() }?.let {
+                            SetSetupCodec.toLegacyTargetFallback(it).second
+                        }
+                    val targetSetsCount = item.targetSetsCount
+                        ?: item.setSetup?.sets?.size?.takeIf { it > 0 }
+                    if ((item.hasConfiguredTarget || item.hasAdvancedSetSetup) && targetSpec != null) {
+                        val setsCount = (targetSetsCount ?: 4).coerceAtLeast(1)
                         val rbHeader = RoutineTargetCodec.encodeNotesWithTargets("", listOf(targetSpec), setsCount)
                         val summary = RoutineTargetCodec.formatBlockTargetSummary(listOf(targetSpec), setsCount)
-                        val fullNotes = listOf(rbHeader, drHeader, altsHeader, timerHeader, noteAndPrs)
+                        val fullNotes = listOf(rbHeader, drHeader, altsHeader, timerHeader, setupHeader, noteAndPrs)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -1137,7 +1191,7 @@ object DailyRoutineCodec {
                             subBlock = ""
                         )
                     } else {
-                        val fullNotes = listOf(drHeader, altsHeader, timerHeader, noteAndPrs)
+                        val fullNotes = listOf(drHeader, altsHeader, timerHeader, setupHeader, noteAndPrs)
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                         RoutineBlock(
@@ -1264,6 +1318,7 @@ object DailyRoutineCodec {
                         exercisesByLowerName = exercisesByLowerName
                     )
                     val targetSpec = headerSlots?.firstOrNull()
+                    val decodedSetSetup = SetSetupCodec.decodeRoutineSetupHeader(rb.notes)
                     val resolvedAlts = rawAlts.mapNotNull { rawAlt ->
                         resolveAlternativeFromRaw(
                             raw = rawAlt,
@@ -1282,7 +1337,8 @@ object DailyRoutineCodec {
                         resolvedExercise = resolvedExercise,
                         targetSetsCount = if (targetSpec != null) setsCount else null,
                         targetSpec = targetSpec,
-                        timerSpec = decodedTimerSpec
+                        timerSpec = decodedTimerSpec,
+                        setSetup = decodedSetSetup
                     )
                     activeItems += primaryItem.copy(
                         alternatives = deduplicateAlternatives(primaryItem, resolvedAlts)
@@ -1452,12 +1508,12 @@ object DailyRoutineCodec {
             if (matching.isEmpty()) continue
 
             val candidateBlock = matching.firstOrNull { bws ->
-                val working = bws.sets.filter { !it.isWarmup && !it.isFailed }.ifEmpty { bws.sets }
+                val working = SetAnalyticsPolicy.primaryWorkingSets(bws.sets).ifEmpty { bws.sets }
                 RoutineTargetCodec.hasMeaningfulLoggedValues(bws.block.notes, working)
             } ?: matching.firstOrNull { it.sets.isNotEmpty() } ?: continue
 
             val orderedSets = candidateBlock.sets.sortedBy { it.position }
-            val workingSets = orderedSets.filter { !it.isWarmup && !it.isFailed }.ifEmpty { orderedSets }
+            val workingSets = SetAnalyticsPolicy.primaryWorkingSets(orderedSets).ifEmpty { orderedSets }
             val resolvedMetric = RoutineTargetCodec.resolveSessionBlockMetric(
                 blockNotes = candidateBlock.block.notes,
                 sets = workingSets,

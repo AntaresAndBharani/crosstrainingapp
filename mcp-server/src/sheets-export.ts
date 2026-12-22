@@ -10,6 +10,8 @@ import {
   parseCycleGoalMetadata,
   resolveSessionBlockMetric,
   routineMetricCompactUnit,
+  decodeSetMeta,
+  stripSetMeta,
   STANDALONE_EXERCISE_SESSION_FORMAT,
   SUBCYCLE_CORRIDORS,
   type WeightSubcycleType,
@@ -80,6 +82,10 @@ export interface SheetsSessionSetRow {
   unit: "kg" | "reps" | "cal" | "s" | "m";
   is_warmup: boolean;
   is_failed: boolean;
+  set_role?: string;
+  sub_bout?: string;
+  rir?: number | null;
+  notes?: string;
   cycle_id: number;
   cycle_name: string;
 }
@@ -488,6 +494,8 @@ export async function buildSheetsExport(
           );
         }
 
+        const setMeta = decodeSetMeta(st.notes);
+        const cleanSetNote = stripSetMeta(st.notes);
         sessions_sets.push({
           date: sess.date,
           session_id: Number(sess.id),
@@ -503,6 +511,10 @@ export async function buildSheetsExport(
           unit,
           is_warmup: Boolean(st.isWarmup),
           is_failed: Boolean(st.isFailed),
+          ...(setMeta?.role ? { set_role: setMeta.role } : {}),
+          ...(setMeta?.sub ? { sub_bout: `${setMeta.sub}${setMeta.idx ?? ""}` } : {}),
+          ...(setMeta?.rir != null ? { rir: setMeta.rir } : {}),
+          ...(cleanSetNote ? { notes: cleanSetNote } : {}),
           cycle_id: cycleId,
           cycle_name: cycleName,
         });

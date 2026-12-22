@@ -1,4 +1,39 @@
 import { z } from "zod";
+import {
+  DR_SETUP_HEADER_LINE_REGEX,
+  SET_META_HEADER_LINE_REGEX,
+  ExerciseSetSetupSchema,
+  LoggedSetMetadataSchema,
+  makeExerciseSetSetupSchema,
+  makeLoggedSetMetadataSchema,
+  isAdvancedSetSetup,
+  encodeRoutineSetSetupHeader,
+  decodeRoutineSetSetupHeader,
+  encodeSetMetaHeader,
+  decodeSetMeta,
+  stripSetMeta,
+  encodeSetNotesWithMeta,
+  isSubBoutMeta,
+  isWarmupOrFeederMeta,
+  type ExerciseSetSetupDto,
+  type LoggedSetMetadataDto,
+} from "./set-setup.js";
+
+export {
+  ExerciseSetSetupSchema,
+  LoggedSetMetadataSchema,
+  isAdvancedSetSetup,
+  encodeRoutineSetSetupHeader,
+  decodeRoutineSetSetupHeader,
+  encodeSetMetaHeader,
+  decodeSetMeta,
+  stripSetMeta,
+  encodeSetNotesWithMeta,
+  isSubBoutMeta,
+  isWarmupOrFeederMeta,
+  type ExerciseSetSetupDto,
+  type LoggedSetMetadataDto,
+};
 
 export const ExerciseCategoryValues = [
   "BARBELL",
@@ -243,8 +278,9 @@ const makeSessionSetInputSchema = () =>
     metricValue: z.number().min(0).max(100000).optional().describe("Secondary metric value (calories, meters, or seconds)"),
     groupIndex: z.number().int().min(0).max(100).optional().describe("Wave or superset group index (default 0)"),
     isWarmup: z.boolean().optional().describe("True if this set is a warm-up set"),
-    isFailed: z.boolean().optional().describe("True if the lift/attempt failed"),
+    isFailed: z.boolean().optional().describe("True if the lift/attempt failed (missed lift — NOT muscular failure RIR 0)"),
     notes: z.string().max(500).optional().describe("Set-specific notes (e.g. 'RPE 8', 'beltless')"),
+    set_meta: makeLoggedSetMetadataSchema().nullable().optional().describe("Optional structured bodybuilding/Heavy Duty set metadata (role, rir, beyond failure bf, sub-bout sub/idx, tempo, tags)"),
   });
 
 const makeSessionBlockInputSchema = () =>
@@ -869,6 +905,23 @@ const makeMultiMetricSetInputSchema = () =>
       .max(500)
       .optional()
       .describe("Optional 1-based round number when skipped rounds omit sets (0 = sequential)"),
+    is_warmup: z
+      .boolean()
+      .optional()
+      .describe("True if this set is a warm-up or feeder set"),
+    is_failed: z
+      .boolean()
+      .optional()
+      .describe("True if this attempt was missed (NOT muscular failure RIR 0)"),
+    notes: z
+      .string()
+      .max(500)
+      .optional()
+      .describe("Optional per-set note"),
+    set_meta: makeLoggedSetMetadataSchema()
+      .nullable()
+      .optional()
+      .describe("Optional structured bodybuilding/Heavy Duty set metadata (role, rir, bf, sub, idx, tmp, tags)"),
   });
 
 const makeBlockExerciseLogInputSchema = () =>
@@ -1670,6 +1723,9 @@ const makeDailyRoutineAlternativeInputSchema = () =>
       .nullable()
       .optional()
       .describe("Optional incremental EMOM ('Wave Timer') per-set durations in seconds (30-600 each; null/omit clears)"),
+    set_setup: makeExerciseSetSetupSchema().nullable()
+      .optional()
+      .describe("For item_type='EXERCISE': optional per-alternative bodybuilding/Heavy Duty set setup override (null/omit inherits primary)"),
   });
 
 const makeDailyRoutineItemInputSchema = () =>
@@ -1756,6 +1812,9 @@ const makeDailyRoutineItemInputSchema = () =>
       .nullable()
       .optional()
       .describe("Optional incremental EMOM ('Wave Timer') per-set durations in seconds (30-600 each; null/omit clears)"),
+    set_setup: makeExerciseSetSetupSchema().nullable()
+      .optional()
+      .describe("For item_type='EXERCISE': optional bodybuilding/Heavy Duty set setup (patterns, roles, load basis, effort, tempo, modifiers, tags; null/omit clears)"),
     alternatives: z
       .array(makeDailyRoutineAlternativeInputSchema())
       .max(20)
@@ -2960,6 +3019,14 @@ function findLeadingRbV2HeaderMatch(notes?: string): RegExpExecArray | null {
       remaining = remaining.replace(DR_TIMER_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
+    if (DR_SETUP_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_SETUP_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
+    if (SET_META_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(SET_META_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
     if (AB_PRS_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(AB_PRS_HEADER_LINE_REGEX, "").trimStart();
       continue;
@@ -2991,6 +3058,14 @@ export function extractCleanRoutineNotes(notes?: string): string {
     }
     if (DR_TIMER_HEADER_LINE_REGEX.test(remaining)) {
       remaining = remaining.replace(DR_TIMER_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
+    if (DR_SETUP_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(DR_SETUP_HEADER_LINE_REGEX, "").trimStart();
+      continue;
+    }
+    if (SET_META_HEADER_LINE_REGEX.test(remaining)) {
+      remaining = remaining.replace(SET_META_HEADER_LINE_REGEX, "").trimStart();
       continue;
     }
     if (RB_V2_HEADER_LINE_REGEX.test(remaining)) {
@@ -3188,6 +3263,7 @@ export type EncodedDailyRoutineAlternative =
       setsCount?: number | null;
       targetSpec?: RoutineExerciseTargetSlot | null;
       waveTimerSeconds?: number[] | null;
+      setSetup?: ExerciseSetSetupDto | null;
     };
 
 export interface DecodedDailyRoutineAlternativeExerciseTarget {
@@ -3210,6 +3286,7 @@ export interface DecodedDailyRoutineAlternative {
   targetSpec: RoutineExerciseTargetSlot | null;
   exerciseTargets: DecodedDailyRoutineAlternativeExerciseTarget[];
   waveTimerSeconds: number[] | null;
+  setSetup: ExerciseSetSetupDto | null;
 }
 
 export function encodeDailyRoutineAlternativesHeader(
@@ -3280,6 +3357,9 @@ export function encodeDailyRoutineAlternativesHeader(
     const normTm = normalizeWaveTimerSeconds(alt.waveTimerSeconds);
     if (normTm) {
       entry.tm = normTm;
+    }
+    if (alt.setSetup && isAdvancedSetSetup(alt.setSetup)) {
+      entry.ss = alt.setSetup;
     }
     return entry;
   });
@@ -3353,6 +3433,7 @@ export function decodeDailyRoutineAlternativesHeader(
           targetSpec: null,
           exerciseTargets,
           waveTimerSeconds,
+          setSetup: null,
         });
       } else {
         const note = extractCleanRoutineNotes(typeof m.nt === "string" ? m.nt : "");
@@ -3383,6 +3464,13 @@ export function decodeDailyRoutineAlternativesHeader(
         const targetSpec = tsToken.trim()
           ? decodeTargetSlotToken(tsToken, rawSets ?? 4)
           : null;
+        const parsedSetup =
+          m.ss && typeof m.ss === "object"
+            ? (() => {
+                const res = ExerciseSetSetupSchema.safeParse(m.ss);
+                return res.success ? res.data : null;
+              })()
+            : null;
         results.push({
           itemType: "EXERCISE",
           refId,
@@ -3393,6 +3481,7 @@ export function decodeDailyRoutineAlternativesHeader(
           targetSpec,
           exerciseTargets: [],
           waveTimerSeconds,
+          setSetup: parsedSetup,
         });
       }
     }

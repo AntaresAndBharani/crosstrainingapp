@@ -93,6 +93,21 @@ internal fun isDailyRoutineItemTargetValid(item: DailyRoutineItem): Boolean {
     return primaryValid && item.alternatives.all(::isDailyRoutineAlternativeTargetValid)
 }
 
+internal fun isDailyRoutineAlternativeSetSetupValid(alt: DailyRoutineAlternative): Boolean = when (alt) {
+    is DailyRoutineAlternative.StandaloneExercise ->
+        alt.setSetup == null || com.fractanomics.crosstraining.util.SetSetupValidator.validate(alt.setSetup).isValid
+    is DailyRoutineAlternative.BlockRef -> true
+}
+
+internal fun isDailyRoutineItemSetSetupValid(item: DailyRoutineItem): Boolean {
+    val primaryValid = when (item) {
+        is DailyRoutineItem.StandaloneExercise ->
+            item.setSetup == null || com.fractanomics.crosstraining.util.SetSetupValidator.validate(item.setSetup).isValid
+        is DailyRoutineItem.BlockRef -> true
+    }
+    return primaryValid && item.alternatives.all(::isDailyRoutineAlternativeSetSetupValid)
+}
+
 internal fun formatAlternativeTargetStatus(
     primary: DailyRoutineItem,
     alt: DailyRoutineAlternative
@@ -410,7 +425,8 @@ internal fun InlineExerciseTargetConfigPanel(
     onUpdatePerSet: (Int, Int) -> Unit,
     onApplyPattern: (ExerciseSetPattern) -> Unit,
     onClearTargets: (() -> Unit)? = null,
-    onDone: (() -> Unit)? = null
+    onDone: (() -> Unit)? = null,
+    onOpenSetSetup: (() -> Unit)? = null
 ) {
     val cleanSets = setsCount.coerceAtLeast(1)
     val fontScale = LocalConfiguration.current.fontScale
@@ -637,6 +653,31 @@ internal fun InlineExerciseTargetConfigPanel(
             }
         }
 
+        if (onOpenSetSetup != null) {
+            OutlinedButton(
+                onClick = onOpenSetSetup,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Set structure & intensity (Back-off, Pyramids, HIT)",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("→", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         if (onClearTargets != null || onDone != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -660,6 +701,94 @@ internal fun InlineExerciseTargetConfigPanel(
                     ) {
                         Text("Done ▲", fontWeight = FontWeight.SemiBold)
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact read-only mini-breakdown rendered inside the routine card accordion when an advanced
+ * [com.fractanomics.crosstraining.data.model.ExerciseSetSetup] is active, preventing inline
+ * straight-set edits from silently flattening structured rows.
+ */
+@Composable
+internal fun AdvancedSetSetupAccordionBody(
+    setup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup,
+    waveTimerOn: Boolean,
+    onEditSetSetup: () -> Unit,
+    onResetToStraight: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            setup.sets.take(6).forEachIndexed { idx, s ->
+                val chip = com.fractanomics.crosstraining.util.SetSetupSummaryFormatter.formatSetCompactChip(s)
+                val restPart = if (waveTimerOn) {
+                    "Wave"
+                } else {
+                    s.restSec?.let { "Rest ${com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(it)}" }.orEmpty()
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "#${idx + 1}  $chip",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = if (s.role.isWarmupOrFeeder) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (restPart.isNotEmpty()) {
+                        Text(
+                            text = restPart,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (setup.sets.size > 6) {
+                Text(
+                    text = "+${setup.sets.size - 6} more set(s)...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onResetToStraight,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Reset to straight", color = MaterialTheme.colorScheme.error)
+                }
+                androidx.compose.material3.Button(
+                    onClick = onEditSetSetup,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Edit set setup →", fontWeight = FontWeight.SemiBold)
                 }
             }
         }

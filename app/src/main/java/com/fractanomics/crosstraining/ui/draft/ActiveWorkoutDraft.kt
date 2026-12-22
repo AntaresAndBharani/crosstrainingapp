@@ -41,7 +41,8 @@ data class ActiveRoutineAlternativeSnapshot(
     val targetSpec: ActiveRoutineTargetSpecSnapshot? = null,
     val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
     val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
-    val waveTimerSeconds: List<Int>? = null
+    val waveTimerSeconds: List<Int>? = null,
+    val setSetupJson: String? = null
 )
 
 @Immutable
@@ -58,7 +59,8 @@ data class ActiveRoutineItemSnapshot(
     val exerciseTargets: Map<Long, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
     val exerciseTargetsByName: Map<String, ActiveRoutineTargetSpecSnapshot> = emptyMap(),
     val alternatives: List<ActiveRoutineAlternativeSnapshot> = emptyList(),
-    val waveTimerSeconds: List<Int>? = null
+    val waveTimerSeconds: List<Int>? = null,
+    val setSetupJson: String? = null
 )
 
 @Immutable
@@ -83,7 +85,12 @@ data class ActiveExerciseSectionSnapshot(
     val subBlockTitle: String = "",
     val targetBanner: String? = null,
     val rawNotes: String = "",
-    val libraryMetricType: String = MetricType.WEIGHT.name
+    val libraryMetricType: String = MetricType.WEIGHT.name,
+    val setNotes: List<String> = emptyList(),
+    val warmupFlags: List<Boolean> = emptyList(),
+    val failedFlags: List<Boolean> = emptyList(),
+    val setSetupJson: String? = null,
+    val subBoutsJson: String? = null
 ) {
     fun hasLoggedValueAt(setIndex: Int): Boolean {
         if (skippedFlags.getOrElse(setIndex) { false }) return false

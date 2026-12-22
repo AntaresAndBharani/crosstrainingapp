@@ -159,6 +159,11 @@ import com.fractanomics.crosstraining.ui.draft.RoutineDraftSnapshot
 import com.fractanomics.crosstraining.ui.draft.resolveLibraryDraftOpenAction
 import com.fractanomics.crosstraining.ui.draft.toActiveSnapshot
 import com.fractanomics.crosstraining.ui.draft.toDailyRoutineItem
+import com.fractanomics.crosstraining.ui.theme.OchreContainerDark
+import com.fractanomics.crosstraining.ui.theme.OchreContainerLight
+import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
+import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
+import com.fractanomics.crosstraining.ui.theme.isAppDarkTheme
 import com.fractanomics.crosstraining.util.AvailableBlock
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.DailyRoutine
@@ -345,11 +350,15 @@ internal class DailyRoutineComposerState(
                 entry.item.alternatives.any { !isDailyRoutineTimerSpecValid(it.timerSpec) }
         }
 
+    val hasInvalidSetSetups: Boolean
+        get() = items.any { !isDailyRoutineItemSetSetupValid(it.item) }
+
     val canSave: Boolean
-        get() = title.trim().isNotEmpty() && items.isNotEmpty() && !hasInvalidTargets && !hasInvalidTimers
+        get() = title.trim().isNotEmpty() && items.isNotEmpty() && !hasInvalidTargets && !hasInvalidTimers && !hasInvalidSetSetups
 
     val validationErrorMessage: String?
         get() = when {
+            hasInvalidSetSetups -> "Fix blocking set setup validation errors before saving."
             hasInvalidTargets -> DAILY_ROUTINE_ALL_ZERO_TARGET_ERROR
             hasInvalidTimers -> DAILY_ROUTINE_INVALID_WAVE_TIMER_ERROR
             attemptedSubmit && (title.trim().isEmpty() || items.isEmpty()) ->
@@ -804,10 +813,53 @@ internal class DailyRoutineComposerState(
         val current = items[idx]
         val payload = current.item as? DailyRoutineItem.StandaloneExercise ?: return
         items[idx] = current.copy(
-            item = payload.copy(targetSetsCount = null, targetSpec = null)
+            item = payload.copy(targetSetsCount = null, targetSpec = null, setSetup = null)
         )
         expandedTargetUids.remove(uid)
         exerciseMetricCaches.remove(uid)
+    }
+
+    fun updateExerciseSetSetup(uid: String, setup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup?) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val payload = current.item as? DailyRoutineItem.StandaloneExercise ?: return
+        if (setup == null) {
+            items[idx] = current.copy(item = payload.copy(setSetup = null))
+            return
+        }
+        val (fallbackSets, fallbackSpec) = com.fractanomics.crosstraining.util.SetSetupCodec.toLegacyTargetFallback(setup)
+        items[idx] = current.copy(
+            item = payload.copy(
+                targetSetsCount = fallbackSets,
+                targetSpec = fallbackSpec,
+                setSetup = setup.takeIf { it.isAdvanced() }
+            )
+        )
+    }
+
+    fun updateAltExerciseSetSetup(
+        uid: String,
+        altIndex: Int,
+        setup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup?
+    ) {
+        val idx = items.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val current = items[idx]
+        val alts = current.item.alternatives.toMutableList()
+        if (altIndex !in alts.indices) return
+        val alt = alts[altIndex] as? DailyRoutineAlternative.StandaloneExercise ?: return
+        alts[altIndex] = if (setup == null) {
+            alt.copy(setSetup = null)
+        } else {
+            val (fallbackSets, fallbackSpec) = com.fractanomics.crosstraining.util.SetSetupCodec.toLegacyTargetFallback(setup)
+            alt.copy(
+                targetSetsCount = fallbackSets,
+                targetSpec = fallbackSpec,
+                setSetup = setup.takeIf { it.isAdvanced() }
+            )
+        }
+        items[idx] = current.copy(item = current.item.withAlternatives(alts))
     }
 
     private fun DailyRoutineItem.withTimerSpec(timerSpec: DailyRoutineTimerSpec?): DailyRoutineItem = when (this) {
@@ -1178,7 +1230,7 @@ internal class DailyRoutineComposerState(
         if (idx < 0) return null
         val current = items[idx]
         val payload = current.item as? DailyRoutineItem.StandaloneExercise ?: return null
-        if (!payload.hasConfiguredTarget) return null
+        if (!payload.hasConfiguredTarget && !payload.hasAdvancedSetSetup) return null
         clearExerciseTargets(uid)
         return current
     }
@@ -3059,6 +3111,8 @@ private fun DailyRoutineComposerSheet(
     val pickedAltBlockIds = remember { mutableStateListOf<Long>() }
     val pickedAltExerciseIds = remember { mutableStateListOf<Long>() }
     var altNewExerciseName by remember { mutableStateOf("") }
+    var activeSetSetupUid by remember(sheetInstanceKey) { mutableStateOf<String?>(null) }
+    var activeSetSetupAltIndex by remember(sheetInstanceKey) { mutableStateOf<Int?>(null) }
 
     val allExercises = remember(exercises, locallyCreatedExercises.size) {
         (exercises + locallyCreatedExercises).distinctBy { it.id }
@@ -3432,17 +3486,120 @@ private fun DailyRoutineComposerSheet(
                                                 }
                                             }
                                             is DailyRoutineItem.StandaloneExercise -> {
-                                                val isInvalid = !isDailyRoutineItemTargetValid(p)
+                                                val isIsometric = p.resolvedExercise?.category == ExerciseCategory.ISOMETRIC
+                                                val isInvalid = !isDailyRoutineItemTargetValid(p) || !isDailyRoutineItemSetSetupValid(p)
                                                 val isTargetExpanded = state.expandedTargetUids[entry.uid] == true || isInvalid
-                                                if (!p.hasConfiguredTarget || p.targetSpec == null) {
-                                                    TextButton(
-                                                        onClick = { state.enableExerciseTargets(entry.uid) },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                val activeSetup = p.setSetup?.takeIf { it.isAdvanced() }
+                                                val setupValidation = remember(activeSetup, p.timerSpec) {
+                                                    activeSetup?.let {
+                                                        com.fractanomics.crosstraining.util.SetSetupValidator.validate(
+                                                            setup = it,
+                                                            waveIntervalSeconds = p.timerSpec?.waveIntervalSeconds
+                                                        )
+                                                    }
+                                                }
+                                                val openPrimarySetSetup: () -> Unit = {
+                                                    activeSetSetupUid = entry.uid
+                                                    activeSetSetupAltIndex = null
+                                                }
+
+                                                if (activeSetup != null) {
+                                                    val (line1, line2) = com.fractanomics.crosstraining.util.SetSetupSummaryFormatter.formatCollapsedLines(activeSetup)
+                                                    val hasOverrun = setupValidation?.hasWaveOverrun == true
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (isInvalid) {
+                                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                        },
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable { state.toggleTargetExpanded(entry.uid) }
                                                     ) {
-                                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Set targets (optional)", style = MaterialTheme.typography.labelLarge)
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 48.dp)
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = line1,
+                                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (isInvalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                if (!line2.isNullOrBlank()) {
+                                                                    Text(
+                                                                        text = line2,
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (hasOverrun) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(6.dp),
+                                                                    color = if (isAppDarkTheme()) OchreContainerDark else OchreContainerLight,
+                                                                    modifier = Modifier.padding(end = 4.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "Rest > Wave",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = if (isAppDarkTheme()) OchreOnContainerDark else OchreOnContainerLight,
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Icon(
+                                                                imageVector = if (isTargetExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                                contentDescription = if (isTargetExpanded) "Collapse set setup" else "Expand set setup"
+                                                            )
+                                                        }
+                                                    }
+                                                    AnimatedVisibility(
+                                                        visible = isTargetExpanded,
+                                                        enter = expandVertically() + fadeIn(),
+                                                        exit = shrinkVertically() + fadeOut()
+                                                    ) {
+                                                        AdvancedSetSetupAccordionBody(
+                                                            setup = activeSetup,
+                                                            waveTimerOn = p.timerSpec != null,
+                                                            onEditSetSetup = openPrimarySetSetup,
+                                                            onResetToStraight = { state.updateExerciseSetSetup(entry.uid, null) }
+                                                        )
+                                                    }
+                                                } else if (!p.hasConfiguredTarget || p.targetSpec == null) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        TextButton(
+                                                            onClick = { state.enableExerciseTargets(entry.uid) },
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text("Set targets (optional)", style = MaterialTheme.typography.labelLarge)
+                                                        }
+                                                        if (!isIsometric) {
+                                                            TextButton(
+                                                                onClick = openPrimarySetSetup,
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                modifier = Modifier.heightIn(min = 48.dp)
+                                                            ) {
+                                                                Text("Set setup →", style = MaterialTheme.typography.labelLarge)
+                                                            }
+                                                        }
                                                     }
                                                 } else {
                                                     val summaryText = formatDailyRoutineTargetSummary(
@@ -3512,7 +3669,8 @@ private fun DailyRoutineComposerSheet(
                                                                     }
                                                                 }
                                                             },
-                                                            onDone = { state.expandedTargetUids[entry.uid] = false }
+                                                            onDone = { state.expandedTargetUids[entry.uid] = false },
+                                                            onOpenSetSetup = if (!isIsometric) openPrimarySetSetup else null
                                                         )
                                                     }
                                                 }
@@ -3567,6 +3725,10 @@ private fun DailyRoutineComposerSheet(
                                                 pickedAltExerciseIds.clear()
                                                 altNewExerciseName = ""
                                                 pickerMode = RoutineComposerPickerMode.PICK_ALTERNATIVES
+                                            },
+                                            onOpenAltSetSetup = { altIdx ->
+                                                activeSetSetupUid = entry.uid
+                                                activeSetSetupAltIndex = altIdx
                                             }
                                         )
                                     }
@@ -4420,6 +4582,51 @@ private fun DailyRoutineComposerSheet(
             }
         )
     }
+
+    activeSetSetupUid?.let { targetUid ->
+        val entry = state.items.firstOrNull { it.uid == targetUid }
+        val altIdx = activeSetSetupAltIndex
+        if (entry != null) {
+            val primaryEx = entry.item as? DailyRoutineItem.StandaloneExercise
+            val altEx = altIdx?.let { entry.item.alternatives.getOrNull(it) as? DailyRoutineAlternative.StandaloneExercise }
+            val activeExName = altEx?.exerciseName ?: primaryEx?.exerciseName
+            if (activeExName != null) {
+                val contextBadge = if (altEx != null) "ALT · CUSTOM" else "PRIMARY"
+                val waveSpec = altEx?.timerSpec ?: primaryEx?.timerSpec
+                val initialSetup = if (altEx != null) {
+                    val effectiveSetup = DailyRoutineCodec.resolveEffectiveExerciseAlternativeSetSetup(entry.item, altEx)
+                    effectiveSetup.setSetup ?: com.fractanomics.crosstraining.util.SetSetupCodec.fromLegacyTarget(
+                        setsCount = altEx.targetSetsCount ?: primaryEx?.targetSetsCount,
+                        targetSpec = altEx.targetSpec ?: primaryEx?.targetSpec
+                    )
+                } else {
+                    primaryEx?.setSetup ?: com.fractanomics.crosstraining.util.SetSetupCodec.fromLegacyTarget(
+                        setsCount = primaryEx?.targetSetsCount,
+                        targetSpec = primaryEx?.targetSpec
+                    )
+                }
+                SetSetupDialog(
+                    exerciseName = activeExName,
+                    contextBadge = contextBadge,
+                    initialSetup = initialSetup,
+                    waveTimerSpec = waveSpec,
+                    onDismiss = {
+                        activeSetSetupUid = null
+                        activeSetSetupAltIndex = null
+                    },
+                    onApply = { updatedSetup ->
+                        if (altIdx != null && altEx != null) {
+                            state.updateAltExerciseSetSetup(targetUid, altIdx, updatedSetup)
+                        } else {
+                            state.updateExerciseSetSetup(targetUid, updatedSetup)
+                        }
+                        activeSetSetupUid = null
+                        activeSetSetupAltIndex = null
+                    }
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -4434,7 +4641,8 @@ private fun RoutineItemAlternativesSection(
     blockBadgeText: androidx.compose.ui.graphics.Color,
     exBadgeBg: androidx.compose.ui.graphics.Color,
     exBadgeText: androidx.compose.ui.graphics.Color,
-    onOpenAltPicker: () -> Unit
+    onOpenAltPicker: () -> Unit,
+    onOpenAltSetSetup: (Int) -> Unit = {}
 ) {
     val alts = entry.item.alternatives
     val haptic = LocalHapticFeedback.current
@@ -4881,6 +5089,72 @@ private fun RoutineItemAlternativesSection(
                                             },
                                             onDone = { state.expandedAltTargetKeys[altKey] = false }
                                         )
+                                    }
+                                }
+
+                                val altIsIsometric = alt.resolvedExercise?.category == ExerciseCategory.ISOMETRIC
+                                if (!altIsIsometric) {
+                                    val effAltSetup = DailyRoutineCodec.resolveEffectiveExerciseAlternativeSetSetup(entry.item, alt)
+                                    val isCustomSetup = alt.setSetup != null && !effAltSetup.isInherited
+                                    run {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isCustomSetup) {
+                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = when {
+                                                            isCustomSetup -> "Custom sets"
+                                                            effAltSetup.setSetup != null -> "Inherited"
+                                                            else -> "Straight sets"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isCustomSetup) {
+                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (isCustomSetup) {
+                                                        TextButton(
+                                                            onClick = { state.updateAltExerciseSetSetup(entry.uid, altIdx, null) },
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                                        }
+                                                    }
+                                                    TextButton(
+                                                        onClick = { onOpenAltSetSetup(altIdx) },
+                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (isCustomSetup) "Edit sets" else "Customize sets",
+                                                            style = MaterialTheme.typography.labelLarge
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
