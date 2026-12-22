@@ -900,7 +900,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "List Daily Routines",
       description:
-        "List composite Daily Routines (`defaultFormat: 'DAILY_ROUTINE'`) made of ordered Saved Complexes and standalone Exercises, including optional `waveTimerSeconds` (incremental EMOM per-set durations), 1-level `alternatives` (with compatible target inheritance), constituent metadata, tracked PR counts, and last logged session date.",
+        "List composite Daily Routines (`defaultFormat: 'DAILY_ROUTINE'`) made of ordered Saved Complexes and standalone Exercises, including optional `waveTimerSeconds` (incremental EMOM per-set durations), optional `setSetup` (bodybuilding/Heavy Duty patterns, roles, load basis, effort, tempo, modifiers, tags), 1-level `alternatives` (with compatible target & set-setup inheritance), constituent metadata, tracked PR counts, and last logged session date.",
       inputSchema: ListDailyRoutinesInputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
     },
@@ -915,7 +915,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "Upsert Daily Routine",
       description:
-        "Create or update a composite Daily Routine (`defaultFormat: 'DAILY_ROUTINE'`) with ordered Saved Complexes (`item_type: 'COMPLEX'`, legacy `'BLOCK'` alias, optional `sets_count` + `exercise_targets`) and standalone Exercises (`item_type: 'EXERCISE'`, optional `note`, `default_tracked_prs`, and optional `sets_count`/`target_metric`/`target_mode`/`fixed_value`/`per_set_values`), each optionally carrying `wave_timer_seconds` (30-600s per set for incremental EMOM; null clears) and 1-level `alternatives` (`COMPLEX` or `EXERCISE`, supporting cross-type swaps and compatible primary target inheritance). Auto-creates missing exercises.",
+        "Create or update a composite Daily Routine (`defaultFormat: 'DAILY_ROUTINE'`) with ordered Saved Complexes (`item_type: 'COMPLEX'`, legacy `'BLOCK'` alias, optional `sets_count` + `exercise_targets`) and standalone Exercises (`item_type: 'EXERCISE'`, optional `note`, `default_tracked_prs`, optional `sets_count`/`target_metric`/`target_mode`/`fixed_value`/`per_set_values`, and optional `set_setup` for bodybuilding/Heavy Duty patterns, roles, load basis, effort, tempo, modifiers, tags), each optionally carrying `wave_timer_seconds` (30-600s per set for incremental EMOM; null clears) and 1-level `alternatives` (`COMPLEX` or `EXERCISE`, supporting cross-type swaps, compatible primary target inheritance, and per-alternative `set_setup` overrides). Auto-creates missing exercises.",
       inputSchema: UpsertDailyRoutineInputSchema,
       annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
     },

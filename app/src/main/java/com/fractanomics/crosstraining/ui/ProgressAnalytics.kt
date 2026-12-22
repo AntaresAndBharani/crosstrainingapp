@@ -9,13 +9,16 @@ import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
 import com.fractanomics.crosstraining.util.RoutineTargetCodec
 import com.fractanomics.crosstraining.util.STANDALONE_EXERCISE_SESSION_FORMAT
+import com.fractanomics.crosstraining.util.SetAnalyticsPolicy
 import java.time.LocalDate
 
 /**
  * KPIs for one occurrence of a block that targets a given exercise: the
  * weight of every set plus the derived average, top and moved volume
- * (tonnage). Warm-up and failed sets are excluded from the numbers but kept
- * in [sets] so the UI can still display them.
+ * (tonnage). Warm-up, feeder, and failed (missed) sets are excluded from
+ * the numbers but kept in [sets] so the UI can still display them.
+ * Extension sub-bout rows (drop sets, rest-pause mini-sets) contribute to
+ * [volume] (tonnage) without diluting [average] or inflating primary set counts.
  */
 data class BlockPerformance(
     val date: LocalDate,
@@ -24,7 +27,10 @@ data class BlockPerformance(
     val block: SessionBlock,
     val sets: List<BlockSet>
 ) {
-    val workingSets: List<BlockSet> = sets.filter { !it.isWarmup && !it.isFailed }
+    /** Primary working sets (excludes warm-up, feeder, missed lifts, and extension sub-bouts). */
+    val workingSets: List<BlockSet> = SetAnalyticsPolicy.primaryWorkingSets(sets)
+    /** All sets contributing to working tonnage (primary working sets + extension sub-bouts). */
+    val tonnageSets: List<BlockSet> = SetAnalyticsPolicy.tonnageSets(sets)
     val workingSetValues: List<Double> = run {
         val primary = workingSets.mapNotNull { s ->
             s.weight?.takeIf { it > 0.0 } ?: s.metricValue?.takeIf { it > 0.0 }
@@ -42,11 +48,11 @@ data class BlockPerformance(
     /** Heaviest working set (or best metric/rep value). */
     val top: Double? = workingSetValues.maxOrNull()
 
-    /** Mean over working sets. */
+    /** Mean over primary working sets (unpolluted by drop-set / rest-pause sub-bouts). */
     val average: Double? = workingSetValues.takeIf { it.isNotEmpty() }?.average()
 
-    /** Total load moved (Σ weight × reps) over working sets; null for unloaded blocks. */
-    val volume: Double? = workingSets
+    /** Total load moved (Σ weight × reps) over working sets + extension sub-bouts; null for unloaded blocks. */
+    val volume: Double? = tonnageSets
         .mapNotNull { s -> s.weight?.takeIf { it > 0.0 }?.let { it * s.reps } }
         .takeIf { it.isNotEmpty() }
         ?.sum()

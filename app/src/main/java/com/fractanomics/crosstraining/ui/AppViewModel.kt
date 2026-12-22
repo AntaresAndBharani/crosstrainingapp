@@ -1544,7 +1544,8 @@ class AppViewModel(
                         weight = sd.weight,
                         metricValue = sd.metricValue,
                         isWarmup = sd.isWarmup,
-                        isFailed = sd.isFailed
+                        isFailed = sd.isFailed,
+                        notes = sd.notes
                     )
                 },
                 newRepMax = legacyRepMax,

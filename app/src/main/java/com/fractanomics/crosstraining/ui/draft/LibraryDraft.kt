@@ -410,7 +410,8 @@ internal fun DailyRoutineAlternative.toActiveSnapshot(): ActiveRoutineAlternativ
         },
         targetSetsCount = targetSetsCount,
         targetSpec = targetSpec?.toActiveSnapshot(),
-        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList(),
+        setSetupJson = setSetup?.let { com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetupJsonString(it) }
     )
 }
 
@@ -422,6 +423,8 @@ internal fun ActiveRoutineAlternativeSnapshot.toDailyRoutineAlternative(
         ?.takeIf { it.isNotEmpty() }
         ?.let { DailyRoutineTimerSpec(it.toList()) }
         ?.takeIf { it.isValid() }
+    val restoredSetSetup = setSetupJson
+        ?.let { com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetupJsonString(it) }
     return if (kind.equals("EXERCISE", ignoreCase = true)) {
         val cleanLower = exerciseName.trim().lowercase()
         val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
@@ -438,7 +441,8 @@ internal fun ActiveRoutineAlternativeSnapshot.toDailyRoutineAlternative(
             resolvedExercise = resolvedEx,
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec?.toDomain(),
-            timerSpec = restoredTimerSpec
+            timerSpec = restoredTimerSpec,
+            setSetup = restoredSetSetup
         )
     } else {
         val cleanLower = blockTitle.trim().lowercase()
@@ -481,7 +485,8 @@ internal fun DailyRoutineItem.toActiveSnapshot(): ActiveRoutineItemSnapshot = wh
         targetSetsCount = targetSetsCount,
         targetSpec = targetSpec?.toActiveSnapshot(),
         alternatives = alternatives.map { it.toActiveSnapshot() },
-        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList()
+        waveTimerSeconds = timerSpec?.waveIntervalSeconds?.toList(),
+        setSetupJson = setSetup?.let { com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetupJsonString(it) }
     )
 }
 
@@ -494,6 +499,8 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
         ?.takeIf { it.isNotEmpty() }
         ?.let { DailyRoutineTimerSpec(it.toList()) }
         ?.takeIf { it.isValid() }
+    val restoredSetSetup = setSetupJson
+        ?.let { com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetupJsonString(it) }
     return if (kind.equals("EXERCISE", ignoreCase = true)) {
         val cleanLower = exerciseName.trim().lowercase()
         val resolvedEx = exerciseId.takeIf { it > 0L }?.let { id ->
@@ -513,7 +520,8 @@ internal fun ActiveRoutineItemSnapshot.toDailyRoutineItem(
             targetSetsCount = targetSetsCount,
             targetSpec = targetSpec?.toDomain(),
             alternatives = resolvedAlternatives,
-            timerSpec = restoredTimerSpec
+            timerSpec = restoredTimerSpec,
+            setSetup = restoredSetSetup
         )
     } else {
         val cleanLower = blockTitle.trim().lowercase()
