@@ -1378,6 +1378,7 @@ fun SessionEditorBody(
     val dailyRoutines by viewModel.dailyRoutines.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val repMaxes by viewModel.repMaxes.collectAsStateWithLifecycle()
+    val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     val warmupDefaults by viewModel.workoutWarmupDefaults.collectAsStateWithLifecycle()
     val defaultTransitionSeconds by viewModel.defaultTransitionSeconds.collectAsStateWithLifecycle()
@@ -3029,7 +3030,9 @@ fun SessionEditorBody(
 
     androidx.compose.runtime.CompositionLocalProvider(
         com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver provides { _ ->
-            viewModel.resolveBodyWeightKgForDate(date)
+            com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                .resolveBodyWeightKgForDate(date, weightEntries)
+                .toDouble()
         },
         com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn provides { bwKg ->
             viewModel.saveWeightEntry(weightKg = bwKg, date = LocalDate.now())
@@ -5151,12 +5154,17 @@ fun SessionEditorScreen(
         return
     }
 
+    val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val isEditMode = !copy
     val seed = remember(sessionId, copy) {
         sessionSeed(
             s = target,
             dateOverride = if (copy) LocalDate.now() else null,
-            bodyWeightKgOverrideForCopy = if (copy) viewModel.resolveBodyWeightKgForDate(LocalDate.now()) else null
+            bodyWeightKgOverrideForCopy = if (copy) {
+                com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                    .resolveBodyWeightKgForDate(LocalDate.now(), weightEntries)
+                    .toDouble()
+            } else null
         )
     }
     SessionEditorBody(
