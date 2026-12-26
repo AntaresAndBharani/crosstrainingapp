@@ -157,6 +157,20 @@ fun ExerciseDetailSheet(
                                 )
                             }
                         }
+                        if (exercise.usesBodyWeight) {
+                            Surface(
+                                color = cs.secondaryContainer,
+                                contentColor = cs.onSecondaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Uses Body Weight",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

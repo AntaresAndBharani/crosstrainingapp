@@ -98,14 +98,27 @@ class ExerciseIllustrationCatalogTest {
 
     @Test
     fun all23StandardDefaultExercisesResolveToUniqueNonFallbackDrawables() {
+        val sharedCalisthenicsAliases = mapOf(
+            "Dips" to R.drawable.ex_std_dips,
+            "Chin-ups" to R.drawable.ex_std_pull_ups,
+            "Muscle-ups" to R.drawable.ex_std_bar_muscle_up
+        )
         val standardDefaults = SeedData.defaults.filter { it.category != ExerciseCategory.ISOMETRIC }
-        assertEquals(23, standardDefaults.size)
+        assertEquals(26, standardDefaults.size)
 
-        val resolvedIds = standardDefaults.mapIndexed { idx, ex ->
+        standardDefaults.forEachIndexed { idx, ex ->
             val resolved = ExerciseIllustrationCatalog.resolve(ex.copy(id = idx + 1L))
             assertFalse("Expected non-fallback illustration for ${ex.name}", resolved.isFallback)
             assertNotEquals("Expected non-zero drawable ID for ${ex.name}", 0, resolved.resId)
-            resolved.resId
+            sharedCalisthenicsAliases[ex.name]?.let { expectedResId ->
+                assertEquals("Expected canonical drawable for ${ex.name}", expectedResId, resolved.resId)
+            }
+        }
+
+        val originalDefaults = standardDefaults.filterNot { it.name in sharedCalisthenicsAliases }
+        assertEquals(23, originalDefaults.size)
+        val resolvedIds = originalDefaults.mapIndexed { idx, ex ->
+            ExerciseIllustrationCatalog.resolve(ex.copy(id = idx + 1L)).resId
         }
         assertEquals(
             "Every built-in standard exercise must map to a unique drawable",
@@ -116,6 +129,7 @@ class ExerciseIllustrationCatalogTest {
 
     @Test
     fun all69BuiltInAndCrossFitStaplesHaveUniqueNonFallbackDrawables() {
+        val sharedCalisthenicsAliases = setOf("Dips", "Chin-ups", "Muscle-ups")
         val crossFitStaples = listOf(
             "Bar Muscle-up", "Ring Muscle-up", "Dips", "Handstand Push-up",
             "Burpees", "Wall Balls", "Double Unders", "Rope Climb",
@@ -129,10 +143,19 @@ class ExerciseIllustrationCatalogTest {
                 Exercise(id = idx + 1L, name = meta.name, category = ExerciseCategory.ISOMETRIC, metricType = MetricType.TIME, unit = "sec")
             ).also { assertFalse(it.isFallback) }.resId
         }
-        val stdIds = SeedData.defaults.filter { it.category != ExerciseCategory.ISOMETRIC }.mapIndexed { idx, ex ->
-            ExerciseIllustrationCatalog.resolve(ex.copy(id = 100L + idx))
-                .also { assertFalse(it.isFallback) }.resId
+        val stdDefaults = SeedData.defaults.filter { it.category != ExerciseCategory.ISOMETRIC }
+        stdDefaults.forEachIndexed { idx, ex ->
+            assertFalse(
+                "Expected non-fallback illustration for ${ex.name}",
+                ExerciseIllustrationCatalog.resolve(ex.copy(id = 100L + idx)).isFallback
+            )
         }
+        val stdIds = stdDefaults
+            .filterNot { it.name in sharedCalisthenicsAliases }
+            .mapIndexed { idx, ex ->
+                ExerciseIllustrationCatalog.resolve(ex.copy(id = 100L + idx))
+                    .also { assertFalse(it.isFallback) }.resId
+            }
         val cfIds = crossFitStaples.mapIndexed { idx, name ->
             ExerciseIllustrationCatalog.resolve(stdExercise(name, ExerciseCategory.GYMNASTICS, 200L + idx))
                 .also { assertFalse("Expected bespoke drawable for $name", it.isFallback) }.resId

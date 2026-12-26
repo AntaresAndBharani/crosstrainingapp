@@ -63,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -205,7 +206,9 @@ internal data class RemovedExerciseSetSnapshot(
     val repsInput: String,
     val metricInput: String,
     val groupIndex: Int?,
-    val skipped: Boolean
+    val skipped: Boolean,
+    val bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode = com.fractanomics.crosstraining.data.model.BandModifierMode.NONE,
+    val bandLabel: String? = null
 )
 
 private data class CachedExerciseMetricInputs(
@@ -243,10 +246,18 @@ internal class LoadedAvailableBlockExerciseState(
     initialSetSetup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup? = null,
     initialSubBouts: Map<Int, List<LoggedSubBoutState>> = emptyMap(),
     var recorded1RmWeight: Double? = null,
-    var lastSessionTopWeight: Double? = null
+    var lastSessionTopWeight: Double? = null,
+    initialUsesBodyWeight: Boolean = false,
+    initialBodyWeightKgSnapshot: Double? = null,
+    initialIsBodyWeightOverridden: Boolean = false,
+    initialBandModes: List<com.fractanomics.crosstraining.data.model.BandModifierMode> = emptyList(),
+    initialBandLabels: List<String?> = emptyList()
 ) {
     var activeMetric by mutableStateOf(initialMetric)
     var setSetup by mutableStateOf(initialSetSetup)
+    var usesBodyWeight by mutableStateOf(initialUsesBodyWeight)
+    var bodyWeightKgSnapshot by mutableStateOf(initialBodyWeightKgSnapshot)
+    var isBodyWeightOverridden by mutableStateOf(initialIsBodyWeightOverridden)
     val weights: SnapshotStateList<String> = initialWeights.ifEmpty { listOf("") }.toMutableStateList()
     val perSetReps: SnapshotStateList<Int> = List(this.weights.size) { idx ->
         initialPerSetReps.getOrNull(idx)?.coerceAtLeast(1) ?: defaultReps.coerceAtLeast(1)
@@ -275,6 +286,14 @@ internal class LoadedAvailableBlockExerciseState(
         initialFailedFlags.getOrNull(idx) ?: false
     }.toMutableStateList()
     val completedSetFlags: SnapshotStateList<Boolean> = List(this.weights.size) { false }.toMutableStateList()
+    val bandModes: SnapshotStateList<com.fractanomics.crosstraining.data.model.BandModifierMode> =
+        List(this.weights.size) { idx ->
+            initialBandModes.getOrNull(idx) ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+        }.toMutableStateList()
+    val bandLabels: SnapshotStateList<String?> =
+        List(this.weights.size) { idx ->
+            initialBandLabels.getOrNull(idx)
+        }.toMutableStateList()
     val subBoutsBySetIndex: MutableMap<Int, List<LoggedSubBoutState>> =
         androidx.compose.runtime.mutableStateMapOf<Int, List<LoggedSubBoutState>>().apply {
             putAll(initialSubBouts)
@@ -292,17 +311,20 @@ internal class LoadedAvailableBlockExerciseState(
             warmupFlags.add(false)
             failedFlags.add(false)
             completedSetFlags.add(false)
+            bandModes.add(com.fractanomics.crosstraining.data.model.BandModifierMode.NONE)
+            bandLabels.add(null)
         }
     }
 
     val supportsSharedWeight: Boolean
-        get() = activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT
+        get() = activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT && !usesBodyWeight
 
-    /** True when [setIndex] would persist a [SetDraft] (positive weight/reps or metric value). */
+    /** True when [setIndex] would persist a [SetDraft] (positive weight/reps, BW band, or metric value). */
     internal fun hasLoggedValueAt(setIndex: Int): Boolean =
         if (activeMetric == ExerciseTargetMetric.REPS) {
             AvailableBlockCodec.normalizedPositiveWeight(weights.getOrNull(setIndex).orEmpty()) != null ||
-                (repsInputs.getOrNull(setIndex)?.trim()?.toIntOrNull() ?: 0) > 0
+                (repsInputs.getOrNull(setIndex)?.trim()?.toIntOrNull() ?: 0) > 0 ||
+                (usesBodyWeight && bandModes.getOrElse(setIndex) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE } != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE)
         } else {
             AvailableBlockCodec.normalizedPositiveWeight(metricInputs.getOrNull(setIndex).orEmpty()) != null
         }
@@ -448,18 +470,33 @@ internal class LoadedAvailableBlockState(
             .mapNotNull { AvailableBlockCodec.normalizedPositiveWeight(it) }
             .maxOrNull() ?: 0.0
 
-    fun maxSetWeightFor(movementId: Long): Double {
+    fun maxSetWeightFor(movementId: Long, weightUnit: String = "kg"): Double {
         if (movementId > 0L) {
             val matchSections = exerciseSections.filter { it.exerciseId == movementId }
             if (matchSections.isNotEmpty()) {
                 return matchSections.asSequence()
                     .filter { it.activeMetric == ExerciseTargetMetric.REPS }
                     .flatMap { section ->
-                        section.weights.asSequence().filterIndexed { idx, _ ->
-                            !section.skippedFlags.getOrElse(idx) { false }
+                        section.weights.asSequence().mapIndexedNotNull { idx, rawWeight ->
+                            if (section.skippedFlags.getOrElse(idx) { false }) return@mapIndexedNotNull null
+                            if (section.bandModes.getOrElse(idx) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE } == com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST) {
+                                return@mapIndexedNotNull null
+                            }
+                            val added = AvailableBlockCodec.normalizedPositiveWeight(rawWeight)
+                            if (section.usesBodyWeight) {
+                                val hasReps = (section.repsInputs.getOrNull(idx)?.trim()?.toIntOrNull() ?: 0) > 0
+                                if (added == null && !hasReps && section.bandModes.getOrElse(idx) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE } == com.fractanomics.crosstraining.data.model.BandModifierMode.NONE) {
+                                    return@mapIndexedNotNull null
+                                }
+                                com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                    .computeEffectiveLoad(section.bodyWeightKgSnapshot ?: 0.0, added, weightUnit)
+                                    ?.toDouble()
+                                    ?.takeIf { it > 0.0 }
+                            } else {
+                                added
+                            }
                         }
                     }
-                    .mapNotNull { AvailableBlockCodec.normalizedPositiveWeight(it) }
                     .maxOrNull() ?: 0.0
             }
         }
@@ -477,7 +514,8 @@ internal class LoadedAvailableBlockState(
         val weightedActive = activeIndices.filter { exerciseSections[it].supportsSharedWeight }
         val explicitlyLoadedActive = activeIndices.filter { idx ->
             val sec = exerciseSections[idx]
-            sec.activeMetric == ExerciseTargetMetric.REPS &&
+            !sec.usesBodyWeight &&
+                sec.activeMetric == ExerciseTargetMetric.REPS &&
                 (AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(setIndex).orEmpty()) ?: 0.0) > 0.0
         }
         val targetIndices = (weightedActive + explicitlyLoadedActive).distinct()
@@ -564,7 +602,8 @@ internal class LoadedAvailableBlockState(
         val targets = activeIndices.filter { idx ->
             val sec = exerciseSections[idx]
             sec.supportsSharedWeight ||
-                (sec.activeMetric == ExerciseTargetMetric.REPS &&
+                (!sec.usesBodyWeight &&
+                    sec.activeMetric == ExerciseTargetMetric.REPS &&
                     (AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(setIndex).orEmpty()) ?: 0.0) > 0.0)
         }
         var changed = false
@@ -788,6 +827,60 @@ internal class LoadedAvailableBlockState(
             null
         }
         exState.groupIndices.add(nextGroup)
+        exState.bandModes.add(com.fractanomics.crosstraining.data.model.BandModifierMode.NONE)
+        exState.bandLabels.add(null)
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    fun updateSetBand(
+        exState: LoadedAvailableBlockExerciseState,
+        setIndex: Int,
+        bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode,
+        bandLabel: String?
+    ) {
+        exState.ensureIndex(setIndex)
+        val cleanLabel = if (bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.NONE) {
+            null
+        } else {
+            com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(bandLabel)
+        }
+        exState.bandModes[setIndex] = bandMode
+        exState.bandLabels[setIndex] = cleanLabel
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    fun applyBandToRemainingSets(
+        exState: LoadedAvailableBlockExerciseState,
+        fromSetIndex: Int,
+        bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode,
+        bandLabel: String?
+    ) {
+        val cleanLabel = if (bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.NONE) {
+            null
+        } else {
+            com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(bandLabel)
+        }
+        for (idx in fromSetIndex.coerceAtLeast(0) until exState.weights.size) {
+            exState.ensureIndex(idx)
+            exState.bandModes[idx] = bandMode
+            exState.bandLabels[idx] = cleanLabel
+        }
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    fun overrideBodyWeight(exState: LoadedAvailableBlockExerciseState, newBodyWeightKg: Double) {
+        exState.bodyWeightKgSnapshot = newBodyWeightKg.coerceAtLeast(0.0)
+        exState.isBodyWeightOverridden = true
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    fun resetBodyWeightToLatest(exState: LoadedAvailableBlockExerciseState, resolvedBodyWeightKg: Double) {
+        exState.bodyWeightKgSnapshot = resolvedBodyWeightKg.coerceAtLeast(0.0)
+        exState.isBodyWeightOverridden = false
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
     }
@@ -802,7 +895,9 @@ internal class LoadedAvailableBlockState(
             repsInput = exState.repsInputs.getOrNull(setIndex).orEmpty(),
             metricInput = exState.metricInputs.getOrNull(setIndex).orEmpty(),
             groupIndex = exState.groupIndices.getOrNull(setIndex),
-            skipped = exState.skippedFlags.getOrNull(setIndex) ?: false
+            skipped = exState.skippedFlags.getOrNull(setIndex) ?: false,
+            bandMode = exState.bandModes.getOrElse(setIndex) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
+            bandLabel = exState.bandLabels.getOrNull(setIndex)
         )
         exState.weights.removeAt(setIndex)
         if (setIndex in exState.perSetReps.indices) exState.perSetReps.removeAt(setIndex)
@@ -810,6 +905,8 @@ internal class LoadedAvailableBlockState(
         if (setIndex in exState.metricInputs.indices) exState.metricInputs.removeAt(setIndex)
         if (setIndex in exState.groupIndices.indices) exState.groupIndices.removeAt(setIndex)
         if (setIndex in exState.skippedFlags.indices) exState.skippedFlags.removeAt(setIndex)
+        if (setIndex in exState.bandModes.indices) exState.bandModes.removeAt(setIndex)
+        if (setIndex in exState.bandLabels.indices) exState.bandLabels.removeAt(setIndex)
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
         return snapshot
@@ -829,6 +926,14 @@ internal class LoadedAvailableBlockState(
             exState.skippedFlags.add(false)
         }
         exState.skippedFlags.add(targetIdx, snapshot.skipped)
+        while (exState.bandModes.size < targetIdx) {
+            exState.bandModes.add(com.fractanomics.crosstraining.data.model.BandModifierMode.NONE)
+        }
+        exState.bandModes.add(targetIdx, snapshot.bandMode)
+        while (exState.bandLabels.size < targetIdx) {
+            exState.bandLabels.add(null)
+        }
+        exState.bandLabels.add(targetIdx, snapshot.bandLabel)
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
     }
@@ -965,7 +1070,8 @@ internal class LoadedAvailableBlockState(
 
     fun evaluatePrChips(
         exercises: List<Exercise>,
-        repMaxes: List<RepMax>
+        repMaxes: List<RepMax>,
+        weightUnit: String = "kg"
     ): List<Pair<TrackedPrSlot, EvaluatedPrChip>> {
         val byLowerName = exercises.associateBy { it.name.trim().lowercase() }
         val excludeSession = if (isEditMode) editingSessionId else null
@@ -980,7 +1086,7 @@ internal class LoadedAvailableBlockState(
             val candidateWeight = if (isCustomWeightOverride(key)) {
                 prWeightOverrides[key]?.let { AvailableBlockCodec.normalizedPositiveWeight(it) } ?: 0.0
             } else {
-                maxSetWeightFor(resolvedId).takeIf { it > 0.0 }
+                maxSetWeightFor(resolvedId, weightUnit).takeIf { it > 0.0 }
                     ?: prWeightOverrides[key]?.let { AvailableBlockCodec.normalizedPositiveWeight(it) }
                     ?: 0.0
             }
@@ -996,9 +1102,10 @@ internal class LoadedAvailableBlockState(
 
     fun toBlockDrafts(
         exercises: List<Exercise>,
-        repMaxes: List<RepMax>
+        repMaxes: List<RepMax>,
+        weightUnit: String = "kg"
     ): List<BlockDraft> {
-        val evaluated = evaluatePrChips(exercises, repMaxes)
+        val evaluated = evaluatePrChips(exercises, repMaxes, weightUnit)
         val activeSessionPrs = evaluated.mapNotNull { (slot, chip) ->
             val key = prSlotKey(chip.movementId, slot.movementName, chip.rmReps)
             val shouldSubmit = chip.movementId > 0L &&
@@ -1069,7 +1176,27 @@ internal class LoadedAvailableBlockState(
                         ?.trim()
                         ?.toIntOrNull()
                         ?.takeIf { it > 0 }
-                    if (weight != null || parsedReps != null) {
+                    val bandMode = exState.bandModes.getOrElse(setIdx) {
+                        com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+                    }
+                    val bandLabel = if (bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.NONE) {
+                        null
+                    } else {
+                        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(
+                            exState.bandLabels.getOrNull(setIdx)
+                        )
+                    }
+                    val hasBandTag = bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+                    val bwSnapshotForSet = if (exState.usesBodyWeight) {
+                        if (isEditMode && exState.bodyWeightKgSnapshot == null && !exState.isBodyWeightOverridden && !hasBandTag) {
+                            null
+                        } else {
+                            exState.bodyWeightKgSnapshot ?: 0.0
+                        }
+                    } else {
+                        exState.bodyWeightKgSnapshot
+                    }
+                    if (weight != null || parsedReps != null || (exState.usesBodyWeight && hasBandTag)) {
                         val finalReps = parsedReps
                             ?: exState.perSetReps.getOrNull(setIdx)?.coerceAtLeast(1)
                             ?: exState.defaultReps.coerceAtLeast(1)
@@ -1085,7 +1212,10 @@ internal class LoadedAvailableBlockState(
                             groupIndex = if (exState.setSetup?.isAdvanced() == true) rowGroup else groupIdx,
                             isWarmup = isWarmup,
                             isFailed = isFailed,
-                            notes = rowNote
+                            notes = rowNote,
+                            bodyWeightKgSnapshot = bwSnapshotForSet,
+                            bandMode = bandMode.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
+                            bandLabel = bandLabel
                         )
                         // Emit logged extension sub-bouts (drop steps / rest-pause / myo / cluster)
                         exState.subBoutsBySetIndex[setIdx].orEmpty().forEach { bout ->
@@ -1103,7 +1233,10 @@ internal class LoadedAvailableBlockState(
                                 groupIndex = rowGroup,
                                 isWarmup = false,
                                 isFailed = false,
-                                notes = com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetMetaHeader(meta)
+                                notes = com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetMetaHeader(meta),
+                                bodyWeightKgSnapshot = bwSnapshotForSet,
+                                bandMode = bandMode.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
+                                bandLabel = bandLabel
                             )
                         }
                     }
@@ -1234,7 +1367,8 @@ private fun buildTargetOrPrefillExerciseState(
     hasMeaningfulPriorHistory: Boolean = false,
     defaultEmptyTileCount: Int,
     rawFormat: String = "",
-    routineTitle: String? = null
+    routineTitle: String? = null,
+    usesBodyWeight: Boolean = false
 ): LoadedAvailableBlockExerciseState {
     if (targetSetsCount != null && targetSpec != null) {
         val cleanSets = targetSetsCount.coerceAtLeast(1)
@@ -1326,7 +1460,8 @@ private fun buildTargetOrPrefillExerciseState(
             initialMetricInputs = initialMetricInputs,
             initialGroupIndices = initialGroups,
             targetBanner = banner,
-            libraryMetricType = libraryMetricType
+            libraryMetricType = libraryMetricType,
+            initialUsesBodyWeight = usesBodyWeight
         )
     }
 
@@ -1388,7 +1523,8 @@ private fun buildTargetOrPrefillExerciseState(
             initialMetric = activeMetric,
             initialRepsInputs = initialRepsInputs,
             initialMetricInputs = initialMetricInputs,
-            libraryMetricType = libraryMetricType
+            libraryMetricType = libraryMetricType,
+            initialUsesBodyWeight = usesBodyWeight
         )
     }
 
@@ -1403,7 +1539,8 @@ private fun buildTargetOrPrefillExerciseState(
         initialMetric = defaultMetric,
         initialRepsInputs = emptyTiles,
         initialMetricInputs = emptyTiles,
-        libraryMetricType = libraryMetricType
+        libraryMetricType = libraryMetricType,
+        initialUsesBodyWeight = usesBodyWeight
     )
 }
 
@@ -1480,7 +1617,8 @@ internal fun buildLoadedAvailableBlockState(
                 lastDateFormatted = lastSession?.dateFormatted,
                 hasMeaningfulPriorHistory = prevHasMeaningful,
                 defaultEmptyTileCount = 3,
-                routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
+                routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() },
+                usesBodyWeight = exObj?.usesBodyWeight == true
             )
             LoadedAvailableBlockExerciseState(
                 exerciseId = built.exerciseId,
@@ -1503,7 +1641,8 @@ internal fun buildLoadedAvailableBlockState(
                 targetBanner = built.targetBanner,
                 rawNotes = built.rawNotes,
                 libraryMetricType = exObj?.metricType ?: MetricType.WEIGHT,
-                initialSkippedFlags = built.skippedFlags.toList()
+                initialSkippedFlags = built.skippedFlags.toList(),
+                initialUsesBodyWeight = built.usesBodyWeight
             )
         }
         val showPreFill = !isEditMode &&
@@ -1762,7 +1901,8 @@ internal fun buildLoadedAvailableBlockState(
             initialGroupIndices = groupArr,
             targetBanner = banner,
             libraryMetricType = libMetric,
-            initialSkippedFlags = skippedArr
+            initialSkippedFlags = skippedArr,
+            initialUsesBodyWeight = slice.exObj?.usesBodyWeight == true
         )
     }
 
@@ -1798,6 +1938,7 @@ internal fun propagateUniformComplexRoundWeights(
         val weightBearingActive = (
             activeWeighted + exStates.filter { sec ->
                 !sec.skippedFlags.getOrElse(r) { false } &&
+                    !sec.usesBodyWeight &&
                     sec.activeMetric == ExerciseTargetMetric.REPS &&
                     AvailableBlockCodec.normalizedPositiveWeight(sec.weights.getOrNull(r).orEmpty()) != null
             }
@@ -1844,7 +1985,8 @@ internal fun buildCustomAvailableBlockState(
             initialMetricInputs = listOf("", "", ""),
             initialGroupIndices = if (isMulti) listOf(1, 2, 3) else listOf(null, null, null),
             libraryMetricType = libMetric,
-            initialSkippedFlags = listOf(false, false, false)
+            initialSkippedFlags = listOf(false, false, false),
+            initialUsesBodyWeight = exObj?.usesBodyWeight == true
         )
     }
     return LoadedAvailableBlockState(
@@ -1916,7 +2058,11 @@ internal fun buildHydratedBlockState(
                 initialMetricInputs = initialMetricInputs,
                 initialGroupIndices = exSeed.groupIndices,
                 rawNotes = exSeed.rawNotes,
-                libraryMetricType = libMetric
+                libraryMetricType = libMetric,
+                initialUsesBodyWeight = exObj?.usesBodyWeight == true || exSeed.bodyWeightKgSnapshots.any { it != null },
+                initialBodyWeightKgSnapshot = exSeed.bodyWeightKgSnapshots.firstOrNull { it != null },
+                initialBandModes = exSeed.bandModes.map { it ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
+                initialBandLabels = exSeed.bandLabels
             )
         }
     } else {
@@ -1946,6 +2092,8 @@ internal fun buildHydratedBlockState(
             val perSetRepsArr = MutableList(totalRounds) { exSeed.defaultReps.coerceAtLeast(1) }
             val repsInputsArr = MutableList(totalRounds) { "" }
             val metricInputsArr = MutableList(totalRounds) { "" }
+            val bandModesArr = MutableList(totalRounds) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE }
+            val bandLabelsArr = MutableList<String?>(totalRounds) { null }
             val groupArr = List(totalRounds) { it + 1 }
             val skippedArr = MutableList(totalRounds) {
                 if (nonEmptySeeds.isNotEmpty()) exSeed.hasNoLoggedSets else false
@@ -1978,6 +2126,9 @@ internal fun buildHydratedBlockState(
                         } else {
                             ""
                         }
+                        bandModesArr[rIdx] = exSeed.bandModes.getOrNull(sIdx)
+                            ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+                        bandLabelsArr[rIdx] = exSeed.bandLabels.getOrNull(sIdx)
                     }
                 }
             }
@@ -2002,7 +2153,11 @@ internal fun buildHydratedBlockState(
                 initialGroupIndices = groupArr,
                 rawNotes = exSeed.rawNotes,
                 libraryMetricType = libMetric,
-                initialSkippedFlags = skippedArr
+                initialSkippedFlags = skippedArr,
+                initialUsesBodyWeight = exObj?.usesBodyWeight == true || exSeed.bodyWeightKgSnapshots.any { it != null },
+                initialBodyWeightKgSnapshot = exSeed.bodyWeightKgSnapshots.firstOrNull { it != null },
+                initialBandModes = bandModesArr,
+                initialBandLabels = bandLabelsArr
             )
         }
     }
@@ -2193,7 +2348,8 @@ internal fun buildLoadedStandaloneExerciseState(
             initialSetSetup = activeAdvancedSetup.copy(sets = activeAdvancedSetup.sets.toList()),
             initialSubBouts = SubBoutSnapshotCodec.seedFromSetup(activeAdvancedSetup),
             recorded1RmWeight = recorded1Rm,
-            lastSessionTopWeight = meaningfulLast?.topWeight
+            lastSessionTopWeight = meaningfulLast?.topWeight,
+            initialUsesBodyWeight = exercise.usesBodyWeight
         )
     } else {
         buildTargetOrPrefillExerciseState(
@@ -2211,7 +2367,8 @@ internal fun buildLoadedStandaloneExerciseState(
             hasMeaningfulPriorHistory = meaningfulLast != null,
             defaultEmptyTileCount = 4,
             rawFormat = STANDALONE_EXERCISE_SESSION_FORMAT,
-            routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() }
+            routineTitle = routineFilter?.title?.takeIf { it.isNotBlank() },
+            usesBodyWeight = exercise.usesBodyWeight
         )
     }
     val resolvedPrSlots = DailyRoutineCodec.resolveDefaultTrackedPrSlotsForExercise(
@@ -2307,7 +2464,15 @@ private fun buildRestoredExerciseSections(
             initialWarmupFlags = sec.warmupFlags,
             initialFailedFlags = sec.failedFlags,
             initialSetSetup = sec.setSetupJson?.let { com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetupJsonString(it) },
-            initialSubBouts = SubBoutSnapshotCodec.decode(sec.subBoutsJson)
+            initialSubBouts = SubBoutSnapshotCodec.decode(sec.subBoutsJson),
+            initialUsesBodyWeight = sec.usesBodyWeight || exObj?.usesBodyWeight == true,
+            initialBodyWeightKgSnapshot = sec.bodyWeightKgSnapshot,
+            initialIsBodyWeightOverridden = sec.isBodyWeightOverridden,
+            initialBandModes = sec.bandModes.map {
+                com.fractanomics.crosstraining.data.model.BandModifierMode.fromToken(it)
+                    ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+            },
+            initialBandLabels = sec.bandLabels.map { it.ifBlank { null } }
         )
     }
 }
@@ -2362,7 +2527,12 @@ internal fun LoadedAvailableBlockState.toOptionCacheSnapshot(): ActiveSwappedOpt
                 warmupFlags = sec.warmupFlags.toList(),
                 failedFlags = sec.failedFlags.toList(),
                 setSetupJson = sec.setSetup?.let { com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetupJsonString(it) },
-                subBoutsJson = SubBoutSnapshotCodec.encode(sec.subBoutsBySetIndex)
+                subBoutsJson = SubBoutSnapshotCodec.encode(sec.subBoutsBySetIndex),
+                usesBodyWeight = sec.usesBodyWeight,
+                bodyWeightKgSnapshot = sec.bodyWeightKgSnapshot,
+                isBodyWeightOverridden = sec.isBodyWeightOverridden,
+                bandModes = sec.bandModes.map { it.name },
+                bandLabels = sec.bandLabels.map { it.orEmpty() }
             )
         }
     )
@@ -3456,6 +3626,17 @@ private fun SessionExerciseSetTilesSection(
     onShowUndoSnackbar: (message: String, onUndo: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val fontScale = LocalConfiguration.current.fontScale
+    val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
+    val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
+    var showBwOverrideDialog by remember { mutableStateOf(false) }
+    var activeBandSetIdx by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(exState, exState.usesBodyWeight, blockState.isEditMode) {
+        if (exState.usesBodyWeight && !blockState.isEditMode && exState.bodyWeightKgSnapshot == null) {
+            exState.bodyWeightKgSnapshot = resolveBwKg(java.time.LocalDate.now())
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -3482,6 +3663,15 @@ private fun SessionExerciseSetTilesSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        if (exState.usesBodyWeight && exState.activeMetric == ExerciseTargetMetric.REPS) {
+            com.fractanomics.crosstraining.ui.components.BodyweightBlockBanner(
+                bodyWeightKgSnapshot = exState.bodyWeightKgSnapshot,
+                weightUnit = weightUnit,
+                isOverridden = exState.isBodyWeightOverridden,
+                onClick = { showBwOverrideDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3505,7 +3695,8 @@ private fun SessionExerciseSetTilesSection(
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val spacing = 8.dp
             val columns = if (exState.activeMetric == ExerciseTargetMetric.REPS) {
-                resolveRepsWeightSetColumns(maxWidth.value.toInt(), fontScale)
+                val baseCols = resolveRepsWeightSetColumns(maxWidth.value.toInt(), fontScale)
+                if (exState.usesBodyWeight && fontScale >= 1.2f) baseCols.coerceAtMost(2) else baseCols
             } else {
                 resolveMetricOnlySetColumns(maxWidth.value.toInt(), fontScale)
             }
@@ -3538,6 +3729,11 @@ private fun SessionExerciseSetTilesSection(
                                     }
                                 }
                             },
+                            usesBodyWeight = exState.usesBodyWeight,
+                            bodyWeightKgSnapshot = exState.bodyWeightKgSnapshot,
+                            bandMode = exState.bandModes.getOrElse(idx) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
+                            bandLabel = exState.bandLabels.getOrNull(idx),
+                            onBandClick = { activeBandSetIdx = idx },
                             modifier = Modifier.width(tileWidth)
                         )
                     } else {
@@ -3572,6 +3768,42 @@ private fun SessionExerciseSetTilesSection(
             Spacer(Modifier.width(4.dp))
             Text("Add Set", style = MaterialTheme.typography.labelLarge)
         }
+    }
+
+    if (showBwOverrideDialog) {
+        com.fractanomics.crosstraining.ui.components.BodyweightOverrideDialog(
+            currentBodyWeightKg = exState.bodyWeightKgSnapshot,
+            weightUnit = weightUnit,
+            isOverridden = exState.isBodyWeightOverridden,
+            onDismiss = { showBwOverrideDialog = false },
+            onResetToLatest = {
+                blockState.resetBodyWeightToLatest(exState, resolveBwKg(java.time.LocalDate.now()))
+                showBwOverrideDialog = false
+            },
+            onConfirm = { newBwKg, alsoSave ->
+                blockState.overrideBodyWeight(exState, newBwKg)
+                if (alsoSave) saveTodayWeighIn?.invoke(newBwKg)
+                showBwOverrideDialog = false
+            }
+        )
+    }
+
+    val bandIdx = activeBandSetIdx
+    if (bandIdx != null) {
+        com.fractanomics.crosstraining.ui.components.BandModifierBottomSheet(
+            initialMode = exState.bandModes.getOrNull(bandIdx),
+            initialLabel = exState.bandLabels.getOrNull(bandIdx),
+            showApplyToRemaining = bandIdx < exState.weights.lastIndex,
+            onDismiss = { activeBandSetIdx = null },
+            onApplyToSet = { mode, label ->
+                blockState.updateSetBand(exState, bandIdx, mode, label)
+                activeBandSetIdx = null
+            },
+            onApplyToRemaining = { mode, label ->
+                blockState.applyBandToRemainingSets(exState, bandIdx, mode, label)
+                activeBandSetIdx = null
+            }
+        )
     }
 }
 
@@ -3739,19 +3971,42 @@ internal fun RepsWeightSetTile(
     onRepsChange: (String) -> Unit,
     onWeightChange: (String) -> Unit,
     onRemove: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    usesBodyWeight: Boolean = false,
+    bodyWeightKgSnapshot: Double? = null,
+    bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode = com.fractanomics.crosstraining.data.model.BandModifierMode.NONE,
+    bandLabel: String? = null,
+    onBandClick: (() -> Unit)? = null
 ) {
     val hasReps = (repsValue.toIntOrNull() ?: 0) > 0
-    val hasWeight = AvailableBlockCodec.normalizedPositiveWeight(weightValue) != null
-    val isPopulated = hasReps || hasWeight
+    val addedVal = AvailableBlockCodec.normalizedPositiveWeight(weightValue)
+    val hasWeight = addedVal != null
+    val hasBand = bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+    val isPopulated = hasReps || hasWeight || (usesBodyWeight && hasBand)
+    val effectiveLoad = if (usesBodyWeight && bodyWeightKgSnapshot != null) {
+        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+            .computeEffectiveLoad(bodyWeightKgSnapshot, addedVal, weightUnit)
+    } else {
+        null
+    }
     val tileSemantic = buildString {
         append(setLabel)
         append(if (hasReps) ", $repsValue reps" else ", empty reps")
-        append(if (hasWeight) ", $weightValue $weightUnit" else ", no weight")
+        if (usesBodyWeight) {
+            if (hasWeight) append(", plus $weightValue $weightUnit") else append(", pure body weight")
+            if (effectiveLoad != null) {
+                append(", total ${com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatDecimalTrimmed(effectiveLoad)} $weightUnit")
+            }
+            if (hasBand) {
+                append(", ${bandMode.label} band ${bandLabel.orEmpty()}".trimEnd())
+            }
+        } else {
+            append(if (hasWeight) ", $weightValue $weightUnit" else ", no weight")
+        }
     }
     Surface(
         modifier = modifier
-            .heightIn(min = 98.dp)
+            .heightIn(min = if (usesBodyWeight) 148.dp else 98.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = tileSemantic
             },
@@ -3807,12 +4062,36 @@ internal fun RepsWeightSetTile(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 CompactTileInputRow(
                     value = weightValue,
-                    unit = weightUnit,
+                    unit = if (usesBodyWeight) "+$weightUnit" else weightUnit,
                     keyboardType = KeyboardType.Decimal,
                     onValueChange = { raw ->
-                        onWeightChange(raw.filter { it.isDigit() || it == '.' || it == ',' }.take(8))
+                        onWeightChange(
+                            com.fractanomics.crosstraining.ui.components
+                                .sanitizeNonNegativeDecimalInput(raw)
+                                .take(8)
+                        )
                     }
                 )
+                if (usesBodyWeight) {
+                    if (effectiveLoad != null) {
+                        val effStr = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                            .formatDecimalTrimmed(effectiveLoad)
+                        Text(
+                            text = "= $effStr $weightUnit",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    if (onBandClick != null) {
+                        com.fractanomics.crosstraining.ui.components.BandModifierChip(
+                            bandMode = bandMode,
+                            bandLabel = bandLabel,
+                            onClick = onBandClick,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }

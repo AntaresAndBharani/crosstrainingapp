@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -213,6 +214,17 @@ internal fun StructuredSetSetupLogSection(
     modifier: Modifier = Modifier
 ) {
     var microTimer by remember(exState) { mutableStateOf(MicroTimerState()) }
+    val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
+    val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
+    var showBwOverrideDialog by remember { mutableStateOf(false) }
+    var activeBandSetIdx by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(exState, exState.usesBodyWeight, blockState.isEditMode) {
+        if (exState.usesBodyWeight && !blockState.isEditMode && exState.bodyWeightKgSnapshot == null) {
+            exState.bodyWeightKgSnapshot = resolveBwKg(java.time.LocalDate.now())
+        }
+    }
+
     val loggedWeights: List<Double?> = setup.sets.indices.map { idx ->
         AvailableBlockCodec.normalizedPositiveWeight(exState.weights.getOrNull(idx).orEmpty())
     }
@@ -221,6 +233,15 @@ internal fun StructuredSetSetupLogSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (exState.usesBodyWeight) {
+            com.fractanomics.crosstraining.ui.components.BodyweightBlockBanner(
+                bodyWeightKgSnapshot = exState.bodyWeightKgSnapshot,
+                weightUnit = weightUnit,
+                isOverridden = exState.isBodyWeightOverridden,
+                onClick = { showBwOverrideDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         // Decoupled Ephemeral Micro-Timer leaf (independent of global TimerEngine)
         EphemeralMicroTimer(
             state = microTimer,
@@ -366,10 +387,14 @@ internal fun StructuredSetSetupLogSection(
                                 value = exState.weights.getOrNull(idx).orEmpty(),
                                 onValueChange = { v ->
                                     exState.ensureIndex(idx)
-                                    exState.weights[idx] = v
+                                    exState.weights[idx] = if (exState.usesBodyWeight) {
+                                        com.fractanomics.crosstraining.ui.components.sanitizeNonNegativeDecimalInput(v)
+                                    } else {
+                                        v
+                                    }
                                     blockState.mutationCount += 1
                                 },
-                                label = { Text(weightUnit) },
+                                label = { Text(if (exState.usesBodyWeight) "+$weightUnit" else weightUnit) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
@@ -604,10 +629,76 @@ internal fun StructuredSetSetupLogSection(
                                 }
                             }
                         }
+                        // Bodyweight effective load caption & qualitative band chip
+                        if (exState.usesBodyWeight) {
+                            val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                .computeEffectiveLoad(
+                                    exState.bodyWeightKgSnapshot,
+                                    AvailableBlockCodec.normalizedPositiveWeight(exState.weights.getOrNull(idx).orEmpty()),
+                                    weightUnit
+                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (eff != null) {
+                                    Text(
+                                        text = "= ${com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatDecimalTrimmed(eff)} $weightUnit",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                com.fractanomics.crosstraining.ui.components.BandModifierChip(
+                                    bandMode = exState.bandModes.getOrNull(idx),
+                                    bandLabel = exState.bandLabels.getOrNull(idx),
+                                    onClick = { activeBandSetIdx = idx }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showBwOverrideDialog) {
+        com.fractanomics.crosstraining.ui.components.BodyweightOverrideDialog(
+            currentBodyWeightKg = exState.bodyWeightKgSnapshot,
+            weightUnit = weightUnit,
+            isOverridden = exState.isBodyWeightOverridden,
+            onDismiss = { showBwOverrideDialog = false },
+            onResetToLatest = {
+                blockState.resetBodyWeightToLatest(exState, resolveBwKg(java.time.LocalDate.now()))
+                showBwOverrideDialog = false
+            },
+            onConfirm = { newBwKg, alsoSave ->
+                blockState.overrideBodyWeight(exState, newBwKg)
+                if (alsoSave) saveTodayWeighIn?.invoke(newBwKg)
+                showBwOverrideDialog = false
+            }
+        )
+    }
+
+    val bandIdx = activeBandSetIdx
+    if (bandIdx != null) {
+        com.fractanomics.crosstraining.ui.components.BandModifierBottomSheet(
+            initialMode = exState.bandModes.getOrNull(bandIdx),
+            initialLabel = exState.bandLabels.getOrNull(bandIdx),
+            showApplyToRemaining = bandIdx < setup.sets.lastIndex,
+            onDismiss = { activeBandSetIdx = null },
+            onApplyToSet = { mode, label ->
+                blockState.updateSetBand(exState, bandIdx, mode, label)
+                activeBandSetIdx = null
+            },
+            onApplyToRemaining = { mode, label ->
+                blockState.applyBandToRemainingSets(exState, bandIdx, mode, label)
+                activeBandSetIdx = null
+            }
+        )
     }
 }
 

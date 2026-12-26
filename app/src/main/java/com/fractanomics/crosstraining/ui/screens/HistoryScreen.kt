@@ -98,6 +98,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Compact daily summary of deduplicated isometric logs rendered in [HistoryScreen]. */
 internal data class DailyIsometricSummary(
@@ -679,15 +680,26 @@ private fun CompactSessionCard(
                             val blockEx = bws.block.mainExerciseId?.let { exercisesById[it] }
                             val title = bws.block.name.ifBlank { blockEx?.name ?: bws.block.mainExerciseId?.let { exerciseNames[it] } ?: "Block" }
                             val blockUnit = blockEx?.unit?.ifBlank { weightUnit } ?: weightUnit
+                            val hasBwSnap = bws.sets.any { it.bodyWeightKgSnapshot != null }
+                            val effectiveUnit = if (hasBwSnap) weightUnit else blockUnit
                             val workingWeights = bws.sets
-                                .filter { !it.isWarmup && !it.isFailed }
-                                .mapNotNull { it.weight?.takeIf { w -> w > 0.0 } }
-                            val isWeightedBlock = RelativeStrengthAnalytics.isWeightedUnit(blockUnit) && workingWeights.isNotEmpty()
+                                .filter { !it.isWarmup && !it.isFailed && it.bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST }
+                                .mapNotNull { st ->
+                                    val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                        .computeEffectiveLoad(st, effectiveUnit)?.toDouble()
+                                    (eff ?: st.weight)?.takeIf { w -> w > 0.0 }
+                                }
+                            val isWeightedBlock = (RelativeStrengthAnalytics.isWeightedUnit(effectiveUnit) || hasBwSnap) && workingWeights.isNotEmpty()
                             val weightStr = if (isWeightedBlock) {
                                 val topW = workingWeights.max()
-                                val topPct = RelativeStrengthAnalytics.calculatePercentBw(topW, blockUnit, resolvedBw)
-                                val pctText = RelativeStrengthAnalytics.formatPercentBw(topPct, resolvedBw.isEstimated)
-                                " (${topW.trimmed()} $blockUnit · $pctText)"
+                                val bwSnap = bws.sets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
+                                val topPct = if (bwSnap != null) {
+                                    RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(topW, bwSnap, effectiveUnit)
+                                } else {
+                                    RelativeStrengthAnalytics.calculatePercentBw(topW, effectiveUnit, resolvedBw)
+                                }
+                                val pctText = RelativeStrengthAnalytics.formatPercentBw(topPct, bwSnap == null && resolvedBw.isEstimated)
+                                " (${topW.trimmed()} $effectiveUnit · $pctText)"
                             } else {
                                 val maxWeight = bws.sets.mapNotNull { it.weight ?: it.metricValue }.maxOrNull()
                                 if (maxWeight != null && maxWeight > 0.0) " (${maxWeight.trimmed()}kg)" else ""
@@ -937,9 +949,19 @@ private fun HistoryBlockCard(
     val blockEx = b.mainExerciseId?.let { exercisesById[it] }
     val title = b.name.ifBlank { blockEx?.name ?: b.mainExerciseId?.let { exerciseNames[it] } ?: "Block ${idx + 1}" }
     val blockUnit = blockEx?.unit?.ifBlank { weightUnit } ?: weightUnit
-    val workingWeightedSets = remember(bws.sets, blockUnit) {
-        if (RelativeStrengthAnalytics.isWeightedUnit(blockUnit)) {
-            bws.sets.filter { !it.isWarmup && !it.isFailed && (it.weight ?: 0.0) > 0.0 }
+    val hasBwSnap = bws.sets.any { it.bodyWeightKgSnapshot != null }
+    val effectiveUnit = if (hasBwSnap) weightUnit else blockUnit
+    val workingWeightedSets = remember(bws.sets, effectiveUnit, hasBwSnap) {
+        if (RelativeStrengthAnalytics.isWeightedUnit(effectiveUnit) || hasBwSnap) {
+            bws.sets.filter { st ->
+                if (st.isWarmup || st.isFailed || st.bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST) {
+                    false
+                } else {
+                    val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                        .computeEffectiveLoad(st, effectiveUnit)?.toDouble()
+                    (eff ?: st.weight ?: 0.0) > 0.0
+                }
+            }
         } else {
             emptyList()
         }
@@ -975,7 +997,7 @@ private fun HistoryBlockCard(
             Text(b.description, style = MaterialTheme.typography.bodySmall)
         }
 
-        // Sets Grid (raw set tokens without per-set % BW clutter)
+        // Sets Grid (BW + band readouts with non-color ↓/↑ markers; untouched legacy unchanged)
         if (bws.sets.isNotEmpty()) {
             val isDark = isAppDarkTheme()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -998,24 +1020,32 @@ private fun HistoryBlockCard(
                         else -> ""
                     }
                     val isWarmupOrFeeder = st.isWarmup || meta?.role?.isWarmupOrFeeder == true
+                    val isAssisted = st.bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST
+                    val isResisted = st.bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.RESIST
+                    val readout = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                        .formatHistorySetReadout(st, weightUnit, b.notes, blockEx)
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = when {
                             st.isFailed -> MaterialTheme.colorScheme.errorContainer
                             isWarmupOrFeeder -> if (isDark) OchreContainerDark else OchreContainerLight
+                            isAssisted -> MaterialTheme.colorScheme.tertiaryContainer
+                            isResisted -> MaterialTheme.colorScheme.primaryContainer
                             meta?.isSubBout == true -> MaterialTheme.colorScheme.secondaryContainer
                             else -> MaterialTheme.colorScheme.surface
                         },
                         modifier = Modifier.padding(vertical = 2.dp)
                     ) {
                         Text(
-                            "#${setLabelNum}${subSuffix}${roleTag}: ${formatBlockSetToken(st, b.notes, blockEx)}${effortTag}",
+                            "#${setLabelNum}${subSuffix}${roleTag}: $readout$effortTag",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             color = when {
                                 st.isFailed -> MaterialTheme.colorScheme.onErrorContainer
                                 isWarmupOrFeeder -> if (isDark) OchreOnContainerDark else OchreOnContainerLight
+                                isAssisted -> MaterialTheme.colorScheme.onTertiaryContainer
+                                isResisted -> MaterialTheme.colorScheme.onPrimaryContainer
                                 meta?.isSubBout == true -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
@@ -1026,22 +1056,44 @@ private fun HistoryBlockCard(
         }
 
         if (workingWeightedSets.isNotEmpty()) {
-            val weights = workingWeightedSets.mapNotNull { it.weight }
+            val weights = workingWeightedSets.map { st ->
+                com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                    .computeEffectiveLoad(st, effectiveUnit)?.toDouble() ?: (st.weight ?: 0.0)
+            }
             val topWeight = weights.max()
             val avgWeight = weights.average()
-            val totalVol = workingWeightedSets.sumOf { (it.weight ?: 0.0) * it.reps.coerceAtLeast(1) }
-            val topPct = RelativeStrengthAnalytics.calculatePercentBw(topWeight, blockUnit, resolvedBw)
-            val avgPct = RelativeStrengthAnalytics.calculatePercentBw(avgWeight, blockUnit, resolvedBw)
-            val volPct = RelativeStrengthAnalytics.calculatePercentBw(totalVol, blockUnit, resolvedBw)
+            val totalVol = workingWeightedSets.zip(weights).sumOf { (st, w) -> w * st.reps.coerceAtLeast(1) }
+            val bwSnap = workingWeightedSets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
+            val topPct = if (bwSnap != null) {
+                RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(topWeight, bwSnap, effectiveUnit)
+            } else {
+                RelativeStrengthAnalytics.calculatePercentBw(topWeight, effectiveUnit, resolvedBw)
+            }
+            val avgPct = if (bwSnap != null) {
+                RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(avgWeight, bwSnap, effectiveUnit)
+            } else {
+                RelativeStrengthAnalytics.calculatePercentBw(avgWeight, effectiveUnit, resolvedBw)
+            }
+            val volPct = if (bwSnap != null) {
+                RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(totalVol, bwSnap, effectiveUnit)
+            } else {
+                RelativeStrengthAnalytics.calculatePercentBw(totalVol, effectiveUnit, resolvedBw)
+            }
+            val estFlag = bwSnap == null && resolvedBw.isEstimated
             val summaryText = listOf(
-                "Top ${topWeight.trimmed()} $blockUnit (${RelativeStrengthAnalytics.formatPercentBw(topPct, resolvedBw.isEstimated)})",
-                "Avg ${avgWeight.trimmed()} $blockUnit (${RelativeStrengthAnalytics.formatPercentBw(avgPct, resolvedBw.isEstimated)})",
-                "Vol ${totalVol.trimmed()} $blockUnit (${RelativeStrengthAnalytics.formatPercentBw(volPct, resolvedBw.isEstimated)})"
+                "Top ${topWeight.trimmed()} $effectiveUnit (${RelativeStrengthAnalytics.formatPercentBw(topPct, estFlag)})",
+                "Avg ${avgWeight.trimmed()} $effectiveUnit (${RelativeStrengthAnalytics.formatPercentBw(avgPct, estFlag)})",
+                "Vol ${totalVol.trimmed()} $effectiveUnit (${RelativeStrengthAnalytics.formatPercentBw(volPct, estFlag)})"
             ).joinToString(" · ")
+            fun talkBackPct(pct: Double?): String = when {
+                pct == null || !pct.isFinite() -> "no body weight recorded"
+                bwSnap != null -> "${String.format(Locale.US, "%.1f", pct).removeSuffix(".0")} percent body weight"
+                else -> RelativeStrengthAnalytics.formatTalkBackPercentBw(pct, resolvedBw)
+            }
             val summaryTalkBack = listOf(
-                "Top ${topWeight.trimmed()} $blockUnit, ${RelativeStrengthAnalytics.formatTalkBackPercentBw(topPct, resolvedBw)}",
-                "average ${avgWeight.trimmed()} $blockUnit, ${RelativeStrengthAnalytics.formatTalkBackPercentBw(avgPct, resolvedBw)}",
-                "volume ${totalVol.trimmed()} $blockUnit, ${RelativeStrengthAnalytics.formatTalkBackPercentBw(volPct, resolvedBw)}"
+                "Top ${topWeight.trimmed()} $effectiveUnit, ${talkBackPct(topPct)}",
+                "average ${avgWeight.trimmed()} $effectiveUnit, ${talkBackPct(avgPct)}",
+                "volume ${totalVol.trimmed()} $effectiveUnit, ${talkBackPct(volPct)}"
             ).joinToString("; ")
             Text(
                 text = summaryText,

@@ -101,7 +101,10 @@ data class HydratedBlockExerciseSeed(
     val groupIndices: List<Int?> = emptyList(),
     val loggedMetric: ExerciseTargetMetric? = null,
     val rawNotes: String = "",
-    val hasNoLoggedSets: Boolean = false
+    val hasNoLoggedSets: Boolean = false,
+    val bodyWeightKgSnapshots: List<Double?> = emptyList(),
+    val bandModes: List<com.fractanomics.crosstraining.data.model.BandModifierMode?> = emptyList(),
+    val bandLabels: List<String?> = emptyList()
 )
 
 data class HydratedAvailableBlockSeed(
@@ -933,7 +936,10 @@ object AvailableBlockCodec {
                         groupIndices = groupIndices,
                         loggedMetric = resolvedMetric,
                         rawNotes = blk.notes,
-                        hasNoLoggedSets = orderedSets.isEmpty()
+                        hasNoLoggedSets = orderedSets.isEmpty(),
+                        bodyWeightKgSnapshots = orderedSets.map { it.bodyWeightKgSnapshot },
+                        bandModes = orderedSets.map { it.bandMode },
+                        bandLabels = orderedSets.map { it.bandLabel }
                     )
                 }
             }

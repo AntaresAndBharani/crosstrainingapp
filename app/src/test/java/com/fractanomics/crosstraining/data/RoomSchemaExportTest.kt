@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion14() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion15() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 14", Regex("""version\s*=\s*14""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 15", Regex("""version\s*=\s*15""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -244,5 +244,23 @@ class RoomSchemaExportTest {
         assertTrue("Schema 14.json must contain index_cycle_schedule_entries_cycleId", content14.contains("\"name\": \"index_cycle_schedule_entries_cycleId\""))
         assertTrue("Schema 14.json must contain index_cycle_schedule_entries_routineId", content14.contains("\"name\": \"index_cycle_schedule_entries_routineId\""))
         assertTrue("Schema 14.json must contain index_cycle_schedule_entries_cycleId_dayOfWeek", content14.contains("\"name\": \"index_cycle_schedule_entries_cycleId_dayOfWeek\""))
+
+        // Now verify 15.json
+        val candidatePaths15 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/15.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/15.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/15.json")
+        )
+        val schemaFile15 = candidatePaths15.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 15.json must exist in schemas directory", schemaFile15)
+
+        val content15 = schemaFile15!!.readText()
+        assertTrue("Schema 15.json must have formatVersion 1", content15.contains("\"formatVersion\": 1"))
+        assertTrue("Schema 15.json must specify database version 15", content15.contains("\"version\": 15"))
+        assertTrue("Schema 15.json must contain identityHash", content15.contains("\"identityHash\":"))
+        assertTrue("Schema 15.json must contain usesBodyWeight in exercises", content15.contains("\"columnName\": \"usesBodyWeight\""))
+        assertTrue("Schema 15.json must contain bodyWeightKgSnapshot in block_sets", content15.contains("\"columnName\": \"bodyWeightKgSnapshot\""))
+        assertTrue("Schema 15.json must contain bandMode in block_sets", content15.contains("\"columnName\": \"bandMode\""))
+        assertTrue("Schema 15.json must contain bandLabel in block_sets", content15.contains("\"columnName\": \"bandLabel\""))
     }
 }

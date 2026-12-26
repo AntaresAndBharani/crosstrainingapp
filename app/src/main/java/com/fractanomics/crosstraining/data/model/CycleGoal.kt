@@ -207,7 +207,8 @@ data class CycleGoal(
 
         fun extractBestWorkingSetMetricValue(
             workingSets: List<BlockSet>,
-            goalMetric: MetricType
+            goalMetric: MetricType,
+            weightUnit: String = "kg"
         ): Double? {
             return when (goalMetric) {
                 MetricType.CALORIES -> workingSets
@@ -217,6 +218,16 @@ data class CycleGoal(
                     .mapNotNull { set ->
                         set.metricValue?.takeIf { it > 0.0 }
                             ?: set.reps.toDouble().takeIf { it > 0.0 }
+                    }
+                    .maxOrNull()
+                // Bodyweight effective load (BW snapshot + added) and ASSIST exclusion only apply to
+                // load-based goals; DISTANCE / TIME goals keep their raw metric value.
+                MetricType.WEIGHT -> workingSets
+                    .filter { it.bandMode != BandModifierMode.ASSIST }
+                    .mapNotNull { set ->
+                        val effective = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                            .computeEffectiveLoad(set, weightUnit)?.toDouble()
+                        (effective ?: set.weight ?: set.metricValue)?.takeIf { v -> v > 0.0 }
                     }
                     .maxOrNull()
                 else -> workingSets

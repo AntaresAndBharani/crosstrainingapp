@@ -431,6 +431,13 @@ class AppViewModel(
         data.repositoryFlow.flatMapLatest { it.allSessions }.stateInDefault(emptyList())
     val repMaxes: StateFlow<List<RepMax>> =
         data.repositoryFlow.flatMapLatest { it.allRepMaxes }.stateInDefault(emptyList())
+    /**
+     * Kept on [stateInDefault] like sibling flows so headless unit tests using `DataModeManager(null)`
+     * do not crash eagerly on init. Logging screens (`SessionEditorBody` / `SessionEditorScreen`)
+     * collect this flow with `collectAsStateWithLifecycle()`, which starts the upstream subscription but
+     * does not guarantee Room has emitted yet: on a cold start the first composition still observes the
+     * `emptyList()` seed, so callers of [resolveBodyWeightKgForDate] may transiently resolve `0.0`.
+     */
     val weightEntries: StateFlow<List<com.fractanomics.crosstraining.data.model.WeightEntry>> =
         data.repositoryFlow.flatMapLatest { it.weightEntries }.stateInDefault(emptyList())
     val dailyLogs: StateFlow<List<DailyLog>> =
@@ -471,6 +478,15 @@ class AppViewModel(
     fun setWeightUnit(unit: String) {
         data.setWeightUnit(unit)
     }
+
+    /**
+     * Resolves the latest non-deleted body weight in kg with `date <= sessionDate` (unbounded lookback).
+     * Returns `0.0` silently when no prior weigh-in exists.
+     */
+    fun resolveBodyWeightKgForDate(date: LocalDate): Double =
+        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+            .resolveBodyWeightKgForDate(date, weightEntries.value)
+            .toDouble()
 
     fun saveWeightEntry(
         weightKg: Double,
@@ -1545,7 +1561,10 @@ class AppViewModel(
                         metricValue = sd.metricValue,
                         isWarmup = sd.isWarmup,
                         isFailed = sd.isFailed,
-                        notes = sd.notes
+                        notes = sd.notes,
+                        bodyWeightKgSnapshot = sd.bodyWeightKgSnapshot,
+                        bandMode = sd.bandMode,
+                        bandLabel = sd.bandLabel
                     )
                 },
                 newRepMax = legacyRepMax,

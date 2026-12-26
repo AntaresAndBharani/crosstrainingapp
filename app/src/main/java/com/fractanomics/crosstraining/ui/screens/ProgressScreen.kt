@@ -182,7 +182,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import com.fractanomics.crosstraining.ui.evaluateBodyweightPerformance
+import com.fractanomics.crosstraining.ui.theme.ChartBronzePrimary
+import com.fractanomics.crosstraining.ui.theme.ChartSageTertiary
+import com.fractanomics.crosstraining.ui.theme.ChartTitaniumSecondary
 import androidx.compose.ui.unit.sp
 import com.fractanomics.crosstraining.util.AvailableBlockExercise
 import com.fractanomics.crosstraining.util.ConstituentProgressSummary
@@ -3284,7 +3291,8 @@ internal fun evaluateCycleGoalProgress(
     goal: CycleGoal,
     currentCycle: Cycle,
     repMaxes: List<RepMax>,
-    sessions: List<SessionWithBlocks>
+    sessions: List<SessionWithBlocks>,
+    weightUnit: String = "kg"
 ): EvaluatedCycleGoalProgress {
     val cycleSessions = sessions.filter {
         it.session.date >= currentCycle.startDate &&
@@ -3304,8 +3312,16 @@ internal fun evaluateCycleGoalProgress(
 
             val firstLoggedEntryInCycle = cycleSessions.flatMap { swb ->
                 swb.blocks.filter { it.block.mainExerciseId == goal.exerciseId }.flatMap { b ->
-                    b.sets.filter { !it.isWarmup && !it.isFailed && it.reps == goal.targetReps }
-                        .mapNotNull { (it.weight ?: it.metricValue)?.let { v -> swb.session.date to v } }
+                    b.sets.filter {
+                        !it.isWarmup &&
+                            !it.isFailed &&
+                            it.bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST &&
+                            it.reps == goal.targetReps
+                    }.mapNotNull { st ->
+                        val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                            .computeEffectiveLoad(st, weightUnit)?.toDouble()
+                        (eff ?: st.weight ?: st.metricValue)?.takeIf { it > 0.0 }?.let { v -> swb.session.date to v }
+                    }
                 }
             }.firstOrNull()
 
@@ -3329,8 +3345,16 @@ internal fun evaluateCycleGoalProgress(
             val bestRm = cycleRms.maxWithOrNull(compareBy<RepMax> { it.weight }.thenBy { it.date })
             val bestBlockEntry = cycleSessions.flatMap { swb ->
                 swb.blocks.filter { it.block.mainExerciseId == goal.exerciseId }.flatMap { b ->
-                    b.sets.filter { !it.isWarmup && !it.isFailed && it.reps == goal.targetReps }
-                        .mapNotNull { (it.weight ?: it.metricValue)?.let { v -> swb.session.date to v } }
+                    b.sets.filter {
+                        !it.isWarmup &&
+                            !it.isFailed &&
+                            it.bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST &&
+                            it.reps == goal.targetReps
+                    }.mapNotNull { st ->
+                        val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                            .computeEffectiveLoad(st, weightUnit)?.toDouble()
+                        (eff ?: st.weight ?: st.metricValue)?.takeIf { it > 0.0 }?.let { v -> swb.session.date to v }
+                    }
                 }
             }.maxWithOrNull(compareBy<Pair<LocalDate, Double>> { it.second }.thenBy { it.first })
 
@@ -3473,7 +3497,7 @@ private fun CycleGoalsProgress(
             val exercise = exercises.firstOrNull { it.id == goal.exerciseId }
             val exName = exercise?.name ?: "Basic Movement"
             val unit = if (goal.goalMetric == MetricType.WEIGHT) (exercise?.unit ?: "kg") else goal.unitLabel
-            val eval = evaluateCycleGoalProgress(goal, currentCycle, repMaxes, sessions)
+            val eval = evaluateCycleGoalProgress(goal, currentCycle, repMaxes, sessions, weightUnit = weightUnit)
             val baselineStartWeight = eval.baselineStartWeight
             val currentBest = eval.currentBest
             val remainingGap = eval.remainingGap
@@ -3748,6 +3772,18 @@ private fun ExerciseProgress(
         if (blockFilter == null) allBlocks
         else allBlocks.filter { it.block.name == blockFilter }
     val days = blocks.byDay()
+
+    val isBwExercise = current.usesBodyWeight ||
+        blocks.any { bp -> bp.sets.any { it.bodyWeightKgSnapshot != null } }
+    if (isBwExercise) {
+        BodyweightExerciseProgressPanel(
+            exercise = current,
+            blocks = blocks,
+            repMaxes = repMaxes,
+            sessions = sessions,
+            weightUnit = weightUnit
+        )
+    }
 
     KpiRows(blocks, days, current.unit, weightIndex = weightIndex, weightUnit = weightUnit)
     EvolutionCards(
@@ -5677,3 +5713,327 @@ private fun BlockHistoryRow(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BodyweightExerciseProgressPanel(
+    exercise: Exercise,
+    blocks: List<BlockPerformance>,
+    repMaxes: List<RepMax>,
+    sessions: List<SessionWithBlocks>,
+    weightUnit: String
+) {
+    val unitSuffix = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.displayUnitSuffix(weightUnit)
+    var metricMode by rememberSaveable(exercise.id) {
+        mutableStateOf(com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD)
+    }
+    var includeAssisted by rememberSaveable(exercise.id) { mutableStateOf(false) }
+    var usePercentBw by rememberSaveable(exercise.id) { mutableStateOf(false) }
+
+    val projections = remember(blocks, metricMode, includeAssisted, weightUnit) {
+        blocks.map { bp ->
+            bp.evaluateBodyweightPerformance(
+                mode = metricMode,
+                includeAssistedBands = includeAssisted,
+                weightUnit = weightUnit
+            )
+        }
+    }
+    val hasAnySets = projections.any { it.blockPerformance.workingSets.isNotEmpty() }
+    val allSetsAssisted = hasAnySets && projections.all { it.hasOnlyAssistedSets || it.blockPerformance.workingSets.isEmpty() }
+
+    val derivedAddedRms = remember(exercise.id, sessions, weightUnit) {
+        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+            .computeDynamicAddedLoadRepMaxes(exercise.id, sessions, weightUnit)
+    }
+    val totalRmsByReps = remember(repMaxes, exercise.id) {
+        repMaxes
+            .filter { it.exerciseId == exercise.id && it.weight > 0.0 }
+            .groupBy { it.reps }
+            .mapValues { (_, list) -> list.maxWith(compareBy<RepMax> { it.weight }.thenBy { it.date }) }
+            .toSortedMap()
+    }
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Bodyweight Load Tracking",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                val modes = com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.entries
+                modes.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        selected = metricMode == mode,
+                        onClick = {
+                            metricMode = mode
+                            if (mode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.ADDED_LOAD) {
+                                usePercentBw = false
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = includeAssisted,
+                    onClick = { includeAssisted = !includeAssisted },
+                    label = { Text("Include assisted bands") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                if (metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                    FilterChip(
+                        selected = usePercentBw,
+                        onClick = { usePercentBw = !usePercentBw },
+                        label = { Text(if (usePercentBw) "% BW" else "Raw ($unitSuffix)") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+
+            when {
+                !hasAnySets -> {
+                    EmptyState("No bodyweight sets logged yet for ${exercise.name}.")
+                }
+                allSetsAssisted && !includeAssisted -> {
+                    EmptyState("No unassisted sets yet. Turn on 'Include assisted bands' to view banded sets.")
+                }
+                else -> {
+                    val chartRows = remember(projections, metricMode, usePercentBw, weightUnit) {
+                        projections.mapNotNull { proj ->
+                            val topRaw = proj.top
+                            val assistedRaw = proj.assistedBaselineValues.maxOrNull()
+                            if (topRaw == null && assistedRaw == null) return@mapNotNull null
+                            val primaryVal = if (usePercentBw && metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                                RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(
+                                    totalLoadDisplay = topRaw,
+                                    bodyWeightKgSnapshot = proj.bodyWeightKgSnapshot,
+                                    weightUnit = weightUnit
+                                )?.toFloat()
+                            } else {
+                                topRaw?.toFloat()
+                            }
+                            val assistedVal = if (usePercentBw && metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                                assistedRaw?.let {
+                                    RelativeStrengthAnalytics.calculateBodyweightExercisePercentBw(
+                                        totalLoadDisplay = it,
+                                        bodyWeightKgSnapshot = proj.bodyWeightKgSnapshot,
+                                        weightUnit = weightUnit
+                                    )?.toFloat()
+                                }
+                            } else {
+                                assistedRaw?.toFloat()
+                            }
+                            Triple(proj, primaryVal, assistedVal)
+                        }
+                    }
+
+                    val primaryColor = if (metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                        ChartBronzePrimary
+                    } else {
+                        ChartTitaniumSecondary
+                    }
+                    val chartSuffix = if (usePercentBw && metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                        "%"
+                    } else {
+                        " $unitSuffix"
+                    }
+
+                    val seriesList = buildList {
+                        add(
+                            ChartSeries(
+                                name = if (metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                                    "Total Load"
+                                } else {
+                                    "Added Load"
+                                },
+                                points = chartRows.map { (proj, prim, _) ->
+                                    ChartPoint(proj.blockPerformance.date.formatShort(), prim)
+                                },
+                                color = primaryColor
+                            )
+                        )
+                        if (includeAssisted && chartRows.any { it.third != null }) {
+                            add(
+                                ChartSeries(
+                                    name = "Assisted (BW baseline)",
+                                    points = chartRows.map { (proj, _, ast) ->
+                                        ChartPoint(
+                                            proj.blockPerformance.date.formatShort(),
+                                            ast,
+                                            isHollowMarker = ast != null
+                                        )
+                                    },
+                                    color = ChartSageTertiary
+                                )
+                            )
+                        }
+                    }
+
+                    if (chartRows.size >= 4) {
+                        MultiLineChart(
+                            series = seriesList,
+                            valueSuffix = chartSuffix
+                        )
+                    } else {
+                        Text(
+                            text = "Log ${4 - chartRows.size} more session(s) to unlock trend chart.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // Tabular fallback & detail breakdown (including legacy "No BW recorded" & assisted tags)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        chartRows.takeLast(8).reversed().forEach { (proj, prim, ast) ->
+                            val dateText = proj.blockPerformance.date.formatShort()
+                            val valueText = when {
+                                prim != null -> {
+                                    val formatted = prim.toDouble().trimmed()
+                                    if (usePercentBw && metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                                        "$formatted% BW"
+                                    } else {
+                                        "$formatted $unitSuffix"
+                                    }
+                                }
+                                ast != null -> {
+                                    val bandCaption = proj.assistedBandLabels.firstOrNull() ?: "↓ Assist"
+                                    "Assist · $bandCaption (${ast.toDouble().trimmed()}$chartSuffix)"
+                                }
+                                else -> "—"
+                            }
+                            val caption = when {
+                                proj.isLegacyNoBw -> "No BW recorded"
+                                proj.assistedBandLabels.isNotEmpty() && prim != null -> "Includes ${proj.assistedBandLabels.joinToString(", ")}"
+                                else -> null
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dateText,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (caption != null) {
+                                        Text(
+                                            text = caption,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = valueText,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (prim == null && ast != null) ChartSageTertiary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    // Synced RepMax PR cards (Total Load persisted vs Added Load dynamically derived)
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = if (metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                            "Personal Records (Total Effective Load)"
+                        } else {
+                            "Personal Records (Added Load — derived)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (metricMode == com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD) {
+                        if (totalRmsByReps.isEmpty()) {
+                            SubText("No unassisted PRs recorded yet.")
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                totalRmsByReps.values.forEach { rm ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Text(
+                                                text = "${rm.reps}RM · ${rm.weight.trimmed()} $unitSuffix",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = rm.date.formatShort(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (derivedAddedRms.isEmpty()) {
+                            SubText("No unassisted bodyweight sets with snapshot yet.")
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                derivedAddedRms.forEach { rm ->
+                                    val label = if (rm.addedWeightDisplay > 0.0) {
+                                        "+${rm.addedWeightDisplay.trimmed()} $unitSuffix"
+                                    } else {
+                                        "BW (0 $unitSuffix)"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Text(
+                                                text = "${rm.reps}RM · $label",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Total ${rm.totalWeightDisplay.trimmed()} $unitSuffix · ${rm.date.formatShort()}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

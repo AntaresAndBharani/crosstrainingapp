@@ -169,6 +169,9 @@ export const ListExercisesInputSchema = {
     .describe("Optional case-insensitive substring filter on exercise name"),
 };
 
+export const BandModifierModeValues = ["NONE", "ASSIST", "RESIST"] as const;
+export const bandModifierModeSchema = () => z.enum(BandModifierModeValues);
+
 const makeExerciseUpsertItemSchema = () =>
   z.object({
     name: z.string().min(1).max(200).describe("Canonical exercise name, e.g. 'Back Squat' or 'Snatch'"),
@@ -176,6 +179,7 @@ const makeExerciseUpsertItemSchema = () =>
     metricType: metricTypeSchema().optional().describe("Primary metric type (defaults to WEIGHT)"),
     unit: z.string().max(20).optional().describe("Display unit, e.g. 'kg', 'cal', 'm', 'sec', 'reps'"),
     tracksRepMax: z.boolean().optional().describe("Whether this movement tracks 1RM/3RM/5RM personal records"),
+    usesBodyWeight: z.boolean().optional().describe("Whether this movement auto-fills and tracks athlete body weight per set"),
   });
 
 export const UpsertExerciseInputSchema = {
@@ -184,6 +188,7 @@ export const UpsertExerciseInputSchema = {
   metricType: metricTypeSchema().optional().describe("Primary metric type (defaults to WEIGHT)"),
   unit: z.string().max(20).optional().describe("Display unit, e.g. 'kg', 'cal', 'm', 'sec', 'reps'"),
   tracksRepMax: z.boolean().optional().describe("Whether this movement tracks 1RM/3RM/5RM personal records"),
+  usesBodyWeight: z.boolean().optional().describe("Whether this movement auto-fills and tracks athlete body weight per set"),
 };
 
 export const BatchUpsertExercisesInputSchema = {
@@ -280,6 +285,12 @@ const makeSessionSetInputSchema = () =>
     isWarmup: z.boolean().optional().describe("True if this set is a warm-up set"),
     isFailed: z.boolean().optional().describe("True if the lift/attempt failed (missed lift — NOT muscular failure RIR 0)"),
     notes: z.string().max(500).optional().describe("Set-specific notes (e.g. 'RPE 8', 'beltless')"),
+    bodyWeightKgSnapshot: z.number().min(0).max(500).nullable().optional().describe("Captured body weight snapshot in kg (0 if none logged)"),
+    body_weight_kg_snapshot: z.number().min(0).max(500).nullable().optional().describe("Snake_case alias for bodyWeightKgSnapshot"),
+    bandMode: bandModifierModeSchema().nullable().optional().describe("Qualitative resistance-band mode: NONE, ASSIST, or RESIST"),
+    band_mode: bandModifierModeSchema().nullable().optional().describe("Snake_case alias for bandMode"),
+    bandLabel: z.string().max(24).nullable().optional().describe("Qualitative resistance-band label (e.g. 'Light', 'Medium', 'Heavy', max 24 chars)"),
+    band_label: z.string().max(24).nullable().optional().describe("Snake_case alias for bandLabel"),
     set_meta: makeLoggedSetMetadataSchema().nullable().optional().describe("Optional structured bodybuilding/Heavy Duty set metadata (role, rir, beyond failure bf, sub-bout sub/idx, tempo, tags)"),
   });
 
@@ -918,6 +929,12 @@ const makeMultiMetricSetInputSchema = () =>
       .max(500)
       .optional()
       .describe("Optional per-set note"),
+    bodyWeightKgSnapshot: z.number().min(0).max(500).nullable().optional().describe("Captured body weight snapshot in kg (0 if none logged)"),
+    body_weight_kg_snapshot: z.number().min(0).max(500).nullable().optional().describe("Snake_case alias for bodyWeightKgSnapshot"),
+    bandMode: bandModifierModeSchema().nullable().optional().describe("Qualitative resistance-band mode: NONE, ASSIST, or RESIST"),
+    band_mode: bandModifierModeSchema().nullable().optional().describe("Snake_case alias for bandMode"),
+    bandLabel: z.string().max(24).nullable().optional().describe("Qualitative resistance-band label (max 24 chars)"),
+    band_label: z.string().max(24).nullable().optional().describe("Snake_case alias for bandLabel"),
     set_meta: makeLoggedSetMetadataSchema()
       .nullable()
       .optional()
@@ -1230,6 +1247,12 @@ const makeUpdateBlockSetItemSchema = () =>
       .max(500)
       .optional()
       .describe("Optional 1-based round number when skipped rounds omit sets"),
+    bodyWeightKgSnapshot: z.number().min(0).max(500).nullable().optional().describe("Captured body weight snapshot in kg (0 if none logged)"),
+    body_weight_kg_snapshot: z.number().min(0).max(500).nullable().optional().describe("Snake_case alias for bodyWeightKgSnapshot"),
+    bandMode: bandModifierModeSchema().nullable().optional().describe("Qualitative resistance-band mode: NONE, ASSIST, or RESIST"),
+    band_mode: bandModifierModeSchema().nullable().optional().describe("Snake_case alias for bandMode"),
+    bandLabel: z.string().max(24).nullable().optional().describe("Qualitative resistance-band label (max 24 chars)"),
+    band_label: z.string().max(24).nullable().optional().describe("Snake_case alias for bandLabel"),
   });
 
 const makeUpdateBlockExerciseInputSchema = () =>

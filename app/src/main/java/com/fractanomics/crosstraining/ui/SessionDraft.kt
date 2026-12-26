@@ -11,7 +11,10 @@ data class SetDraft(
     val groupIndex: Int? = null,
     val isWarmup: Boolean = false,
     val isFailed: Boolean = false,
-    val notes: String = ""
+    val notes: String = "",
+    val bodyWeightKgSnapshot: Double? = null,
+    val bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode? = null,
+    val bandLabel: String? = null
 )
 
 /** UI-side draft of a tracked movement PR recorded inside a logged block. */

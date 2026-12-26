@@ -70,11 +70,11 @@ object BackupCsv {
         }
 
         sb.append("#exercises\n")
-        sb.append(row(listOf("id", "name", "category", "metricType", "unit", "tracksRepMax", "notes")))
+        sb.append(row(listOf("id", "name", "category", "metricType", "unit", "tracksRepMax", "notes", "usesBodyWeight")))
         data.exercises.forEach {
             sb.append(row(listOf(
                 it.id.toString(), it.name, it.category.name, it.metricType.name, it.unit,
-                b(it.tracksRepMax), it.notes
+                b(it.tracksRepMax), it.notes, b(it.usesBodyWeight)
             )))
         }
 
@@ -124,13 +124,13 @@ object BackupCsv {
         sb.append("#sets\n")
         sb.append(row(listOf(
             "id", "blockId", "position", "groupIndex", "reps", "weight", "metricValue",
-            "isWarmup", "isFailed", "notes"
+            "isWarmup", "isFailed", "notes", "bodyWeightKgSnapshot", "bandMode", "bandLabel"
         )))
         data.sets.forEach {
             sb.append(row(listOf(
                 it.id.toString(), it.blockId.toString(), it.position.toString(), s(it.groupIndex),
                 it.reps.toString(), s(it.weight), s(it.metricValue), b(it.isWarmup), b(it.isFailed),
-                it.notes
+                it.notes, s(it.bodyWeightKgSnapshot), it.bandMode?.name.orEmpty(), it.bandLabel.orEmpty()
             )))
         }
 
@@ -232,7 +232,8 @@ object BackupCsv {
                     metricType = runCatching { MetricType.valueOf(rec.str(3)) }.getOrDefault(MetricType.WEIGHT),
                     unit = rec.str(4),
                     tracksRepMax = rec.str(5) == "1",
-                    notes = rec.str(6)
+                    notes = rec.str(6),
+                    usesBodyWeight = rec.str(7) == "1"
                 )
                 "routines" -> routines += Routine(
                     id = rec.lng(0),
@@ -296,7 +297,12 @@ object BackupCsv {
                     metricValue = rec.dblOrNull(6),
                     isWarmup = rec.str(7) == "1",
                     isFailed = rec.str(8) == "1",
-                    notes = rec.str(9)
+                    notes = rec.str(9),
+                    bodyWeightKgSnapshot = rec.dblOrNull(10)?.takeIf { it.isFinite() && it >= 0.0 },
+                    bandMode = com.fractanomics.crosstraining.data.model.BandModifierMode.fromToken(rec.str(11)),
+                    bandLabel = rec.str(12).ifBlank { null }?.let {
+                        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(it)
+                    }
                 )
                 "repMaxes" -> repMaxes += RepMax(
                     id = rec.lng(0),

@@ -26,7 +26,11 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 /** A single point on a [LineChart]. */
-data class ChartPoint(val label: String, val value: Float? = null)
+data class ChartPoint(
+    val label: String,
+    val value: Float? = null,
+    val isHollowMarker: Boolean = false
+)
 
 /** A named series for [MultiLineChart]. Series are aligned by point index. */
 data class ChartSeries(val name: String, val points: List<ChartPoint>, val color: Color)
@@ -96,6 +100,7 @@ private fun ChartCanvas(
     }
 
     val axisColor = MaterialTheme.colorScheme.outlineVariant
+    val markerBgColor = MaterialTheme.colorScheme.surface
     val labelArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val density = LocalDensity.current.density
 
@@ -104,7 +109,7 @@ private fun ChartCanvas(
             .fillMaxWidth()
             .height(180.dp)
     ) {
-        val leftPad = 52f * density
+        val leftPad = 56f * density
         val rightPad = 12f * density
         val topPad = 14f * density
         val botPad = 26f * density
@@ -142,18 +147,29 @@ private fun ChartCanvas(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f * density, 6f * density))
         )
 
-        // Series lines + dots (gap-aware)
+        // Series lines + dots (gap-aware; hollow markers for qualitative assisted overlays)
         visible.forEach { s ->
             var lastPoint: Offset? = null
             s.points.forEachIndexed { i, p ->
                 val v = p.value
                 if (v != null) {
                     val currentOffset = Offset(xAt(i), yAt(v))
-                    if (lastPoint != null) {
+                    if (lastPoint != null && !p.isHollowMarker) {
                         drawLine(s.color, lastPoint!!, currentOffset, strokeWidth = 3f * density, cap = StrokeCap.Round)
                     }
-                    drawCircle(s.color, radius = 4f * density, center = currentOffset)
-                    lastPoint = currentOffset
+                    if (p.isHollowMarker) {
+                        drawCircle(markerBgColor, radius = 4.5f * density, center = currentOffset)
+                        drawCircle(
+                            color = s.color,
+                            radius = 4.5f * density,
+                            center = currentOffset,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f * density)
+                        )
+                        lastPoint = null
+                    } else {
+                        drawCircle(s.color, radius = 4f * density, center = currentOffset)
+                        lastPoint = currentOffset
+                    }
                 } else {
                     // Gap encountered: break the polyline cleanly across null gaps
                     lastPoint = null

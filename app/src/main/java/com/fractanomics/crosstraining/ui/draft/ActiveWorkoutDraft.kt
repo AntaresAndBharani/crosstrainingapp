@@ -90,13 +90,21 @@ data class ActiveExerciseSectionSnapshot(
     val warmupFlags: List<Boolean> = emptyList(),
     val failedFlags: List<Boolean> = emptyList(),
     val setSetupJson: String? = null,
-    val subBoutsJson: String? = null
+    val subBoutsJson: String? = null,
+    val usesBodyWeight: Boolean = false,
+    val bodyWeightKgSnapshot: Double? = null,
+    val isBodyWeightOverridden: Boolean = false,
+    val bandModes: List<String> = emptyList(),
+    val bandLabels: List<String> = emptyList()
 ) {
     fun hasLoggedValueAt(setIndex: Int): Boolean {
         if (skippedFlags.getOrElse(setIndex) { false }) return false
         return if (activeMetric == ExerciseTargetMetric.REPS.name) {
             weights.getOrNull(setIndex)?.trim().orEmpty().isNotEmpty() ||
-                repsInputs.getOrNull(setIndex)?.trim().orEmpty().isNotEmpty()
+                repsInputs.getOrNull(setIndex)?.trim().orEmpty().isNotEmpty() ||
+                (usesBodyWeight && bandModes.getOrNull(setIndex)?.let {
+                    it.isNotBlank() && !it.equals("NONE", ignoreCase = true)
+                } == true)
         } else {
             metricInputs.getOrNull(setIndex)?.trim().orEmpty().isNotEmpty()
         }
@@ -182,7 +190,10 @@ data class ActiveLegacySetSnapshot(
     val isWarmup: Boolean = false,
     val isFailed: Boolean = false,
     /** Raw `BlockSet.notes` (may carry a `[set_meta=...]` header); preserved across draft restore. */
-    val notes: String = ""
+    val notes: String = "",
+    val bodyWeightKgSnapshot: Double? = null,
+    val bandMode: String? = null,
+    val bandLabel: String? = null
 )
 
 @Immutable

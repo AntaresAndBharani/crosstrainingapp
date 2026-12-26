@@ -193,6 +193,21 @@ object RelativeStrengthAnalytics {
             .toDouble()
     }
 
+    /**
+     * Computes `% BW` for a bodyweight-enabled exercise in `TOTAL_LOAD` mode:
+     * pure BW evaluates to `100.0`, `BW + 15 kg` at `78.5 kg` evaluates to `119.1`.
+     * Returns `null` cleanly when [bodyWeightKgSnapshot] is null, non-finite, or `<= 0.0`.
+     */
+    fun calculateBodyweightExercisePercentBw(
+        totalLoadDisplay: Double?,
+        bodyWeightKgSnapshot: Double?,
+        weightUnit: String?
+    ): Double? = BodyweightLoadAnalytics.calculateBodyweightExercisePercentBw(
+        totalLoadDisplay = totalLoadDisplay,
+        bodyWeightKgSnapshot = bodyWeightKgSnapshot,
+        weightUnit = weightUnit
+    )
+
     /** Computes reconciled delta (`latestPct - previousPct`) rounded `HALF_UP` to 1 decimal place. */
     fun computePercentBwDelta(latestPct: Double?, previousPct: Double?): Double? {
         if (latestPct == null || previousPct == null) return null
