@@ -434,7 +434,9 @@ class AppViewModel(
     /**
      * Kept on [stateInDefault] like sibling flows so headless unit tests using `DataModeManager(null)`
      * do not crash eagerly on init. Logging screens (`SessionEditorBody` / `SessionEditorScreen`)
-     * collect this flow with `collectAsStateWithLifecycle()` so it is active whenever BW blocks load.
+     * collect this flow with `collectAsStateWithLifecycle()`, which starts the upstream subscription but
+     * does not guarantee Room has emitted yet: on a cold start the first composition still observes the
+     * `emptyList()` seed, so callers of [resolveBodyWeightKgForDate] may transiently resolve `0.0`.
      */
     val weightEntries: StateFlow<List<com.fractanomics.crosstraining.data.model.WeightEntry>> =
         data.repositoryFlow.flatMapLatest { it.weightEntries }.stateInDefault(emptyList())

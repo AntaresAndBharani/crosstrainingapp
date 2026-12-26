@@ -168,4 +168,26 @@ class BodyweightBackupAndSyncTest {
         assertEquals("Light", copySeed.blocks.single().sets.single().bandLabel)
         assertEquals("10", copySeed.blocks.single().sets.single().value)
     }
+
+    @Test
+    fun sessionSeed_copyWithNonPositiveOverrideKeepsSourceSnapshot() {
+        val swb = SessionWithBlocks(
+            session = Session(id = 2, cycleId = 1, date = LocalDate.of(2026, 10, 1), title = "Pull"),
+            blocks = listOf(
+                com.fractanomics.crosstraining.data.model.BlockWithSets(
+                    block = SessionBlock(id = 20, sessionId = 2, position = 0, name = "Pull-ups", kind = BlockKind.GYMNASTICS, format = "", scheme = "", mainExerciseId = 1),
+                    sets = listOf(
+                        BlockSet(id = 200, blockId = 20, position = 0, reps = 6, weight = 0.0, bodyWeightKgSnapshot = 80.0)
+                    )
+                )
+            )
+        )
+        val copyDate = LocalDate.of(2026, 12, 26)
+        // Cold-start weigh-in list resolves to 0.0: the copy must inherit the source snapshot, not 0 kg.
+        val coldSeed = sessionSeed(swb, dateOverride = copyDate, bodyWeightKgOverrideForCopy = 0.0)
+        assertEquals(80.0, coldSeed.blocks.single().sets.single().bodyWeightKgSnapshot!!, 0.0001)
+
+        val warmSeed = sessionSeed(swb, dateOverride = copyDate, bodyWeightKgOverrideForCopy = 82.0)
+        assertEquals(82.0, warmSeed.blocks.single().sets.single().bodyWeightKgSnapshot!!, 0.0001)
+    }
 }

@@ -635,7 +635,9 @@ fun sessionSeed(
                 resultValue = bws.block.resultValue?.trimmed() ?: "",
                 sets = bws.sets.sortedBy { it.position }.map { st ->
                     val resolvedBw = if (dateOverride != null && st.bodyWeightKgSnapshot != null) {
-                        bodyWeightKgOverrideForCopy ?: st.bodyWeightKgSnapshot
+                        // A non-positive override (e.g. resolved from a not-yet-loaded weigh-in list)
+                        // must not clobber the source set's real snapshot with `0 kg`.
+                        bodyWeightKgOverrideForCopy?.takeIf { it > 0.0 } ?: st.bodyWeightKgSnapshot
                     } else {
                         st.bodyWeightKgSnapshot
                     }
@@ -5133,6 +5135,8 @@ fun SessionEditorScreen(
     onBack: () -> Unit
 ) {
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    // Collected before the `target == null` early return so weigh-ins start loading while sessions do.
+    val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val target = sessions.firstOrNull { it.session.id == sessionId }
 
     if (target == null) {
@@ -5154,12 +5158,14 @@ fun SessionEditorScreen(
         return
     }
 
-    val weightEntries by viewModel.weightEntries.collectAsStateWithLifecycle()
     val isEditMode = !copy
     val seed = remember(sessionId, copy) {
         sessionSeed(
             s = target,
             dateOverride = if (copy) LocalDate.now() else null,
+            // `weightEntries` may still hold its cold `emptyList()` seed when this is first composed;
+            // `sessionSeed` ignores a non-positive override so the copy inherits each source set's
+            // snapshot instead of overwriting every bodyweight set with `0 kg`.
             bodyWeightKgOverrideForCopy = if (copy) {
                 com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
                     .resolveBodyWeightKgForDate(LocalDate.now(), weightEntries)
