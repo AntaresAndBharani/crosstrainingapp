@@ -2188,17 +2188,20 @@ fun LibraryScreen(
                     openEditorKindName = null
                     openEditorTargetId = null
                 },
-                onSave = { name, category, metric, editingExerciseId ->
+                onSave = { name, category, metric, usesBodyWeight, editingExerciseId ->
                     val liveOriginal = editingExerciseId?.let { id ->
                         exercises.firstOrNull { it.id == id }
                     }
+                    val effectiveUsesBw = metric == MetricType.WEIGHT || metric == MetricType.REPS
+                    val resolvedUsesBw = effectiveUsesBw && usesBodyWeight
                     val toSave = if (liveOriginal != null) {
                         liveOriginal.copy(
                             name = name.trim(),
                             category = category,
                             metricType = metric,
                             unit = metric.defaultUnit,
-                            tracksRepMax = metric.tracksRepMax
+                            tracksRepMax = metric.tracksRepMax,
+                            usesBodyWeight = resolvedUsesBw
                         )
                     } else {
                         Exercise(
@@ -2207,7 +2210,8 @@ fun LibraryScreen(
                             category = category,
                             metricType = metric,
                             unit = metric.defaultUnit,
-                            tracksRepMax = metric.tracksRepMax
+                            tracksRepMax = metric.tracksRepMax,
+                            usesBodyWeight = resolvedUsesBw
                         )
                     }
                     viewModel.saveExercise(toSave)
@@ -2637,6 +2641,20 @@ private fun CompactExerciseCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (exercise.usesBodyWeight) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = "BW",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (hasUnsavedDraft) {
                         LibraryCardDraftPill()
                     }
@@ -5925,7 +5943,7 @@ private fun ExerciseEditorSheet(
     onFlushOnDispose: (ExerciseDraftSnapshot, Boolean) -> Unit,
     onMinimize: (ExerciseDraftSnapshot, Boolean) -> Unit,
     onDiscard: () -> Unit,
-    onSave: (name: String, category: ExerciseCategory, metricType: MetricType, editingExerciseId: Long?) -> Unit
+    onSave: (name: String, category: ExerciseCategory, metricType: MetricType, usesBodyWeight: Boolean, editingExerciseId: Long?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var skipFlushOnDispose by remember(sheetInstanceKey) { mutableStateOf(false) }
@@ -5934,11 +5952,15 @@ private fun ExerciseEditorSheet(
     var name by remember(sheetInstanceKey) { mutableStateOf(initialSeed.name) }
     var category by remember(sheetInstanceKey) { mutableStateOf(initialSeed.resolvedCategory()) }
     var metric by remember(sheetInstanceKey) { mutableStateOf(initialSeed.resolvedMetricType()) }
+    var usesBodyWeight by remember(sheetInstanceKey) { mutableStateOf(initialSeed.usesBodyWeight) }
+
+    val supportsBodyWeight = metric == MetricType.WEIGHT || metric == MetricType.REPS
 
     fun buildDraftSnapshot(): ExerciseDraftSnapshot = initialSeed.copy(
         name = name,
         category = category.name,
         metricType = metric.name,
+        usesBodyWeight = supportsBodyWeight && usesBodyWeight,
         updatedAtEpochMillis = 0L
     )
 
@@ -6022,6 +6044,58 @@ private fun ExerciseEditorSheet(
                     labelOf = { "${it.label} (${it.defaultUnit})" + if (it.tracksRepMax) " · RM" else "" },
                     onSelect = { metric = it }
                 )
+                if (supportsBodyWeight) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Load Tracking",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = androidx.compose.ui.semantics.Role.Switch) {
+                                        usesBodyWeight = !usesBodyWeight
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Uses body weight",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Auto-fills your latest body weight when logging sets. Past sessions won't change.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = usesBodyWeight,
+                                    onCheckedChange = null
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Button(
@@ -6029,7 +6103,13 @@ private fun ExerciseEditorSheet(
                 onClick = {
                     if (name.trim().isNotEmpty()) {
                         skipFlushOnDispose = true
-                        onSave(name.trim(), category, metric, initialSeed.editingExerciseId)
+                        onSave(
+                            name.trim(),
+                            category,
+                            metric,
+                            supportsBodyWeight && usesBodyWeight,
+                            initialSeed.editingExerciseId
+                        )
                     }
                 },
                 shape = RoundedCornerShape(12.dp),

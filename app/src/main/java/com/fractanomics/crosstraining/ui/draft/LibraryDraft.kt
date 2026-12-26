@@ -192,19 +192,23 @@ data class ExerciseDraftSnapshot(
     val originalName: String = "",
     val originalCategory: String = ExerciseCategory.BARBELL.name,
     val originalMetricType: String = MetricType.WEIGHT.name,
+    val originalUsesBodyWeight: Boolean = false,
     val name: String = "",
     val category: String = ExerciseCategory.BARBELL.name,
     val metricType: String = MetricType.WEIGHT.name,
+    val usesBodyWeight: Boolean = false,
     val updatedAtEpochMillis: Long = 0L
 ) {
     fun hasUnsavedChanges(): Boolean = if (editingExerciseId == null) {
         name.isNotBlank() ||
             category != ExerciseCategory.BARBELL.name ||
-            metricType != MetricType.WEIGHT.name
+            metricType != MetricType.WEIGHT.name ||
+            usesBodyWeight
     } else {
         name != originalName ||
             category != originalCategory ||
-            metricType != originalMetricType
+            metricType != originalMetricType ||
+            usesBodyWeight != originalUsesBodyWeight
     }
 
     fun resolvedCategory(): ExerciseCategory =
@@ -244,9 +248,11 @@ data class ExerciseDraftSnapshot(
                 originalName = original.name,
                 originalCategory = original.category.name,
                 originalMetricType = original.metricType.name,
+                originalUsesBodyWeight = original.usesBodyWeight,
                 name = original.name,
                 category = original.category.name,
-                metricType = original.metricType.name
+                metricType = original.metricType.name,
+                usesBodyWeight = original.usesBodyWeight
             )
         }
     }

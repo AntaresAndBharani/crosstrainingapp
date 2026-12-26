@@ -549,4 +549,46 @@ class AppDatabaseMigrationTest {
             assertEquals(10L, cursor.getLong(4))
         }
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate14To15_addsBodyweightAndBandColumnsAndSeedsCalisthenics() {
+        helper.createDatabase(TEST_DB, 14).apply {
+            execSQL("INSERT INTO cycles (id, name, startDate, endDate, goal, isActive, type, fastDaysOfWeek, restDaysOfWeek, startingWeightKg, targetWeightKg, isBaselineAutoDerived) VALUES (1, 'Strength Block', 19000, NULL, 'Base', 1, 'STRENGTH_WEIGHTLIFTING', 0, 0, NULL, NULL, 0)")
+            execSQL("INSERT INTO exercises (id, name, category, metricType, unit, tracksRepMax, notes) VALUES (1, 'Pull-ups', 'GYMNASTICS', 'WEIGHT', 'kg', 1, '')")
+            execSQL("INSERT INTO exercises (id, name, category, metricType, unit, tracksRepMax, notes) VALUES (2, 'Back Squat', 'BARBELL', 'WEIGHT', 'kg', 1, '')")
+            execSQL("INSERT INTO sessions (id, cycleId, date, title, notes, startedAtEpochMillis, endedAtEpochMillis, durationSeconds, timingBreakdownJson, dailyRoutineId) VALUES (100, 1, 19500, 'Day 1', '', NULL, NULL, NULL, NULL, NULL)")
+            execSQL("INSERT INTO session_blocks (id, sessionId, position, name, kind, format, scheme, mainExerciseId, routineId, description, resultText, resultValue, notes, section, exerciseIdsCsv, subBlock, isCompleted, dailyRoutineId) VALUES (1000, 100, 0, 'Pull-ups', 'GYMNASTICS', '', '', 1, NULL, '', '', NULL, '', '', '1', '', 1, NULL)")
+            execSQL("INSERT INTO block_sets (id, blockId, position, groupIndex, reps, weight, metricValue, isWarmup, isFailed, notes) VALUES (5000, 1000, 0, NULL, 10, 0.0, NULL, 0, 0, 'legacy set')")
+            close()
+        }
+
+        val dbV15 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            15,
+            true,
+            AppDatabase.MIGRATION_14_15
+        )
+
+        dbV15.query("SELECT name, usesBodyWeight FROM exercises ORDER BY name").use { cursor ->
+            val flags = mutableMapOf<String, Int>()
+            while (cursor.moveToNext()) {
+                flags[cursor.getString(0)] = cursor.getInt(1)
+            }
+            assertEquals(1, flags["Pull-ups"])
+            assertEquals(1, flags["Dips"])
+            assertEquals(1, flags["Chin-ups"])
+            assertEquals(1, flags["Muscle-ups"])
+            assertEquals(0, flags["Back Squat"])
+        }
+
+        dbV15.query("SELECT weight, bodyWeightKgSnapshot, bandMode, bandLabel FROM block_sets WHERE id = 5000").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0.0, cursor.getDouble(0), 0.001)
+            assertTrue("Historical set bodyWeightKgSnapshot must remain NULL", cursor.isNull(1))
+            assertTrue("Historical set bandMode must remain NULL", cursor.isNull(2))
+            assertTrue("Historical set bandLabel must remain NULL", cursor.isNull(3))
+        }
+    }
 }
+

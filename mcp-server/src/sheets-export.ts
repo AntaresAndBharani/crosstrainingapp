@@ -82,6 +82,10 @@ export interface SheetsSessionSetRow {
   unit: "kg" | "reps" | "cal" | "s" | "m";
   is_warmup: boolean;
   is_failed: boolean;
+  body_weight_kg_snapshot?: number | null;
+  effective_weight_kg?: number | null;
+  band_mode?: string | null;
+  band_label?: string | null;
   set_role?: string;
   sub_bout?: string;
   rir?: number | null;
@@ -496,6 +500,23 @@ export async function buildSheetsExport(
 
         const setMeta = decodeSetMeta(st.notes);
         const cleanSetNote = stripSetMeta(st.notes);
+        const bwSnapshot =
+          st.bodyWeightKgSnapshot !== undefined &&
+          st.bodyWeightKgSnapshot !== null &&
+          Number.isFinite(Number(st.bodyWeightKgSnapshot)) &&
+          Number(st.bodyWeightKgSnapshot) >= 0
+            ? round2(Number(st.bodyWeightKgSnapshot))
+            : null;
+        const effectiveWeightKg =
+          bwSnapshot !== null ? round2(bwSnapshot + Math.max(0, rawWeight)) : null;
+        const bandMode =
+          st.bandMode === "ASSIST" || st.bandMode === "RESIST" || st.bandMode === "NONE"
+            ? st.bandMode
+            : null;
+        const bandLabel =
+          typeof st.bandLabel === "string" && st.bandLabel.trim().length > 0
+            ? st.bandLabel.trim().slice(0, 24)
+            : null;
         sessions_sets.push({
           date: sess.date,
           session_id: Number(sess.id),
@@ -511,6 +532,10 @@ export async function buildSheetsExport(
           unit,
           is_warmup: Boolean(st.isWarmup),
           is_failed: Boolean(st.isFailed),
+          ...(bwSnapshot !== null ? { body_weight_kg_snapshot: bwSnapshot } : {}),
+          ...(effectiveWeightKg !== null ? { effective_weight_kg: effectiveWeightKg } : {}),
+          ...(bandMode !== null ? { band_mode: bandMode } : {}),
+          ...(bandLabel !== null ? { band_label: bandLabel } : {}),
           ...(setMeta?.role ? { set_role: setMeta.role } : {}),
           ...(setMeta?.sub ? { sub_bout: `${setMeta.sub}${setMeta.idx ?? ""}` } : {}),
           ...(setMeta?.rir != null ? { rir: setMeta.rir } : {}),

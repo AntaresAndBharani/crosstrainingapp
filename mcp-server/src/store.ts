@@ -89,6 +89,7 @@ export interface ExerciseRecord {
   metricType: string;
   unit: string;
   tracksRepMax: boolean;
+  usesBodyWeight?: boolean;
   /** Set on MCP writes; the Android manual sync only imports stamped records (see UserCloudSyncManager). */
   updatedAtMillis?: number;
 }
@@ -135,6 +136,8 @@ export interface RoutineWithBlocksRecord {
   blocks: RoutineBlockRecord[];
 }
 
+export type BandModifierMode = "NONE" | "ASSIST" | "RESIST";
+
 export interface SessionSetRecord {
   id: number;
   blockId: number;
@@ -146,6 +149,9 @@ export interface SessionSetRecord {
   isWarmup: boolean;
   isFailed: boolean;
   notes: string;
+  bodyWeightKgSnapshot?: number | null;
+  bandMode?: BandModifierMode | null;
+  bandLabel?: string | null;
 }
 
 export interface SessionBlockEntryRecord {
@@ -1333,6 +1339,7 @@ export interface UpsertExerciseInput {
   metricType?: string;
   unit?: string;
   tracksRepMax?: boolean;
+  usesBodyWeight?: boolean;
 }
 
 export interface UpsertCycleGoalItemInput {
@@ -1666,35 +1673,52 @@ export class WorkoutDomainService {
           ? exercisesById.get(Number(entry.block.mainExerciseId))
           : undefined;
         const unit = ex?.unit?.trim() || "kg";
-        if (!isWeightedUnit(unit)) {
+        const hasBwSnapshot = (entry.sets ?? []).some(
+          (st) => st.bodyWeightKgSnapshot !== undefined && st.bodyWeightKgSnapshot !== null && Number.isFinite(Number(st.bodyWeightKgSnapshot)) && Number(st.bodyWeightKgSnapshot) >= 0
+        );
+        if (!isWeightedUnit(unit) && !hasBwSnapshot) {
           return entry;
         }
-        const workingWeightedSets = (entry.sets ?? []).filter(
-          (st) => !st.isWarmup && !st.isFailed && Number(st.weight) > 0
-        );
+        const workingWeightedSets = (entry.sets ?? []).filter((st) => {
+          if (st.isWarmup || st.isFailed || st.bandMode === "ASSIST") return false;
+          const bwSnap = st.bodyWeightKgSnapshot;
+          const effective =
+            bwSnap !== undefined && bwSnap !== null && Number.isFinite(Number(bwSnap)) && Number(bwSnap) >= 0
+              ? Number(bwSnap) + Math.max(0, Number(st.weight) || 0)
+              : Number(st.weight) || 0;
+          return effective > 0;
+        });
         if (workingWeightedSets.length === 0) {
           return entry;
         }
+        const effectiveWeightOf = (st: SessionSetRecord): number => {
+          const bwSnap = st.bodyWeightKgSnapshot;
+          if (bwSnap !== undefined && bwSnap !== null && Number.isFinite(Number(bwSnap)) && Number(bwSnap) >= 0) {
+            return Number(bwSnap) + Math.max(0, Number(st.weight) || 0);
+          }
+          return Math.max(0, Number(st.weight) || 0);
+        };
         const primaryWeightedSets = workingWeightedSets.filter(
           (st) => !isSubBoutMeta(decodeSetMeta(st.notes))
         );
         const avgSourceSets = primaryWeightedSets.length > 0 ? primaryWeightedSets : workingWeightedSets;
-        const weights = workingWeightedSets.map((st) => Number(st.weight));
-        const avgWeights = avgSourceSets.map((st) => Number(st.weight));
+        const weights = workingWeightedSets.map(effectiveWeightOf);
+        const avgWeights = avgSourceSets.map(effectiveWeightOf);
         const topW = this.round2dp(Math.max(...weights));
         const avgW = this.round2dp(avgWeights.reduce((s, w) => s + w, 0) / avgWeights.length);
         const volW = this.round2dp(
           workingWeightedSets.reduce(
-            (s, st) => s + Number(st.weight) * Math.max(1, Number(st.reps) || 1),
+            (s, st) => s + effectiveWeightOf(st) * Math.max(1, Number(st.reps) || 1),
             0
           )
         );
+        const analyticsUnit = hasBwSnapshot && !isWeightedUnit(unit) ? "kg" : unit;
         return {
           ...entry,
-          topWeightKg: roundHalfUp1(toWeightKg(topW, unit)),
-          topPercentBw: computePercentBw(topW, unit, bw.weightKg),
-          avgPercentBw: computePercentBw(avgW, unit, bw.weightKg),
-          volumePercentBw: computePercentBw(volW, unit, bw.weightKg),
+          topWeightKg: roundHalfUp1(toWeightKg(topW, analyticsUnit)),
+          topPercentBw: computePercentBw(topW, analyticsUnit, bw.weightKg),
+          avgPercentBw: computePercentBw(avgW, analyticsUnit, bw.weightKg),
+          volumePercentBw: computePercentBw(volW, analyticsUnit, bw.weightKg),
         };
       });
       return withTimingBreakdown({
@@ -1778,10 +1802,17 @@ export class WorkoutDomainService {
             if (
               !st.isWarmup &&
               !st.isFailed &&
-              Number(st.reps) === Number(g.targetReps) &&
-              Number(st.weight) > 0
+              st.bandMode !== "ASSIST" &&
+              Number(st.reps) === Number(g.targetReps)
             ) {
-              cycleSessionSets.push({ date: sw.session.date, weight: Number(st.weight) });
+              const bwSnap = st.bodyWeightKgSnapshot;
+              const effective =
+                bwSnap !== undefined && bwSnap !== null && Number.isFinite(Number(bwSnap)) && Number(bwSnap) >= 0
+                  ? Number(bwSnap) + Math.max(0, Number(st.weight) || 0)
+                  : Number(st.weight) || 0;
+              if (effective > 0) {
+                cycleSessionSets.push({ date: sw.session.date, weight: effective });
+              }
             }
           }
         }
@@ -1942,6 +1973,11 @@ export class WorkoutDomainService {
         unit: input.unit ?? current.unit ?? defaultUnitForMetric(resolvedMetric),
         tracksRepMax:
           input.tracksRepMax ?? current.tracksRepMax ?? resolvedMetric === "WEIGHT",
+        ...(input.usesBodyWeight !== undefined
+          ? { usesBodyWeight: input.usesBodyWeight }
+          : current.usesBodyWeight !== undefined
+            ? { usesBodyWeight: current.usesBodyWeight }
+            : {}),
         updatedAtMillis: now,
       };
       exercises[existingIndex] = updated;
@@ -1957,6 +1993,7 @@ export class WorkoutDomainService {
       metricType,
       unit: input.unit ?? defaultUnitForMetric(metricType),
       tracksRepMax: input.tracksRepMax ?? metricType === "WEIGHT",
+      ...(input.usesBodyWeight !== undefined ? { usesBodyWeight: input.usesBodyWeight } : {}),
       updatedAtMillis: now,
     };
     exercises.push(created);
@@ -4502,6 +4539,20 @@ export class WorkoutDomainService {
               ? encodeSetNotesWithMeta(st.notes ?? "", setMeta)
               : st.notes ?? "";
             const isWarmup = (st.isWarmup ?? false) || isWarmupOrFeederMeta(setMeta);
+            const rawBw = (st as { bodyWeightKgSnapshot?: number | null; body_weight_kg_snapshot?: number | null });
+            const rawBwVal = rawBw.bodyWeightKgSnapshot !== undefined ? rawBw.bodyWeightKgSnapshot : rawBw.body_weight_kg_snapshot;
+            const bwSnapshot =
+              rawBwVal !== undefined && rawBwVal !== null && Number.isFinite(Number(rawBwVal)) && Number(rawBwVal) >= 0
+                ? Number(rawBwVal)
+                : null;
+            const rawBand = st as { bandMode?: BandModifierMode | null; band_mode?: BandModifierMode | null; bandLabel?: string | null; band_label?: string | null };
+            const rawBandMode = rawBand.bandMode !== undefined ? rawBand.bandMode : rawBand.band_mode;
+            const bandMode = rawBandMode && rawBandMode !== "NONE" ? rawBandMode : null;
+            const rawLabel = rawBand.bandLabel !== undefined ? rawBand.bandLabel : rawBand.band_label;
+            const bandLabel =
+              bandMode && typeof rawLabel === "string" && rawLabel.trim().length > 0
+                ? rawLabel.trim().slice(0, 24)
+                : null;
             return {
               id: sIdx + 1,
               blockId,
@@ -4513,6 +4564,9 @@ export class WorkoutDomainService {
               isWarmup,
               isFailed: st.isFailed ?? false,
               notes: encodedNotes,
+              ...(bwSnapshot !== null ? { bodyWeightKgSnapshot: bwSnapshot } : {}),
+              ...(bandMode ? { bandMode } : {}),
+              ...(bandLabel !== null ? { bandLabel } : {}),
             };
           });
 
@@ -5451,6 +5505,12 @@ export class WorkoutDomainService {
       is_warmup?: boolean;
       is_failed?: boolean;
       notes?: string;
+      bodyWeightKgSnapshot?: number | null;
+      body_weight_kg_snapshot?: number | null;
+      bandMode?: BandModifierMode | null;
+      band_mode?: BandModifierMode | null;
+      bandLabel?: string | null;
+      band_label?: string | null;
       set_meta?: LoggedSetMetadataDto | null;
     }>;
     weights?: number[];
@@ -5491,6 +5551,19 @@ export class WorkoutDomainService {
           ? encodeSetNotesWithMeta(st.notes ?? "", setMeta)
           : st.notes ?? "";
         const isWarmup = Boolean(st.is_warmup) || isWarmupOrFeederMeta(setMeta);
+        const rawBwVal =
+          st.bodyWeightKgSnapshot !== undefined ? st.bodyWeightKgSnapshot : st.body_weight_kg_snapshot;
+        const bwSnapshot =
+          rawBwVal !== undefined && rawBwVal !== null && Number.isFinite(Number(rawBwVal)) && Number(rawBwVal) >= 0
+            ? Number(rawBwVal)
+            : null;
+        const rawBandMode = st.bandMode !== undefined ? st.bandMode : st.band_mode;
+        const bandMode = rawBandMode && rawBandMode !== "NONE" ? rawBandMode : null;
+        const rawLabel = st.bandLabel !== undefined ? st.bandLabel : st.band_label;
+        const bandLabel =
+          bandMode && typeof rawLabel === "string" && rawLabel.trim().length > 0
+            ? rawLabel.trim().slice(0, 24)
+            : null;
         return {
           id: params.nextSetIdFn(),
           blockId: params.blockId,
@@ -5502,6 +5575,9 @@ export class WorkoutDomainService {
           isWarmup,
           isFailed: Boolean(st.is_failed),
           notes: encodedNotes,
+          ...(bwSnapshot !== null ? { bodyWeightKgSnapshot: bwSnapshot } : {}),
+          ...(bandMode ? { bandMode } : {}),
+          ...(bandLabel !== null ? { bandLabel } : {}),
         };
       });
 

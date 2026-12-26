@@ -39,4 +39,12 @@ class Converters {
 
     @TypeConverter
     fun toCycleType(value: com.fractanomics.crosstraining.data.model.CycleType?): String? = value?.name
+
+    @TypeConverter
+    fun fromBandModifierMode(value: String?): com.fractanomics.crosstraining.data.model.BandModifierMode? =
+        com.fractanomics.crosstraining.data.model.BandModifierMode.fromToken(value)
+
+    @TypeConverter
+    fun toBandModifierMode(value: com.fractanomics.crosstraining.data.model.BandModifierMode?): String? =
+        value?.name
 }

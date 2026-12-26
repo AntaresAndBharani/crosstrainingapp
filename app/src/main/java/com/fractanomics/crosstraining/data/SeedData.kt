@@ -18,13 +18,18 @@ import java.time.LocalDate
 /** Starter library inserted on first launch. */
 object SeedData {
 
-    private fun weighted(name: String, category: ExerciseCategory = ExerciseCategory.BARBELL) =
+    private fun weighted(
+        name: String,
+        category: ExerciseCategory = ExerciseCategory.BARBELL,
+        usesBodyWeight: Boolean = false
+    ) =
         Exercise(
             name = name,
             category = category,
             metricType = MetricType.WEIGHT,
             unit = MetricType.WEIGHT.defaultUnit,
-            tracksRepMax = true
+            tracksRepMax = true,
+            usesBodyWeight = usesBodyWeight
         )
 
     private fun machine(name: String, metric: MetricType) =
@@ -51,11 +56,14 @@ object SeedData {
         weighted("Push Press"),
         weighted("Bench Press"),
         weighted("Thruster"),
-        weighted("Pull-ups", ExerciseCategory.GYMNASTICS),
-        weighted("Push-ups", ExerciseCategory.GYMNASTICS),
-        weighted("Air Squat", ExerciseCategory.GYMNASTICS),
-        weighted("Toes to Bar", ExerciseCategory.GYMNASTICS),
-        weighted("Box Jumps", ExerciseCategory.GYMNASTICS),
+        weighted("Pull-ups", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Push-ups", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Dips", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Chin-ups", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Muscle-ups", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Air Squat", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Toes to Bar", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
+        weighted("Box Jumps", ExerciseCategory.GYMNASTICS, usesBodyWeight = true),
         machine("Air Bike", MetricType.CALORIES),
         machine("Rower", MetricType.CALORIES),
         machine("SkiErg", MetricType.CALORIES),

@@ -344,6 +344,21 @@ object ActiveWorkoutDraftCodec {
         if (!sec.subBoutsJson.isNullOrBlank()) {
             writeKV(sb, "subBoutsJson", sec.subBoutsJson)
         }
+        if (sec.usesBodyWeight) {
+            writeKVBool(sb, "usesBodyWeight", true)
+        }
+        if (sec.bodyWeightKgSnapshot != null && sec.bodyWeightKgSnapshot.isFinite() && sec.bodyWeightKgSnapshot >= 0.0) {
+            writeKVRaw(sb, "bodyWeightKgSnapshot") { sb.append(sec.bodyWeightKgSnapshot) }
+        }
+        if (sec.isBodyWeightOverridden) {
+            writeKVBool(sb, "isBodyWeightOverridden", true)
+        }
+        if (sec.bandModes.isNotEmpty()) {
+            writeKVRaw(sb, "bandModes") { writeArray(sb, sec.bandModes) { writeString(sb, it) } }
+        }
+        if (sec.bandLabels.isNotEmpty()) {
+            writeKVRaw(sb, "bandLabels") { writeArray(sb, sec.bandLabels) { writeString(sb, it) } }
+        }
         sb.append('}')
     }
 
@@ -379,6 +394,15 @@ object ActiveWorkoutDraftCodec {
                 writeKVBool(sb, "isFailed", st.isFailed)
                 if (st.notes.isNotEmpty()) {
                     writeKV(sb, "notes", st.notes)
+                }
+                if (st.bodyWeightKgSnapshot != null && st.bodyWeightKgSnapshot.isFinite() && st.bodyWeightKgSnapshot >= 0.0) {
+                    writeKVRaw(sb, "bodyWeightKgSnapshot") { sb.append(st.bodyWeightKgSnapshot) }
+                }
+                if (!st.bandMode.isNullOrBlank()) {
+                    writeKV(sb, "bandMode", st.bandMode)
+                }
+                if (!st.bandLabel.isNullOrBlank()) {
+                    writeKV(sb, "bandLabel", st.bandLabel)
                 }
                 sb.append('}')
             }
@@ -753,7 +777,12 @@ object ActiveWorkoutDraftCodec {
             warmupFlags = (m["warmupFlags"] as? List<*>)?.map { it as? Boolean ?: false }.orEmpty(),
             failedFlags = (m["failedFlags"] as? List<*>)?.map { it as? Boolean ?: false }.orEmpty(),
             setSetupJson = (m["setSetupJson"] as? String)?.takeIf { it.isNotBlank() },
-            subBoutsJson = (m["subBoutsJson"] as? String)?.takeIf { it.isNotBlank() }
+            subBoutsJson = (m["subBoutsJson"] as? String)?.takeIf { it.isNotBlank() },
+            usesBodyWeight = m["usesBodyWeight"] as? Boolean ?: false,
+            bodyWeightKgSnapshot = (m["bodyWeightKgSnapshot"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 },
+            isBodyWeightOverridden = m["isBodyWeightOverridden"] as? Boolean ?: false,
+            bandModes = readStringList(m["bandModes"] as? List<*>),
+            bandLabels = readStringList(m["bandLabels"] as? List<*>)
         )
 
     private fun readLegacyBlock(m: Map<*, *>): ActiveLegacyBlockSnapshot {
@@ -765,7 +794,10 @@ object ActiveWorkoutDraftCodec {
                 group = sm["group"] as? String ?: "",
                 isWarmup = sm["isWarmup"] as? Boolean ?: false,
                 isFailed = sm["isFailed"] as? Boolean ?: false,
-                notes = sm["notes"] as? String ?: ""
+                notes = sm["notes"] as? String ?: "",
+                bodyWeightKgSnapshot = (sm["bodyWeightKgSnapshot"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 },
+                bandMode = (sm["bandMode"] as? String)?.takeIf { it.isNotBlank() },
+                bandLabel = (sm["bandLabel"] as? String)?.takeIf { it.isNotBlank() }
             )
         }.orEmpty().ifEmpty { listOf(ActiveLegacySetSnapshot()) }
 

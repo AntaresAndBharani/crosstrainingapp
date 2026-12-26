@@ -569,7 +569,10 @@ data class SetSeed(
     val group: String = "",
     val warm: Boolean = false,
     val failed: Boolean = false,
-    val notes: String = ""
+    val notes: String = "",
+    val bodyWeightKgSnapshot: Double? = null,
+    val bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode? = null,
+    val bandLabel: String? = null
 )
 
 data class BlockSeed(
@@ -605,7 +608,11 @@ data class SessionSeed(
 
 fun emptySessionSeed(): SessionSeed = SessionSeed()
 
-fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionSeed =
+fun sessionSeed(
+    s: SessionWithBlocks,
+    dateOverride: LocalDate? = null,
+    bodyWeightKgOverrideForCopy: Double? = null
+): SessionSeed =
     SessionSeed(
         cycleId = s.session.cycleId,
         date = dateOverride ?: s.session.date,
@@ -627,13 +634,21 @@ fun sessionSeed(s: SessionWithBlocks, dateOverride: LocalDate? = null): SessionS
                 resultText = bws.block.resultText,
                 resultValue = bws.block.resultValue?.trimmed() ?: "",
                 sets = bws.sets.sortedBy { it.position }.map { st ->
+                    val resolvedBw = if (dateOverride != null && st.bodyWeightKgSnapshot != null) {
+                        bodyWeightKgOverrideForCopy ?: st.bodyWeightKgSnapshot
+                    } else {
+                        st.bodyWeightKgSnapshot
+                    }
                     SetSeed(
                         reps = st.reps.toString(),
                         value = (st.weight ?: st.metricValue)?.trimmed() ?: "",
                         group = st.groupIndex?.toString() ?: "",
                         warm = st.isWarmup,
                         failed = st.isFailed,
-                        notes = st.notes
+                        notes = st.notes,
+                        bodyWeightKgSnapshot = resolvedBw,
+                        bandMode = st.bandMode,
+                        bandLabel = st.bandLabel
                     )
                 }.ifEmpty { listOf(SetSeed()) },
                 section = bws.block.section,
@@ -676,7 +691,10 @@ internal fun residualLegacyBlockSeeds(
 internal class SetState(
     reps: String = "", value: String = "", group: String = "",
     warm: Boolean = false, failed: Boolean = false,
-    notes: String = ""
+    notes: String = "",
+    bodyWeightKgSnapshot: Double? = null,
+    bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode? = null,
+    bandLabel: String? = null
 ) {
     var reps by mutableStateOf(reps)
     var value by mutableStateOf(value)
@@ -684,6 +702,9 @@ internal class SetState(
     var isWarmup by mutableStateOf(warm)
     var isFailed by mutableStateOf(failed)
     var notes by mutableStateOf(notes)
+    var bodyWeightKgSnapshot by mutableStateOf(bodyWeightKgSnapshot)
+    var bandMode by mutableStateOf(bandMode)
+    var bandLabel by mutableStateOf(bandLabel)
 }
 
 internal class BlockState(
@@ -694,7 +715,9 @@ internal class BlockState(
     sets: List<SetState> = listOf(SetState()),
     section: String = "", exerciseIdsCsv: String = "", subBlock: String = "",
     isCompleted: Boolean = true,
-    dailyRoutineId: Long? = null
+    dailyRoutineId: Long? = null,
+    bodyWeightKgSnapshot: Double? = null,
+    isBodyWeightOverridden: Boolean = false
 ) {
     var name by mutableStateOf(name)
     var kind by mutableStateOf(kind)
@@ -717,6 +740,8 @@ internal class BlockState(
     var subBlock by mutableStateOf(subBlock)
     var isCompleted by mutableStateOf(isCompleted)
     var dailyRoutineId by mutableStateOf(dailyRoutineId)
+    var bodyWeightKgSnapshot by mutableStateOf(bodyWeightKgSnapshot)
+    var isBodyWeightOverridden by mutableStateOf(isBodyWeightOverridden)
 }
 
 internal fun buildBlockState(
@@ -736,27 +761,53 @@ internal fun buildBlockState(
         description = seed.description,
         resultText = seed.resultText,
         resultValue = seed.resultValue,
-        sets = seed.sets.map { SetState(it.reps, it.value, it.group, it.warm, it.failed, it.notes) },
+        sets = seed.sets.map {
+            SetState(
+                reps = it.reps,
+                value = it.value,
+                group = it.group,
+                warm = it.warm,
+                failed = it.failed,
+                notes = it.notes,
+                bodyWeightKgSnapshot = it.bodyWeightKgSnapshot,
+                bandMode = it.bandMode,
+                bandLabel = it.bandLabel
+            )
+        },
         section = seed.section,
         exerciseIdsCsv = seed.exerciseIdsCsv,
         subBlock = seed.subBlock,
         isCompleted = seed.isCompleted ?: defaultCompleted,
-        dailyRoutineId = seed.dailyRoutineId
+        dailyRoutineId = seed.dailyRoutineId,
+        bodyWeightKgSnapshot = seed.sets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
     )
 
 internal fun BlockState.toDraftOrNull(): BlockDraft? {
     val metric = exercise?.metricType ?: MetricType.WEIGHT
+    val usesBw = exercise?.usesBodyWeight == true
+    val treatsValueAsWeight = metric == MetricType.WEIGHT || (usesBw && metric == MetricType.REPS)
     val setDrafts = sets.mapNotNull { ss ->
         val reps = ss.reps.toIntOrNull() ?: return@mapNotNull null
-        val v = ss.value.replace(',', '.').toDoubleOrNull()
+        val v = ss.value.replace(',', '.').toDoubleOrNull()?.let { parsed ->
+            if (usesBw && parsed < 0.0) 0.0 else parsed
+        }
+        val cleanBandMode = ss.bandMode?.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE }
+        val cleanBandLabel = if (cleanBandMode != null) {
+            com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(ss.bandLabel)
+        } else {
+            null
+        }
         SetDraft(
             reps = reps,
-            weight = if (metric == MetricType.WEIGHT) v else null,
-            metricValue = if (metric != MetricType.WEIGHT) v else null,
+            weight = if (treatsValueAsWeight) v?.takeIf { it > 0.0 } else null,
+            metricValue = if (!treatsValueAsWeight) v else null,
             groupIndex = ss.group.toIntOrNull(),
             isWarmup = ss.isWarmup,
             isFailed = ss.isFailed,
-            notes = ss.notes
+            notes = ss.notes,
+            bodyWeightKgSnapshot = ss.bodyWeightKgSnapshot ?: if (usesBw) bodyWeightKgSnapshot else null,
+            bandMode = cleanBandMode,
+            bandLabel = cleanBandLabel
         )
     }
     val hasContent = name.isNotBlank() || exercise != null || newExerciseName.isNotBlank() ||
@@ -1164,8 +1215,10 @@ internal fun managedRepMaxIdsOf(hydration: SessionBlockHydrationResult?): Set<Lo
 private fun blocksSignature(blocks: List<BlockState>): String =
     blocks.joinToString("|") { blk ->
         "${blk.name}#${blk.kind}#${blk.format}#${blk.scheme}#${blk.description}#${blk.resultText}#" +
-            "${blk.exercise?.id}#${blk.newExerciseName}#${blk.routine?.id}#${blk.dailyRoutineId}#${blk.recordRm}#${blk.rmReps}#${blk.rmWeight}#" +
-            blk.sets.joinToString(",") { "${it.reps}:${it.value}:${it.isWarmup}:${it.isFailed}:${it.group}" }
+            "${blk.exercise?.id}#${blk.newExerciseName}#${blk.routine?.id}#${blk.dailyRoutineId}#${blk.recordRm}#${blk.rmReps}#${blk.rmWeight}#${blk.bodyWeightKgSnapshot}#" +
+            blk.sets.joinToString(",") {
+                "${it.reps}:${it.value}:${it.isWarmup}:${it.isFailed}:${it.group}:${it.bodyWeightKgSnapshot}:${it.bandMode?.name}:${it.bandLabel}"
+            }
     }
 
 internal fun BlockState.toActiveLegacyBlockSnapshot(): ActiveLegacyBlockSnapshot =
@@ -1197,7 +1250,10 @@ internal fun BlockState.toActiveLegacyBlockSnapshot(): ActiveLegacyBlockSnapshot
                 group = it.group,
                 isWarmup = it.isWarmup,
                 isFailed = it.isFailed,
-                notes = it.notes
+                notes = it.notes,
+                bodyWeightKgSnapshot = it.bodyWeightKgSnapshot,
+                bandMode = it.bandMode?.name,
+                bandLabel = it.bandLabel
             )
         }
     )
@@ -1219,13 +1275,25 @@ internal fun restoreLegacyBlockState(
         description = snap.description,
         resultText = snap.resultText,
         resultValue = snap.resultValue,
-        sets = snap.sets.map { SetState(it.reps, it.value, it.group, it.isWarmup, it.isFailed, it.notes) }
-            .ifEmpty { listOf(SetState()) },
+        sets = snap.sets.map {
+            SetState(
+                reps = it.reps,
+                value = it.value,
+                group = it.group,
+                warm = it.isWarmup,
+                failed = it.isFailed,
+                notes = it.notes,
+                bodyWeightKgSnapshot = it.bodyWeightKgSnapshot,
+                bandMode = com.fractanomics.crosstraining.data.model.BandModifierMode.fromToken(it.bandMode),
+                bandLabel = it.bandLabel
+            )
+        }.ifEmpty { listOf(SetState()) },
         section = snap.section,
         exerciseIdsCsv = snap.exerciseIdsCsv,
         subBlock = snap.subBlock,
         isCompleted = snap.isCompleted,
-        dailyRoutineId = snap.dailyRoutineId
+        dailyRoutineId = snap.dailyRoutineId,
+        bodyWeightKgSnapshot = snap.sets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
     ).apply {
         recordRm = snap.recordRm
         rmReps = snap.rmReps
@@ -2959,6 +3027,15 @@ fun SessionEditorBody(
         )
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver provides { _ ->
+            viewModel.resolveBodyWeightKgForDate(date)
+        },
+        com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn provides { bwKg ->
+            viewModel.saveWeightEntry(weightKg = bwKg, date = LocalDate.now())
+        },
+        com.fractanomics.crosstraining.ui.components.LocalActiveWeightUnit provides weightUnit
+    ) {
     Scaffold(
         modifier = Modifier.padding(bottom = outerPadding.calculateBottomPadding()),
         topBar = {
@@ -3209,7 +3286,25 @@ fun SessionEditorBody(
                         DateField(
                             label = "Date",
                             date = date,
-                            onDateChange = { date = it },
+                            onDateChange = { newDate ->
+                                date = newDate
+                                if (!isEditMode) {
+                                    val resolvedBw = viewModel.resolveBodyWeightKgForDate(newDate)
+                                    loadedAvailableBlocks.forEach { blk ->
+                                        blk.exerciseSections.forEach { sec ->
+                                            if (sec.usesBodyWeight && !sec.isBodyWeightOverridden) {
+                                                sec.bodyWeightKgSnapshot = resolvedBw
+                                            }
+                                        }
+                                    }
+                                    blocks.forEach { blk ->
+                                        if (blk.exercise?.usesBodyWeight == true && !blk.isBodyWeightOverridden) {
+                                            blk.bodyWeightKgSnapshot = resolvedBw
+                                            blk.sets.forEach { it.bodyWeightKgSnapshot = resolvedBw }
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
 
@@ -3646,6 +3741,7 @@ fun SessionEditorBody(
                                 blocks = blocks,
                                 exercises = exercises,
                                 routines = routines,
+                                isEditMode = isEditMode,
                                 canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
                                 onRemove = {
                                     val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
@@ -3809,6 +3905,7 @@ fun SessionEditorBody(
                                             blocks = blocks,
                                             exercises = exercises,
                                             routines = routines,
+                                            isEditMode = isEditMode,
                                             canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
                                             onRemove = {
                                                 val liveIdx = blocks.indexOf(childBlock).takeIf { it >= 0 } ?: childIndex
@@ -3961,7 +4058,7 @@ fun SessionEditorBody(
                     scope.launch { snackbar.showSnackbar("Create and select a cycle first (Cycles tab).") }
                     return null
                 }
-                val availableDrafts = loadedAvailableBlocks.flatMap { it.toBlockDrafts(exercises, repMaxes) }
+                val availableDrafts = loadedAvailableBlocks.flatMap { it.toBlockDrafts(exercises, repMaxes, weightUnit) }
                 val legacyDrafts = if (loadedAvailableBlocks.isNotEmpty() && blocks.all { it.isBlankLegacyPlaceholder() }) {
                     emptyList()
                 } else {
@@ -4196,6 +4293,7 @@ fun SessionEditorBody(
             Spacer(Modifier.height(16.dp))
         }
     }
+    }
 }
 
 // --- Compact Block Editor with Spreadsheet Set Table -------------------------
@@ -4208,6 +4306,7 @@ private fun CompactBlockEditor(
     blocks: SnapshotStateList<BlockState>,
     exercises: List<Exercise>,
     routines: List<Routine>,
+    isEditMode: Boolean = false,
     canRemove: Boolean,
     onRemove: () -> Unit,
     onLaunchTimer: (() -> Unit)? = null,
@@ -4554,6 +4653,31 @@ private fun CompactBlockEditor(
                 )
             }
 
+            val isLegacyBw = block.exercise?.usesBodyWeight == true
+            val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
+            val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
+            val activeUnit = com.fractanomics.crosstraining.ui.components.LocalActiveWeightUnit.current
+            var showLegacyBwDialog by remember(block) { mutableStateOf(false) }
+            var legacyBandSetIdx by remember(block) { mutableStateOf<Int?>(null) }
+
+            LaunchedEffect(block, isLegacyBw, isEditMode) {
+                if (!isEditMode && isLegacyBw && block.bodyWeightKgSnapshot == null && block.sets.all { it.bodyWeightKgSnapshot == null }) {
+                    val resolved = resolveBwKg(LocalDate.now())
+                    block.bodyWeightKgSnapshot = resolved
+                    block.sets.forEach { it.bodyWeightKgSnapshot = resolved }
+                }
+            }
+
+            if (isLegacyBw) {
+                com.fractanomics.crosstraining.ui.components.BodyweightBlockBanner(
+                    bodyWeightKgSnapshot = block.bodyWeightKgSnapshot ?: block.sets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot,
+                    weightUnit = activeUnit,
+                    isOverridden = block.isBodyWeightOverridden,
+                    onClick = { showLegacyBwDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             // SPREADSHEET SET TABLE
             Column(
                 modifier = Modifier
@@ -4586,7 +4710,7 @@ private fun CompactBlockEditor(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        "WEIGHT ($valueLabel)",
+                        if (isLegacyBw) "+ADDED ($activeUnit)" else "WEIGHT ($valueLabel)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -4607,24 +4731,105 @@ private fun CompactBlockEditor(
                 // Table Set Rows
                 block.sets.forEachIndexed { setIdx, setState ->
                     key(System.identityHashCode(setState)) {
-                        SpreadsheetSetRow(
-                            setIndex = setIdx + 1,
-                            set = setState,
-                            canRemove = block.sets.size > 1,
-                            onRemove = {
-                                val liveIdx = block.sets.indexOf(setState)
-                                if (block.sets.size > 1 && liveIdx in block.sets.indices) {
-                                    val removedSet = block.sets.removeAt(liveIdx)
-                                    onShowUndoSnackbar("Removed Set ${liveIdx + 1}") {
-                                        if (removedSet !in block.sets) {
-                                            block.sets.add(liveIdx.coerceIn(0, block.sets.size), removedSet)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SpreadsheetSetRow(
+                                setIndex = setIdx + 1,
+                                set = setState,
+                                canRemove = block.sets.size > 1,
+                                onRemove = {
+                                    val liveIdx = block.sets.indexOf(setState)
+                                    if (block.sets.size > 1 && liveIdx in block.sets.indices) {
+                                        val removedSet = block.sets.removeAt(liveIdx)
+                                        onShowUndoSnackbar("Removed Set ${liveIdx + 1}") {
+                                            if (removedSet !in block.sets) {
+                                                block.sets.add(liveIdx.coerceIn(0, block.sets.size), removedSet)
+                                            }
                                         }
                                     }
                                 }
+                            )
+                            if (isLegacyBw) {
+                                val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                    .computeEffectiveLoad(
+                                        setState.bodyWeightKgSnapshot ?: block.bodyWeightKgSnapshot,
+                                        setState.value.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 },
+                                        activeUnit
+                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 42.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (eff != null) {
+                                        Text(
+                                            text = "= ${com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatDecimalTrimmed(eff)} $activeUnit",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                    com.fractanomics.crosstraining.ui.components.BandModifierChip(
+                                        bandMode = setState.bandMode,
+                                        bandLabel = setState.bandLabel,
+                                        onClick = { legacyBandSetIdx = setIdx }
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
                 }
+            }
+
+            if (showLegacyBwDialog) {
+                com.fractanomics.crosstraining.ui.components.BodyweightOverrideDialog(
+                    currentBodyWeightKg = block.bodyWeightKgSnapshot ?: block.sets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot,
+                    weightUnit = activeUnit,
+                    isOverridden = block.isBodyWeightOverridden,
+                    onDismiss = { showLegacyBwDialog = false },
+                    onResetToLatest = {
+                        val resolved = resolveBwKg(LocalDate.now())
+                        block.bodyWeightKgSnapshot = resolved
+                        block.isBodyWeightOverridden = false
+                        block.sets.forEach { it.bodyWeightKgSnapshot = resolved }
+                        showLegacyBwDialog = false
+                    },
+                    onConfirm = { newBwKg, alsoSave ->
+                        block.bodyWeightKgSnapshot = newBwKg
+                        block.isBodyWeightOverridden = true
+                        block.sets.forEach { it.bodyWeightKgSnapshot = newBwKg }
+                        if (alsoSave) saveTodayWeighIn?.invoke(newBwKg)
+                        showLegacyBwDialog = false
+                    }
+                )
+            }
+
+            val legBandIdx = legacyBandSetIdx
+            if (legBandIdx != null && legBandIdx in block.sets.indices) {
+                val targetSet = block.sets[legBandIdx]
+                com.fractanomics.crosstraining.ui.components.BandModifierBottomSheet(
+                    initialMode = targetSet.bandMode,
+                    initialLabel = targetSet.bandLabel,
+                    showApplyToRemaining = legBandIdx < block.sets.lastIndex,
+                    onDismiss = { legacyBandSetIdx = null },
+                    onApplyToSet = { mode, label ->
+                        targetSet.bandMode = mode.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE }
+                        targetSet.bandLabel = if (mode == com.fractanomics.crosstraining.data.model.BandModifierMode.NONE) null else label
+                        legacyBandSetIdx = null
+                    },
+                    onApplyToRemaining = { mode, label ->
+                        val cleaned = mode.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE }
+                        val cleanedLabel = if (cleaned == null) null else label
+                        for (i in legBandIdx until block.sets.size) {
+                            block.sets[i].bandMode = cleaned
+                            block.sets[i].bandLabel = cleanedLabel
+                        }
+                        legacyBandSetIdx = null
+                    }
+                )
             }
 
             // Inline Set Helpers Footer
@@ -4636,7 +4841,13 @@ private fun CompactBlockEditor(
                 TextButton(
                     onClick = {
                         val last = block.sets.lastOrNull()
-                        block.sets.add(SetState(reps = last?.reps ?: "", value = last?.value ?: ""))
+                        block.sets.add(
+                            SetState(
+                                reps = last?.reps ?: "",
+                                value = last?.value ?: "",
+                                bodyWeightKgSnapshot = if (isLegacyBw) block.bodyWeightKgSnapshot else null
+                            )
+                        )
                     }
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -4942,7 +5153,11 @@ fun SessionEditorScreen(
 
     val isEditMode = !copy
     val seed = remember(sessionId, copy) {
-        sessionSeed(target, dateOverride = if (copy) LocalDate.now() else null)
+        sessionSeed(
+            s = target,
+            dateOverride = if (copy) LocalDate.now() else null,
+            bodyWeightKgOverrideForCopy = if (copy) viewModel.resolveBodyWeightKgForDate(LocalDate.now()) else null
+        )
     }
     SessionEditorBody(
         viewModel = viewModel,

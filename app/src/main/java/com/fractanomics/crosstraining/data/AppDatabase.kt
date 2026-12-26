@@ -55,7 +55,7 @@ import java.time.LocalDate
         IsometricLog::class,
         CycleScheduleEntry::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -293,6 +293,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `exercises` ADD COLUMN `usesBodyWeight` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `block_sets` ADD COLUMN `bodyWeightKgSnapshot` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `block_sets` ADD COLUMN `bandMode` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `block_sets` ADD COLUMN `bandLabel` TEXT DEFAULT NULL")
+
+                val insertSql = """
+                    INSERT OR IGNORE INTO `exercises` (`name`, `category`, `metricType`, `unit`, `tracksRepMax`, `notes`, `usesBodyWeight`)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+                val newCalisthenics = listOf("Dips", "Chin-ups", "Muscle-ups")
+                for (name in newCalisthenics) {
+                    db.execSQL(
+                        insertSql,
+                        arrayOf(
+                            name,
+                            ExerciseCategory.GYMNASTICS.name,
+                            MetricType.WEIGHT.name,
+                            MetricType.WEIGHT.defaultUnit,
+                            1,
+                            "",
+                            1
+                        )
+                    )
+                }
+
+                db.execSQL(
+                    """
+                    UPDATE `exercises`
+                    SET `usesBodyWeight` = 1
+                    WHERE `name` IN ('Pull-ups', 'Push-ups', 'Dips', 'Chin-ups', 'Muscle-ups', 'Air Squat', 'Toes to Bar', 'Box Jumps')
+                    """.trimIndent()
+                )
+            }
+        }
+
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -315,7 +353,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "crosstraining-demo.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build().also { DEMO = it }
             }
@@ -377,7 +415,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "crosstraining.db"
             )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
             .fallbackToDestructiveMigrationOnDowngrade()
             .addCallback(callback)
             .build()

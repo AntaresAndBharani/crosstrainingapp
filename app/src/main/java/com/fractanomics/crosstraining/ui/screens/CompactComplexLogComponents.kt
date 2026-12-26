@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -1085,6 +1086,20 @@ private fun SetExerciseOverrideDrawer(
     val fieldBg = MaterialTheme.colorScheme.surface
     val activeLabel = stringResource(R.string.complex_status_active)
     val skipLabel = stringResource(R.string.complex_status_skip)
+    val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
+    val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
+    var overrideBwExState by remember { mutableStateOf<LoadedAvailableBlockExerciseState?>(null) }
+    var activeBandTarget by remember { mutableStateOf<Pair<LoadedAvailableBlockExerciseState, Int>?>(null) }
+
+    LaunchedEffect(blockState, blockState.isEditMode) {
+        if (!blockState.isEditMode) {
+            blockState.exerciseSections.forEach { sec ->
+                if (sec.usesBodyWeight && sec.bodyWeightKgSnapshot == null) {
+                    sec.bodyWeightKgSnapshot = resolveBwKg(java.time.LocalDate.now())
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1161,6 +1176,18 @@ private fun SetExerciseOverrideDrawer(
                     }
 
                     if (!isSkipped) {
+                        if (exState.usesBodyWeight && exState.activeMetric == ExerciseTargetMetric.REPS) {
+                            com.fractanomics.crosstraining.ui.components.BodyweightBlockBanner(
+                                bodyWeightKgSnapshot = exState.bodyWeightKgSnapshot,
+                                weightUnit = weightUnit,
+                                isOverridden = exState.isBodyWeightOverridden,
+                                compact = true,
+                                onClick = { overrideBwExState = exState },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp)
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1199,7 +1226,7 @@ private fun SetExerciseOverrideDrawer(
                                 }
                                 InlineCompactInputBox(
                                     value = exState.weights.getOrNull(setIdx).orEmpty(),
-                                    unit = weightUnit,
+                                    unit = if (exState.usesBodyWeight) "+$weightUnit" else weightUnit,
                                     keyboardType = KeyboardType.Decimal,
                                     backgroundColor = if (isDivergent) {
                                         if (isDark) OchreContainerDark else OchreContainerLight
@@ -1207,15 +1234,47 @@ private fun SetExerciseOverrideDrawer(
                                         MaterialTheme.colorScheme.tertiaryContainer
                                     },
                                     borderColor = weightBorder,
-                                    spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} weight in $weightUnit",
+                                    spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} ${if (exState.usesBodyWeight) "added weight" else "weight"} in $weightUnit",
                                     onValueChange = { raw ->
-                                        blockState.updateSetWeight(
-                                            exState,
-                                            setIdx,
+                                        val clean = if (exState.usesBodyWeight) {
+                                            com.fractanomics.crosstraining.ui.components.sanitizeNonNegativeDecimalInput(raw)
+                                        } else {
                                             sanitizeCompactWeightInput(raw)
-                                        )
+                                        }
+                                        blockState.updateSetWeight(exState, setIdx, clean)
                                     },
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (exState.usesBodyWeight && exState.activeMetric == ExerciseTargetMetric.REPS) {
+                            val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                .computeEffectiveLoad(
+                                    exState.bodyWeightKgSnapshot,
+                                    AvailableBlockCodec.normalizedPositiveWeight(exState.weights.getOrNull(setIdx).orEmpty()),
+                                    weightUnit
+                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (eff != null) {
+                                    Text(
+                                        text = "= ${com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatDecimalTrimmed(eff)} $weightUnit",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                com.fractanomics.crosstraining.ui.components.BandModifierChip(
+                                    bandMode = exState.bandModes.getOrNull(setIdx),
+                                    bandLabel = exState.bandLabels.getOrNull(setIdx),
+                                    onClick = { activeBandTarget = exState to setIdx }
                                 )
                             }
                         }
@@ -1259,6 +1318,41 @@ private fun SetExerciseOverrideDrawer(
                 }
             }
         }
+    }
+
+    overrideBwExState?.let { targetEx ->
+        com.fractanomics.crosstraining.ui.components.BodyweightOverrideDialog(
+            currentBodyWeightKg = targetEx.bodyWeightKgSnapshot,
+            weightUnit = weightUnit,
+            isOverridden = targetEx.isBodyWeightOverridden,
+            onDismiss = { overrideBwExState = null },
+            onResetToLatest = {
+                blockState.resetBodyWeightToLatest(targetEx, resolveBwKg(java.time.LocalDate.now()))
+                overrideBwExState = null
+            },
+            onConfirm = { newBwKg, alsoSave ->
+                blockState.overrideBodyWeight(targetEx, newBwKg)
+                if (alsoSave) saveTodayWeighIn?.invoke(newBwKg)
+                overrideBwExState = null
+            }
+        )
+    }
+
+    activeBandTarget?.let { (targetEx, bandIdx) ->
+        com.fractanomics.crosstraining.ui.components.BandModifierBottomSheet(
+            initialMode = targetEx.bandModes.getOrNull(bandIdx),
+            initialLabel = targetEx.bandLabels.getOrNull(bandIdx),
+            showApplyToRemaining = bandIdx < blockState.complexSetCount - 1,
+            onDismiss = { activeBandTarget = null },
+            onApplyToSet = { mode, label ->
+                blockState.updateSetBand(targetEx, bandIdx, mode, label)
+                activeBandTarget = null
+            },
+            onApplyToRemaining = { mode, label ->
+                blockState.applyBandToRemainingSets(targetEx, bandIdx, mode, label)
+                activeBandTarget = null
+            }
+        )
     }
 }
 
@@ -1410,6 +1504,20 @@ private fun CompactComplexByExerciseView(
     val skipSwitchText = MaterialTheme.colorScheme.onSurfaceVariant
     val activeLabel = stringResource(R.string.complex_status_active)
     val skipLabel = stringResource(R.string.complex_status_skip)
+    val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
+    val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
+    var overrideBwExState by remember { mutableStateOf<LoadedAvailableBlockExerciseState?>(null) }
+    var activeBandTarget by remember { mutableStateOf<Pair<LoadedAvailableBlockExerciseState, Int>?>(null) }
+
+    LaunchedEffect(blockState, blockState.isEditMode) {
+        if (!blockState.isEditMode) {
+            blockState.exerciseSections.forEach { sec ->
+                if (sec.usesBodyWeight && sec.bodyWeightKgSnapshot == null) {
+                    sec.bodyWeightKgSnapshot = resolveBwKg(java.time.LocalDate.now())
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1505,6 +1613,16 @@ private fun CompactComplexByExerciseView(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            if (exState.usesBodyWeight && exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                com.fractanomics.crosstraining.ui.components.BodyweightBlockBanner(
+                                    bodyWeightKgSnapshot = exState.bodyWeightKgSnapshot,
+                                    weightUnit = weightUnit,
+                                    isOverridden = exState.isBodyWeightOverridden,
+                                    compact = true,
+                                    onClick = { overrideBwExState = exState },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             if (!exState.targetBanner.isNullOrBlank()) {
                                 Text(
                                     text = exState.targetBanner,
@@ -1514,88 +1632,125 @@ private fun CompactComplexByExerciseView(
                             }
                             for (setIdx in 0 until setCount) {
                                 val isSkipped = exState.skippedFlags.getOrElse(setIdx) { false }
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = "S${setIdx + 1}",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.width(30.dp)
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isSkipped) skipSwitchBg else activeSwitchBg,
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 60.dp, minHeight = 48.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(role = Role.Switch) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                blockState.toggleComplexExerciseSkipped(exState, setIdx)
-                                            }
-                                            .semantics {
-                                                stateDescription = if (isSkipped) skipLabel else activeLabel
-                                                contentDescription = "${exState.exerciseName} Set ${setIdx + 1}"
-                                            }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isSkipped) skipLabel else activeLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isSkipped) skipSwitchText else activeSwitchText
-                                            )
-                                        }
-                                    }
-                                    if (!isSkipped) {
-                                        val (targetVal, targetPlaceholder) =
-                                            compactTargetInputValueAndPlaceholder(exState, setIdx)
-                                        InlineCompactInputBox(
-                                            value = targetVal,
-                                            placeholder = targetPlaceholder,
-                                            unit = exState.activeMetric.compactUnit,
-                                            keyboardType = if (exState.activeMetric == ExerciseTargetMetric.REPS) {
-                                                KeyboardType.Number
-                                            } else {
-                                                KeyboardType.Decimal
-                                            },
-                                            backgroundColor = fieldBg,
-                                            borderColor = rowBorder,
-                                            spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} ${exState.activeMetric.label}",
-                                            onValueChange = { raw ->
-                                                if (exState.activeMetric == ExerciseTargetMetric.REPS) {
-                                                    blockState.updateSetReps(exState, setIdx, raw)
-                                                } else {
-                                                    blockState.updateSetMetricValue(exState, setIdx, raw)
-                                                }
-                                            },
-                                            modifier = Modifier.weight(1f)
+                                        Text(
+                                            text = "S${setIdx + 1}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.width(30.dp)
                                         )
-                                        if (exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSkipped) skipSwitchBg else activeSwitchBg,
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 60.dp, minHeight = 48.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Switch) {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    blockState.toggleComplexExerciseSkipped(exState, setIdx)
+                                                }
+                                                .semantics {
+                                                    stateDescription = if (isSkipped) skipLabel else activeLabel
+                                                    contentDescription = "${exState.exerciseName} Set ${setIdx + 1}"
+                                                }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isSkipped) skipLabel else activeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSkipped) skipSwitchText else activeSwitchText
+                                                )
+                                            }
+                                        }
+                                        if (!isSkipped) {
+                                            val (targetVal, targetPlaceholder) =
+                                                compactTargetInputValueAndPlaceholder(exState, setIdx)
                                             InlineCompactInputBox(
-                                                value = exState.weights.getOrNull(setIdx).orEmpty(),
-                                                unit = weightUnit,
-                                                keyboardType = KeyboardType.Decimal,
+                                                value = targetVal,
+                                                placeholder = targetPlaceholder,
+                                                unit = exState.activeMetric.compactUnit,
+                                                keyboardType = if (exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                                    KeyboardType.Number
+                                                } else {
+                                                    KeyboardType.Decimal
+                                                },
                                                 backgroundColor = fieldBg,
                                                 borderColor = rowBorder,
-                                                spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} weight in $weightUnit",
+                                                spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} ${exState.activeMetric.label}",
                                                 onValueChange = { raw ->
-                                                    blockState.updateSetWeight(
-                                                        exState,
-                                                        setIdx,
-                                                        sanitizeCompactWeightInput(raw)
-                                                    )
+                                                    if (exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                                        blockState.updateSetReps(exState, setIdx, raw)
+                                                    } else {
+                                                        blockState.updateSetMetricValue(exState, setIdx, raw)
+                                                    }
                                                 },
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            if (exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                                InlineCompactInputBox(
+                                                    value = exState.weights.getOrNull(setIdx).orEmpty(),
+                                                    unit = if (exState.usesBodyWeight) "+$weightUnit" else weightUnit,
+                                                    keyboardType = KeyboardType.Decimal,
+                                                    backgroundColor = fieldBg,
+                                                    borderColor = rowBorder,
+                                                    spokenLabel = "${exState.exerciseName} Set ${setIdx + 1} ${if (exState.usesBodyWeight) "added weight" else "weight"} in $weightUnit",
+                                                    onValueChange = { raw ->
+                                                        val clean = if (exState.usesBodyWeight) {
+                                                            com.fractanomics.crosstraining.ui.components.sanitizeNonNegativeDecimalInput(raw)
+                                                        } else {
+                                                            sanitizeCompactWeightInput(raw)
+                                                        }
+                                                        blockState.updateSetWeight(exState, setIdx, clean)
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
                                         }
-                                    } else {
-                                        Spacer(Modifier.weight(1f))
+                                    }
+                                    if (!isSkipped && exState.usesBodyWeight && exState.activeMetric == ExerciseTargetMetric.REPS) {
+                                        val eff = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                                            .computeEffectiveLoad(
+                                                exState.bodyWeightKgSnapshot,
+                                                AvailableBlockCodec.normalizedPositiveWeight(exState.weights.getOrNull(setIdx).orEmpty()),
+                                                weightUnit
+                                            )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 36.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (eff != null) {
+                                                Text(
+                                                    text = "= ${com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatDecimalTrimmed(eff)} $weightUnit",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                            com.fractanomics.crosstraining.ui.components.BandModifierChip(
+                                                bandMode = exState.bandModes.getOrNull(setIdx),
+                                                bandLabel = exState.bandLabels.getOrNull(setIdx),
+                                                onClick = { activeBandTarget = exState to setIdx }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1604,5 +1759,40 @@ private fun CompactComplexByExerciseView(
                 }
             }
         }
+    }
+
+    overrideBwExState?.let { targetEx ->
+        com.fractanomics.crosstraining.ui.components.BodyweightOverrideDialog(
+            currentBodyWeightKg = targetEx.bodyWeightKgSnapshot,
+            weightUnit = weightUnit,
+            isOverridden = targetEx.isBodyWeightOverridden,
+            onDismiss = { overrideBwExState = null },
+            onResetToLatest = {
+                blockState.resetBodyWeightToLatest(targetEx, resolveBwKg(java.time.LocalDate.now()))
+                overrideBwExState = null
+            },
+            onConfirm = { newBwKg, alsoSave ->
+                blockState.overrideBodyWeight(targetEx, newBwKg)
+                if (alsoSave) saveTodayWeighIn?.invoke(newBwKg)
+                overrideBwExState = null
+            }
+        )
+    }
+
+    activeBandTarget?.let { (targetEx, bandIdx) ->
+        com.fractanomics.crosstraining.ui.components.BandModifierBottomSheet(
+            initialMode = targetEx.bandModes.getOrNull(bandIdx),
+            initialLabel = targetEx.bandLabels.getOrNull(bandIdx),
+            showApplyToRemaining = bandIdx < blockState.complexSetCount - 1,
+            onDismiss = { activeBandTarget = null },
+            onApplyToSet = { mode, label ->
+                blockState.updateSetBand(targetEx, bandIdx, mode, label)
+                activeBandTarget = null
+            },
+            onApplyToRemaining = { mode, label ->
+                blockState.applyBandToRemainingSets(targetEx, bandIdx, mode, label)
+                activeBandTarget = null
+            }
+        )
     }
 }

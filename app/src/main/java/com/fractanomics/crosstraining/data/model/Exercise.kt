@@ -21,5 +21,6 @@ data class Exercise(
     val metricType: MetricType = MetricType.WEIGHT,
     val unit: String = MetricType.WEIGHT.defaultUnit,
     val tracksRepMax: Boolean = true,
-    val notes: String = ""
+    val notes: String = "",
+    val usesBodyWeight: Boolean = false
 )

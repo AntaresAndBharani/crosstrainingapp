@@ -34,5 +34,8 @@ data class BlockSet(
     val metricValue: Double? = null,
     val isWarmup: Boolean = false,
     val isFailed: Boolean = false,
-    val notes: String = ""
+    val notes: String = "",
+    val bodyWeightKgSnapshot: Double? = null,
+    val bandMode: BandModifierMode? = null,
+    val bandLabel: String? = null
 )

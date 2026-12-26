@@ -185,3 +185,106 @@ internal fun formatBlockSetToken(
     val suffix = if (set.isFailed) " ✗" else ""
     return "$prefix$core$suffix"
 }
+
+/** Per-block projection for bodyweight-enabled exercises on ProgressScreen. */
+data class BodyweightBlockProjection(
+    val blockPerformance: BlockPerformance,
+    val workingValues: List<Double>,
+    val assistedBaselineValues: List<Double>,
+    val assistedBandLabels: List<String>,
+    val top: Double?,
+    val average: Double?,
+    val volume: Double?,
+    val bodyWeightKgSnapshot: Double?,
+    val isLegacyNoBw: Boolean,
+    val hasOnlyAssistedSets: Boolean
+)
+
+/**
+ * Evaluates a single [BlockPerformance] under [mode] (`TOTAL_LOAD` or `ADDED_LOAD`).
+ * - `ASSIST` sets are excluded from [workingValues] / [top] / [average] / [volume].
+ * - When [includeAssistedBands] is true, `ASSIST` sets emit into [assistedBaselineValues]
+ *   at the BW baseline (in `TOTAL_LOAD`) or `0.0` (in `ADDED_LOAD`).
+ * - Pure BW sets (`added == 0`) emit `0.0` in `ADDED_LOAD` mode (never mixing reps and kg).
+ * - Untouched legacy sets (`bodyWeightKgSnapshot == null`) emit `0.0` with [isLegacyNoBw] = true.
+ */
+fun BlockPerformance.evaluateBodyweightPerformance(
+    mode: com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode,
+    includeAssistedBands: Boolean,
+    weightUnit: String?
+): BodyweightBlockProjection {
+    val unassistedSets = workingSets.filter {
+        it.bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST
+    }
+    val assistedSets = workingSets.filter {
+        it.bandMode == com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST
+    }
+
+    fun loadForSet(s: BlockSet): Double {
+        val bwSnapshot = s.bodyWeightKgSnapshot
+        val added = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.normalizedAddedLoad(s.weight)
+        return when (mode) {
+            com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD ->
+                if (bwSnapshot != null) {
+                    com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                        .computeEffectiveLoad(bwSnapshot, added, weightUnit)?.toDouble() ?: 0.0
+                } else {
+                    added
+                }
+            com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.ADDED_LOAD -> added
+        }
+    }
+
+    val primaryValues = unassistedSets.map(::loadForSet)
+    val assistedValues = if (includeAssistedBands) {
+        assistedSets.map { s ->
+            when (mode) {
+                com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.TOTAL_LOAD ->
+                    s.bodyWeightKgSnapshot?.let {
+                        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+                            .kgToDisplayUnit(java.math.BigDecimal.valueOf(it), weightUnit).toDouble()
+                    } ?: 0.0
+                com.fractanomics.crosstraining.data.analytics.BodyweightProgressMetricMode.ADDED_LOAD -> 0.0
+            }
+        }
+    } else {
+        emptyList()
+    }
+    val assistedLabels = if (includeAssistedBands) {
+        assistedSets.mapNotNull {
+            com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.formatBandTag(it.bandMode, it.bandLabel)
+        }
+    } else {
+        emptyList()
+    }
+
+    val tonnageTotal = tonnageSets
+        .filter { it.bandMode != com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST && it.reps > 0 }
+        .fold(java.math.BigDecimal.ZERO) { acc, s ->
+            acc.add(java.math.BigDecimal.valueOf(loadForSet(s)).multiply(java.math.BigDecimal.valueOf(s.reps.toLong())))
+        }
+    val volumeVal = if (unassistedSets.isEmpty()) {
+        null
+    } else {
+        tonnageTotal.setScale(1, java.math.RoundingMode.HALF_UP).toDouble()
+    }
+
+    val primarySnapshot = unassistedSets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
+        ?: workingSets.firstOrNull { it.bodyWeightKgSnapshot != null }?.bodyWeightKgSnapshot
+    val isLegacy = workingSets.isNotEmpty() && workingSets.all { it.bodyWeightKgSnapshot == null }
+    val onlyAssisted = workingSets.isNotEmpty() && unassistedSets.isEmpty() && assistedSets.isNotEmpty()
+
+    return BodyweightBlockProjection(
+        blockPerformance = this,
+        workingValues = primaryValues,
+        assistedBaselineValues = assistedValues,
+        assistedBandLabels = assistedLabels,
+        top = primaryValues.maxOrNull(),
+        average = primaryValues.takeIf { it.isNotEmpty() }?.average(),
+        volume = volumeVal,
+        bodyWeightKgSnapshot = primarySnapshot,
+        isLegacyNoBw = isLegacy,
+        hasOnlyAssistedSets = onlyAssisted
+    )
+}
+

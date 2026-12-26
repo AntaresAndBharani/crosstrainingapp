@@ -528,8 +528,14 @@ object UserCloudSyncManager {
                     .mapIndexed { sIdx, s -> ((s["position"] as? Number)?.toInt() ?: sIdx) to s }
                     .sortedBy { it.first }
                     .joinToString(",") { (_, s) ->
+                        val bwSig = (s["bodyWeightKgSnapshot"] as? Number)?.toDouble()?.let {
+                            java.math.BigDecimal.valueOf(it).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                        } ?: ""
+                        val bandModeSig = (s["bandMode"] as? String)?.trim()?.uppercase() ?: ""
+                        val bandLabelSig = (s["bandLabel"] as? String)?.trim()?.lowercase() ?: ""
                         "${(s["groupIndex"] as? Number)?.toInt()}:${(s["reps"] as? Number)?.toInt()}:" +
-                            "${num(s, "weight")}:${num(s, "metricValue")}:${s["isWarmup"] == true}:${s["isFailed"] == true}"
+                            "${num(s, "weight")}:${num(s, "metricValue")}:${s["isWarmup"] == true}:${s["isFailed"] == true}:" +
+                            "$bwSig:$bandModeSig:$bandLabelSig"
                     }
                 "${str(bMap, "name")}#${bMap["kind"]}#${str(bMap, "format")}#${str(bMap, "scheme")}#" +
                     "$exerciseRef#${str(bMap, "resultText")}#${num(bMap, "resultValue")}#[$setsSig]"
@@ -571,6 +577,9 @@ object UserCloudSyncManager {
                     st.groupIndex?.let { setMap["groupIndex"] = it }
                     st.weight?.let { setMap["weight"] = it }
                     st.metricValue?.let { setMap["metricValue"] = it }
+                    st.bodyWeightKgSnapshot?.let { setMap["bodyWeightKgSnapshot"] = it }
+                    st.bandMode?.let { setMap["bandMode"] = it.name }
+                    st.bandLabel?.let { setMap["bandLabel"] = it }
                     setMap
                 }
             )
@@ -631,7 +640,8 @@ object UserCloudSyncManager {
                                     "category" to ex.category.name,
                                     "metricType" to ex.metricType.name,
                                     "unit" to ex.unit,
-                                    "tracksRepMax" to ex.tracksRepMax
+                                    "tracksRepMax" to ex.tracksRepMax,
+                                    "usesBodyWeight" to ex.usesBodyWeight
                                 )
                             }
                             uploadCollectionWithGuard(
@@ -785,7 +795,10 @@ object UserCloudSyncManager {
                                                     "metricValue" to st.metricValue,
                                                     "isWarmup" to st.isWarmup,
                                                     "isFailed" to st.isFailed,
-                                                    "notes" to st.notes
+                                                    "notes" to st.notes,
+                                                    "bodyWeightKgSnapshot" to st.bodyWeightKgSnapshot,
+                                                    "bandMode" to st.bandMode?.name,
+                                                    "bandLabel" to st.bandLabel
                                                 )
                                             }
                                         )
@@ -1161,8 +1174,13 @@ object UserCloudSyncManager {
                         val name = map["name"] as? String ?: return@forEach
                         val category = runCatching { ExerciseCategory.valueOf(map["category"] as String) }.getOrDefault(ExerciseCategory.BARBELL)
                         val metricType = runCatching { MetricType.valueOf(map["metricType"] as String) }.getOrDefault(MetricType.WEIGHT)
+                        val remoteUsesBw: Boolean? = if (map.containsKey("usesBodyWeight")) {
+                            map["usesBodyWeight"] as? Boolean
+                        } else {
+                            null
+                        }
                         val localEx = if (shouldImport(map)) {
-                            repo.getOrCreateExercise(name, category, metricType)
+                            repo.upsertExerciseFromCloud(name, category, metricType, remoteUsesBw)
                         } else {
                             // Map onto an existing local exercise only; never resurrect a locally deleted one.
                             localExercises.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
@@ -1748,7 +1766,10 @@ object UserCloudSyncManager {
                                         metricValue = (sMapItem["metricValue"] as? Number)?.toDouble()?.takeIf { it > 0.0 },
                                         isWarmup = sMapItem["isWarmup"] as? Boolean ?: false,
                                         isFailed = sMapItem["isFailed"] as? Boolean ?: false,
-                                        notes = sMapItem["notes"] as? String ?: ""
+                                        notes = sMapItem["notes"] as? String ?: "",
+                                        bodyWeightKgSnapshot = (sMapItem["bodyWeightKgSnapshot"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 },
+                                        bandMode = com.fractanomics.crosstraining.data.model.BandModifierMode.fromToken(sMapItem["bandMode"] as? String),
+                                        bandLabel = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics.sanitizeBandLabel(sMapItem["bandLabel"] as? String)
                                     )
                                 }
                                 com.fractanomics.crosstraining.data.BlockInsert(block = block, sets = sets)

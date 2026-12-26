@@ -114,3 +114,27 @@ enum class WeightMeasureSource(val label: String) {
     REAL("Real"),
     THEORETICAL("Theoretical")
 }
+
+/**
+ * Qualitative resistance-band modifier applied to a bodyweight set.
+ * Bands are intentionally qualitative (no fabricated kg offset).
+ *
+ * - [NONE]: No resistance band applied.
+ * - [ASSIST]: Band unloads part of body weight; excluded from RepMax PRs and CycleGoal weight targets.
+ * - [RESIST]: Band adds tension on top of body weight + external load; counts at numeric load (`BW + added`).
+ */
+enum class BandModifierMode(val label: String) {
+    NONE("None"),
+    ASSIST("Assist"),
+    RESIST("Resist");
+
+    companion object {
+        fun fromToken(token: String?): BandModifierMode? = when (token?.trim()?.uppercase()) {
+            "NONE" -> NONE
+            "ASSIST" -> ASSIST
+            "RESIST" -> RESIST
+            else -> null
+        }
+    }
+}
+

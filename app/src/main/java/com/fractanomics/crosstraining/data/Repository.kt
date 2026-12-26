@@ -391,7 +391,8 @@ class Repository(
     suspend fun getOrCreateExercise(
         name: String,
         category: ExerciseCategory = ExerciseCategory.BARBELL,
-        metricType: MetricType = MetricType.WEIGHT
+        metricType: MetricType = MetricType.WEIGHT,
+        usesBodyWeight: Boolean = false
     ): Exercise {
         val trimmed = name.trim()
         exerciseDao.byName(trimmed)?.let { return it }
@@ -401,11 +402,40 @@ class Repository(
                 category = category,
                 metricType = metricType,
                 unit = metricType.defaultUnit,
-                tracksRepMax = metricType.tracksRepMax
+                tracksRepMax = metricType.tracksRepMax,
+                usesBodyWeight = usesBodyWeight
             )
         )
         // insert() may IGNORE on a race; fall back to a lookup to be safe.
         return exerciseDao.byId(newId) ?: exerciseDao.byName(trimmed)!!
+    }
+
+    /**
+     * Imports or updates an exercise from cloud sync. When [usesBodyWeight] is non-null and
+     * differs from the existing local flag, updates the stored exercise in place.
+     */
+    suspend fun upsertExerciseFromCloud(
+        name: String,
+        category: ExerciseCategory = ExerciseCategory.BARBELL,
+        metricType: MetricType = MetricType.WEIGHT,
+        usesBodyWeight: Boolean? = null
+    ): Exercise {
+        val trimmed = name.trim()
+        val existing = exerciseDao.byName(trimmed)
+        if (existing != null) {
+            if (usesBodyWeight != null && existing.usesBodyWeight != usesBodyWeight) {
+                val updated = existing.copy(usesBodyWeight = usesBodyWeight)
+                exerciseDao.update(updated)
+                return updated
+            }
+            return existing
+        }
+        return getOrCreateExercise(
+            name = trimmed,
+            category = category,
+            metricType = metricType,
+            usesBodyWeight = usesBodyWeight ?: false
+        )
     }
 
     // --- Routines -------------------------------------------------------------
@@ -1040,7 +1070,10 @@ class Repository(
         blocks.sortedBy { it.block.position }.joinToString("|") { bws ->
             val b = bws.block
             val setsSig = bws.sets.sortedBy { it.position }.joinToString(",") { s ->
-                "${s.groupIndex}:${s.reps}:${normalizeWeightValue(s.weight ?: 0.0)}:${normalizeWeightValue(s.metricValue ?: 0.0)}:${s.isWarmup}:${s.isFailed}"
+                val bwSig = s.bodyWeightKgSnapshot?.let { normalizeWeightValue(it).toPlainString() } ?: ""
+                val bandModeSig = s.bandMode?.name ?: ""
+                val bandLabelSig = s.bandLabel?.trim()?.lowercase() ?: ""
+                "${s.groupIndex}:${s.reps}:${normalizeWeightValue(s.weight ?: 0.0)}:${normalizeWeightValue(s.metricValue ?: 0.0)}:${s.isWarmup}:${s.isFailed}:$bwSig:$bandModeSig:$bandLabelSig"
             }
             "${b.name.trim().lowercase()}#${b.kind.name}#${b.format.trim().lowercase()}#${b.scheme.trim().lowercase()}#${b.mainExerciseId ?: 0L}#${b.resultText.trim().lowercase()}#${normalizeWeightValue(b.resultValue ?: 0.0)}#[$setsSig]"
         }

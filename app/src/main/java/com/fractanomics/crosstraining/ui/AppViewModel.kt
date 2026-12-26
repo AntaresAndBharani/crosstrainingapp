@@ -472,6 +472,15 @@ class AppViewModel(
         data.setWeightUnit(unit)
     }
 
+    /**
+     * Resolves the latest non-deleted body weight in kg with `date <= sessionDate` (unbounded lookback).
+     * Returns `0.0` silently when no prior weigh-in exists.
+     */
+    fun resolveBodyWeightKgForDate(date: LocalDate): Double =
+        com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
+            .resolveBodyWeightKgForDate(date, weightEntries.value)
+            .toDouble()
+
     fun saveWeightEntry(
         weightKg: Double,
         date: LocalDate = LocalDate.now(),
@@ -1545,7 +1554,10 @@ class AppViewModel(
                         metricValue = sd.metricValue,
                         isWarmup = sd.isWarmup,
                         isFailed = sd.isFailed,
-                        notes = sd.notes
+                        notes = sd.notes,
+                        bodyWeightKgSnapshot = sd.bodyWeightKgSnapshot,
+                        bandMode = sd.bandMode,
+                        bandLabel = sd.bandLabel
                     )
                 },
                 newRepMax = legacyRepMax,

@@ -105,9 +105,15 @@ object LibraryDraftCodec {
         ActiveWorkoutDraftCodec.writeKV(sb, "originalName", draft.originalName)
         ActiveWorkoutDraftCodec.writeKV(sb, "originalCategory", draft.originalCategory)
         ActiveWorkoutDraftCodec.writeKV(sb, "originalMetricType", draft.originalMetricType)
+        if (draft.originalUsesBodyWeight) {
+            ActiveWorkoutDraftCodec.writeKVRaw(sb, "originalUsesBodyWeight") { sb.append(true) }
+        }
         ActiveWorkoutDraftCodec.writeKV(sb, "name", draft.name)
         ActiveWorkoutDraftCodec.writeKV(sb, "category", draft.category)
         ActiveWorkoutDraftCodec.writeKV(sb, "metricType", draft.metricType)
+        if (draft.usesBodyWeight) {
+            ActiveWorkoutDraftCodec.writeKVRaw(sb, "usesBodyWeight") { sb.append(true) }
+        }
         ActiveWorkoutDraftCodec.writeKVLong(sb, "updatedAtEpochMillis", draft.updatedAtEpochMillis)
         sb.append('}')
     }
@@ -162,9 +168,11 @@ object LibraryDraftCodec {
             originalName = m["originalName"] as? String ?: "",
             originalCategory = m["originalCategory"] as? String ?: ExerciseCategory.BARBELL.name,
             originalMetricType = m["originalMetricType"] as? String ?: MetricType.WEIGHT.name,
+            originalUsesBodyWeight = m["originalUsesBodyWeight"] as? Boolean ?: false,
             name = m["name"] as? String ?: "",
             category = m["category"] as? String ?: ExerciseCategory.BARBELL.name,
             metricType = m["metricType"] as? String ?: MetricType.WEIGHT.name,
+            usesBodyWeight = m["usesBodyWeight"] as? Boolean ?: false,
             updatedAtEpochMillis = (m["updatedAtEpochMillis"] as? Number)?.toLong() ?: 0L
         )
 }
