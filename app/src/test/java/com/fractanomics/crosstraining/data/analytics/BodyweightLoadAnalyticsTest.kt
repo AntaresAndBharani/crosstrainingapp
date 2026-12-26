@@ -74,6 +74,17 @@ class BodyweightLoadAnalyticsTest {
     }
 
     @Test
+    fun cycleGoal_timeAndDistanceGoalsIgnoreBodyweightSnapshot() {
+        // A BW-snapshot set logged against a TIME / DISTANCE goal must keep its raw metric value
+        // instead of being replaced by the effective bodyweight load.
+        val timedHold = BlockSet(blockId = 1, position = 0, reps = 1, weight = null, metricValue = 45.0, bodyWeightKgSnapshot = 78.5)
+        assertEquals(45.0, CycleGoal.extractBestWorkingSetMetricValue(listOf(timedHold), MetricType.TIME, "kg")!!, 0.001)
+
+        val distance = timedHold.copy(metricValue = 400.0)
+        assertEquals(400.0, CycleGoal.extractBestWorkingSetMetricValue(listOf(distance), MetricType.DISTANCE, "kg")!!, 0.001)
+    }
+
+    @Test
     fun dynamicAddedLoadRepMax_divergesCorrectlyWhenBodyweightDrops() {
         val exId = 42L
         val s1 = SessionWithBlocks(

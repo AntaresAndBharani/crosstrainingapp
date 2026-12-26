@@ -220,13 +220,18 @@ data class CycleGoal(
                             ?: set.reps.toDouble().takeIf { it > 0.0 }
                     }
                     .maxOrNull()
-                else -> workingSets
+                // Bodyweight effective load (BW snapshot + added) and ASSIST exclusion only apply to
+                // load-based goals; DISTANCE / TIME goals keep their raw metric value.
+                MetricType.WEIGHT -> workingSets
                     .filter { it.bandMode != BandModifierMode.ASSIST }
                     .mapNotNull { set ->
                         val effective = com.fractanomics.crosstraining.data.analytics.BodyweightLoadAnalytics
                             .computeEffectiveLoad(set, weightUnit)?.toDouble()
                         (effective ?: set.weight ?: set.metricValue)?.takeIf { v -> v > 0.0 }
                     }
+                    .maxOrNull()
+                else -> workingSets
+                    .mapNotNull { (it.weight ?: it.metricValue)?.takeIf { v -> v > 0.0 } }
                     .maxOrNull()
             }
         }

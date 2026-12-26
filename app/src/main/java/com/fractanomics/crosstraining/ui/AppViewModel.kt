@@ -431,8 +431,15 @@ class AppViewModel(
         data.repositoryFlow.flatMapLatest { it.allSessions }.stateInDefault(emptyList())
     val repMaxes: StateFlow<List<RepMax>> =
         data.repositoryFlow.flatMapLatest { it.allRepMaxes }.stateInDefault(emptyList())
+    /**
+     * Shared eagerly (not `WhileSubscribed`) because [resolveBodyWeightKgForDate] reads `.value`
+     * synchronously from logging surfaces (Session Editor / Log Session) that do not collect this flow.
+     * A lazily-shared flow would still hold its `emptyList()` seed on a cold start, so bodyweight blocks
+     * would silently snapshot `0 kg` instead of the athlete's latest weigh-in.
+     */
     val weightEntries: StateFlow<List<com.fractanomics.crosstraining.data.model.WeightEntry>> =
-        data.repositoryFlow.flatMapLatest { it.weightEntries }.stateInDefault(emptyList())
+        data.repositoryFlow.flatMapLatest { it.weightEntries }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val dailyLogs: StateFlow<List<DailyLog>> =
         data.repositoryFlow.flatMapLatest { it.dailyLogs }.stateInDefault(emptyList())
     val isometricLogs: StateFlow<List<com.fractanomics.crosstraining.data.model.IsometricLog>> =
