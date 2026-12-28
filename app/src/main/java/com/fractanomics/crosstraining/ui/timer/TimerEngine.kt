@@ -460,10 +460,12 @@ class TimerEngine(
             var minUsefulDelta = 0
             var maxUsefulDelta = 0
             var first = true
+            val minRoundSec = config.minPerRoundSeconds()
+            val maxRoundSec = config.maxPerRoundSeconds()
             for (r in firstFuture..lastFuture) {
                 val base = config.baseWorkDurationSecondsForRound(r)
-                val low = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS - base
-                val high = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS - base
+                val low = minRoundSec - base
+                val high = maxRoundSec - base
                 if (first) {
                     minUsefulDelta = low
                     maxUsefulDelta = high
@@ -485,7 +487,7 @@ class TimerEngine(
 
     /**
      * Sets the carry-forward work/interval duration for all remaining rounds `currentRound + 1..totalRounds`.
-     * - For Wave EMOM, computes the shift delta relative to the next round's baseline so the wave shape is preserved.
+     * - For per-round EMOM schedules, computes the shift delta relative to the next round's baseline so the schedule shape is preserved.
      * - For all other modes, clamps `>= 5s` and sets the uniform override as before.
      */
     fun setRemainingRoundsDuration(newSeconds: Int) {
@@ -493,8 +495,8 @@ class TimerEngine(
         if (!canEditRemainingRounds(current)) return
         if (config.isWaveEmom) {
             val clamped = newSeconds.coerceIn(
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS,
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+                config.minPerRoundSeconds(),
+                config.maxPerRoundSeconds()
             )
             val nextRoundBase = config.baseWorkDurationSecondsForRound((current.currentRound + 1).coerceAtLeast(1))
             val delta = clamped - nextRoundBase

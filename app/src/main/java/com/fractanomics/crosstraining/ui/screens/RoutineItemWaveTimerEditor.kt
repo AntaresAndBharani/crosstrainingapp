@@ -66,9 +66,11 @@ fun RoutineItemWaveTimerEditor(
     onToggleEnabled: (Boolean) -> Unit,
     onUpdateSetDuration: (setIndex: Int, newSeconds: Int) -> Unit,
     onResetDefaultWave: () -> Unit,
+    setSetupTimerSummary: String? = null,
     modifier: Modifier = Modifier
 ) {
     val enabled = timerSpec != null
+    val hasSetSetupSchedule = !setSetupTimerSummary.isNullOrBlank()
     val isInvalid = !isDailyRoutineTimerSpecValid(timerSpec)
     val intervals = timerSpec?.waveIntervalSeconds.orEmpty()
     var selectedChipIndex by remember(intervals.size) {
@@ -78,10 +80,15 @@ fun RoutineItemWaveTimerEditor(
         selectedChipIndex = intervals.lastIndex
     }
 
-    val summaryText = if (timerSpec != null) {
-        "Wave timer: ${timerSpec.formatCompactSummary()}"
-    } else {
-        "Wave timer: Off (flat E3MOM 3:00)"
+    val summaryText = when {
+        timerSpec != null && hasSetSetupSchedule ->
+            "Wave timer: ${timerSpec.formatCompactSummary()} (overrides Set Setup)"
+        timerSpec != null ->
+            "Wave timer: ${timerSpec.formatCompactSummary()}"
+        hasSetSetupSchedule ->
+            "Set setup timer: $setSetupTimerSummary"
+        else ->
+            "Wave timer: Off (flat E3MOM 3:00)"
     }
 
     Column(
@@ -93,6 +100,7 @@ fun RoutineItemWaveTimerEditor(
             color = when {
                 isInvalid -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                 enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                hasSetSetupSchedule -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
                 else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
             },
             modifier = Modifier
@@ -113,17 +121,19 @@ fun RoutineItemWaveTimerEditor(
                     tint = when {
                         isInvalid -> MaterialTheme.colorScheme.error
                         enabled -> MaterialTheme.colorScheme.primary
+                        hasSetSetupSchedule -> MaterialTheme.colorScheme.tertiary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = summaryText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Normal,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = if (enabled || hasSetSetupSchedule) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
                         isInvalid -> MaterialTheme.colorScheme.error
                         enabled -> MaterialTheme.colorScheme.primary
+                        hasSetSetupSchedule -> MaterialTheme.colorScheme.onTertiaryContainer
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 2,

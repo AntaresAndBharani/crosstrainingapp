@@ -330,6 +330,25 @@ object ContinuousTimerUiResolver {
 
     /** Optional contextual sub-line shown directly under the primary hero clock. */
     fun formatSecondaryClockHint(snapshot: TimerSnapshot): String? = when {
+        snapshot.phase == TimerPhase.WORK && snapshot.activeConfig.isSetSetupSchedule -> {
+            val currentDur = formatClock(snapshot.roundTotalSeconds)
+            val currentRole = snapshot.activeConfig.labelForRound(snapshot.currentRound)
+            val currentPart = if (currentRole != null) "$currentRole $currentDur" else "Set ${snapshot.currentRound} $currentDur"
+            if (snapshot.currentRound < snapshot.totalRounds) {
+                val nextRound = snapshot.currentRound + 1
+                val nextDur = formatClock(
+                    snapshot.activeConfig.effectiveWorkDurationSecondsForRound(
+                        round1Based = nextRound,
+                        remainingOverrideOrDelta = snapshot.remainingRoundsDurationOverrideSeconds
+                    )
+                )
+                val nextRole = snapshot.activeConfig.labelForRound(nextRound)
+                val nextPart = if (nextRole != null) "$nextRole $nextDur" else nextDur
+                "$currentPart • Next: $nextPart"
+            } else {
+                "$currentPart • Final set"
+            }
+        }
         snapshot.phase == TimerPhase.WORK && snapshot.activeConfig.isWaveEmom -> {
             val currentDur = formatClock(snapshot.roundTotalSeconds)
             if (snapshot.currentRound < snapshot.totalRounds) {
@@ -392,8 +411,13 @@ object ContinuousTimerUiResolver {
                 "Cap ${formatClock(snapshot.roundTotalSeconds)}$suffix"
             }
             snapshot.totalRounds > 1 -> {
+                val rolePrefix = if (snapshot.activeConfig.isSetSetupSchedule) {
+                    snapshot.activeConfig.labelForRound(snapshot.currentRound)?.let { "$it " }.orEmpty()
+                } else {
+                    ""
+                }
                 val suffix = if (hasQueue) " • ${snapshot.currentStageIndex}/${snapshot.totalPlannedStages}" else ""
-                "R${snapshot.currentRound}/${snapshot.totalRounds}$suffix"
+                "${rolePrefix}R${snapshot.currentRound}/${snapshot.totalRounds}$suffix"
             }
             else -> {
                 val suffix = if (hasQueue) " • ${snapshot.currentStageIndex}/${snapshot.totalPlannedStages}" else ""
@@ -413,12 +437,23 @@ object ContinuousTimerUiResolver {
         return "Queued item $positionInQueue: $title, $transitionDesc, ${formatCompactModeSummary(stage.config)}"
     }
 
+    /** Formats a per-round schedule as explicit arrows (<= 4 rounds) or a min–max range (> 4 rounds). */
+    fun formatPerRoundScheduleSummary(config: WorkoutTimerConfig): String {
+        val rounds = config.totalRounds.coerceAtLeast(1)
+        val durations = (1..rounds).map { config.baseWorkDurationSecondsForRound(it) }
+        return formatPerRoundIntervalsSummary(durations)
+    }
+
     /** Summarizes a stage configuration concisely for previews and Up Next cards. */
     fun formatCompactModeSummary(config: WorkoutTimerConfig): String {
         val work = config.baseWorkDurationSeconds()
         val rounds = config.totalRounds.coerceAtLeast(1)
         val labelPrefix = if (config.workoutLabel.isNotBlank()) "${config.workoutLabel} • " else ""
         val core = when {
+            config.isSetSetupSchedule -> {
+                val pattern = config.schedulePatternLabel?.takeIf { it.isNotBlank() } ?: "Set Setup"
+                "$pattern (${formatPerRoundScheduleSummary(config)})"
+            }
             config.isWaveEmom -> {
                 val first = formatDurationChip(config.baseWorkDurationSecondsForRound(1))
                 val last = formatDurationChip(config.baseWorkDurationSecondsForRound(rounds))
@@ -439,7 +474,12 @@ object ContinuousTimerUiResolver {
     fun formatTransitionStartingLine(nextStage: QueuedTimerStage): String {
         val workFormatted = formatClock(nextStage.config.baseWorkDurationSecondsForRound(1))
         val rounds = nextStage.config.totalRounds.coerceAtLeast(1)
-        return "Starting Round 1 of $rounds ($workFormatted)"
+        val role = if (nextStage.config.isSetSetupSchedule) nextStage.config.labelForRound(1) else null
+        return if (role != null) {
+            "Starting Set 1 of $rounds ($role • $workFormatted)"
+        } else {
+            "Starting Round 1 of $rounds ($workFormatted)"
+        }
     }
 
     /** Resolves concise non-wrapping label for the Skip transport button. */

@@ -552,6 +552,23 @@ fun InSessionTimerSheet(
                         val anchoredEntry = (selectedAnchor as? TimerQueueAnchor.Block)?.let {
                             sessionBlocks.getOrNull(it.index)
                         }
+                        val anchoredScheduleConfig = anchoredEntry?.takeIf { !it.waveIntervalSeconds.isNullOrEmpty() }?.let { entry ->
+                            WorkoutTimerConfig(
+                                mode = TimerMode.EMOM,
+                                intervalSeconds = entry.waveIntervalSeconds!!.first(),
+                                totalRounds = entry.defaultSetCount.coerceAtLeast(1),
+                                prepCountdownSeconds = draftConfig.prepCountdownSeconds,
+                                soundEnabled = draftConfig.soundEnabled,
+                                vibrationEnabled = draftConfig.vibrationEnabled,
+                                workoutLabel = entry.title.trim(),
+                                sourceBlockKey = entry.blockKey,
+                                origin = draftConfig.origin,
+                                perRoundIntervalSeconds = entry.waveIntervalSeconds,
+                                perRoundLabels = entry.perRoundLabels,
+                                schedulePatternLabel = entry.schedulePatternLabel,
+                                perRoundScheduleSource = entry.perRoundScheduleSource
+                            )
+                        }
                         TimerMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = draftConfig.mode == mode,
@@ -573,6 +590,8 @@ fun InSessionTimerSheet(
                                             workoutLabel = WorkoutTimerQueueBuilder.WARMUP_TITLE,
                                             sourceBlockKey = WorkoutTimerQueueBuilder.WARMUP_BLOCK_KEY
                                         )
+                                    } else if (mode == TimerMode.EMOM && anchoredScheduleConfig != null) {
+                                        anchoredScheduleConfig
                                     } else {
                                         val anchorRounds = (anchoredEntry?.defaultSetCount ?: draftConfig.totalRounds).coerceAtLeast(1)
                                         modeDefaults.copy(
@@ -593,11 +612,29 @@ fun InSessionTimerSheet(
                         }
                     }
 
+                    val anchoredResetConfig = if (!isWarmupSelected) {
+                        (selectedAnchor as? TimerQueueAnchor.Block)?.let { sessionBlocks.getOrNull(it.index) }
+                            ?.takeIf { !it.waveIntervalSeconds.isNullOrEmpty() }
+                            ?.let { entry ->
+                                WorkoutTimerConfig(
+                                    mode = TimerMode.EMOM,
+                                    intervalSeconds = entry.waveIntervalSeconds!!.first(),
+                                    totalRounds = entry.defaultSetCount.coerceAtLeast(1),
+                                    perRoundIntervalSeconds = entry.waveIntervalSeconds,
+                                    perRoundLabels = entry.perRoundLabels,
+                                    schedulePatternLabel = entry.schedulePatternLabel,
+                                    perRoundScheduleSource = entry.perRoundScheduleSource
+                                )
+                            }
+                    } else {
+                        null
+                    }
                     TimerModeSetupForm(
                         config = draftConfig,
                         onConfigChange = { draftConfig = it },
                         showPrepAndAlertOptions = false,
-                        isWarmupMode = isWarmupSelected
+                        isWarmupMode = isWarmupSelected,
+                        resetToRoutineConfig = anchoredResetConfig
                     )
 
                     Text("3-2-1 Prep Countdown:", style = MaterialTheme.typography.labelMedium)

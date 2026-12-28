@@ -830,11 +830,13 @@ internal class DailyRoutineComposerState(
             return
         }
         val (fallbackSets, fallbackSpec) = com.fractanomics.crosstraining.util.SetSetupCodec.toLegacyTargetFallback(setup)
+        val resizedTimer = payload.timerSpec?.resizedTo(setup.sets.size.coerceAtLeast(1))
         items[idx] = current.copy(
             item = payload.copy(
                 targetSetsCount = fallbackSets,
                 targetSpec = fallbackSpec,
-                setSetup = setup.takeIf { it.isAdvanced() }
+                setSetup = setup.takeIf { it.isAdvanced() },
+                timerSpec = resizedTimer
             )
         )
     }
@@ -857,7 +859,8 @@ internal class DailyRoutineComposerState(
             alt.copy(
                 targetSetsCount = fallbackSets,
                 targetSpec = fallbackSpec,
-                setSetup = setup.takeIf { it.isAdvanced() }
+                setSetup = setup.takeIf { it.isAdvanced() },
+                timerSpec = alt.timerSpec?.resizedTo(setup.sets.size.coerceAtLeast(1))
             )
         }
         items[idx] = current.copy(item = current.item.withAlternatives(alts))
@@ -870,7 +873,10 @@ internal class DailyRoutineComposerState(
 
     private fun DailyRoutineItem.effectiveWaveSetCount(): Int = when (this) {
         is DailyRoutineItem.BlockRef -> targetSetsCount ?: timerSpec?.waveIntervalSeconds?.size ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
-        is DailyRoutineItem.StandaloneExercise -> targetSetsCount ?: timerSpec?.waveIntervalSeconds?.size ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
+        is DailyRoutineItem.StandaloneExercise -> setSetup?.sets?.size?.takeIf { it > 0 }
+            ?: targetSetsCount
+            ?: timerSpec?.waveIntervalSeconds?.size
+            ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
     }
 
     fun toggleWaveTimerExpanded(uid: String) {
@@ -3709,10 +3715,15 @@ private fun DailyRoutineComposerSheet(
                                             is DailyRoutineItem.BlockRef -> item.targetSetsCount
                                                 ?: item.timerSpec?.waveIntervalSeconds?.size
                                                 ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
-                                            is DailyRoutineItem.StandaloneExercise -> item.targetSetsCount
+                                            is DailyRoutineItem.StandaloneExercise -> item.setSetup?.sets?.size?.takeIf { it > 0 }
+                                                ?: item.targetSetsCount
                                                 ?: item.timerSpec?.waveIntervalSeconds?.size
                                                 ?: DailyRoutineTimerSpec.DEFAULT_WAVE.size
                                         }
+                                        val itemSetSetupTimerSummary = (entry.item as? DailyRoutineItem.StandaloneExercise)
+                                            ?.setSetup
+                                            ?.let { com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder.resolveSetSetupSchedule(it) }
+                                            ?.formatSummary()
                                         RoutineItemWaveTimerEditor(
                                             timerSpec = entry.item.timerSpec,
                                             targetSetsCount = itemTargetSets,
@@ -3722,7 +3733,8 @@ private fun DailyRoutineComposerSheet(
                                             onUpdateSetDuration = { setIdx, sec ->
                                                 state.updateWaveTimerSetDuration(entry.uid, setIdx, sec)
                                             },
-                                            onResetDefaultWave = { state.resetWaveTimerToDefault(entry.uid) }
+                                            onResetDefaultWave = { state.resetWaveTimerToDefault(entry.uid) },
+                                            setSetupTimerSummary = itemSetSetupTimerSummary
                                         )
 
                                         RoutineItemAlternativesSection(

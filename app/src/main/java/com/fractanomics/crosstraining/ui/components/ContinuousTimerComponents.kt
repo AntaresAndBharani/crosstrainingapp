@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -294,7 +296,8 @@ fun TimerModeSetupForm(
     onConfigChange: (WorkoutTimerConfig) -> Unit,
     modifier: Modifier = Modifier,
     showPrepAndAlertOptions: Boolean = true,
-    isWarmupMode: Boolean = false
+    isWarmupMode: Boolean = false,
+    resetToRoutineConfig: WorkoutTimerConfig? = null
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -318,22 +321,22 @@ fun TimerModeSetupForm(
                 TimerMode.EMOM -> {
                     FilterChip(
                         selected = !config.isWaveEmom && config.intervalSeconds == 60 && config.totalRounds == 10 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 10, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 10, targetDurationSeconds = null, perRoundIntervalSeconds = null, perRoundLabels = null, schedulePatternLabel = null, perRoundScheduleSource = null)) },
                         label = { Text("EMOM 10m") }
                     )
                     FilterChip(
                         selected = !config.isWaveEmom && config.intervalSeconds == 120 && config.totalRounds == 6 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 120, totalRounds = 6, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 120, totalRounds = 6, targetDurationSeconds = null, perRoundIntervalSeconds = null, perRoundLabels = null, schedulePatternLabel = null, perRoundScheduleSource = null)) },
                         label = { Text("E2MOM 12m") }
                     )
                     FilterChip(
                         selected = !config.isWaveEmom && config.intervalSeconds == 180 && config.totalRounds == 5 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 180, totalRounds = 5, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 180, totalRounds = 5, targetDurationSeconds = null, perRoundIntervalSeconds = null, perRoundLabels = null, schedulePatternLabel = null, perRoundScheduleSource = null)) },
                         label = { Text("E3MOM 15m") }
                     )
                     FilterChip(
                         selected = !config.isWaveEmom && config.intervalSeconds == 60 && config.totalRounds == 20 && config.targetDurationSeconds == null,
-                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 20, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
+                        onClick = { onConfigChange(config.copy(intervalSeconds = 60, totalRounds = 20, targetDurationSeconds = null, perRoundIntervalSeconds = null, perRoundLabels = null, schedulePatternLabel = null, perRoundScheduleSource = null)) },
                         label = { Text("EMOM 20m") }
                     )
                 }
@@ -401,23 +404,215 @@ fun TimerModeSetupForm(
         // Unified Parameters across ALL 6 modes (every mode includes Total Rounds)
         when (config.mode) {
             TimerMode.EMOM -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppNumericTextField(
-                        value = config.intervalSeconds,
-                        onValueChange = { onConfigChange(config.copy(intervalSeconds = it, targetDurationSeconds = null, perRoundIntervalSeconds = null)) },
-                        label = { Text("Interval (s)") },
-                        minValue = 5,
-                        maxValue = 3600,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppNumericTextField(
-                        value = config.totalRounds,
-                        onValueChange = { onConfigChange(config.copy(totalRounds = it)) },
-                        label = { Text("Total Rounds") },
-                        minValue = 1,
-                        maxValue = 999,
-                        modifier = Modifier.weight(1f)
-                    )
+                if (config.isWaveEmom) {
+                    val intervals = config.displayPerRoundIntervals()
+                    val minSec = config.minPerRoundSeconds()
+                    val maxSec = config.maxPerRoundSeconds()
+                    val stepSec = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.STEP_SECONDS
+                    var selectedIdx by remember(intervals.size, config.sourceBlockKey) {
+                        mutableIntStateOf(0.coerceAtMost((intervals.size - 1).coerceAtLeast(0)))
+                    }
+                    if (intervals.isNotEmpty() && selectedIdx !in intervals.indices) {
+                        selectedIdx = intervals.lastIndex
+                    }
+                    val scheduleTitle = if (config.isSetSetupSchedule) {
+                        val pat = config.schedulePatternLabel?.takeIf { it.isNotBlank() } ?: "Set Setup"
+                        "Per-Set Schedule • $pat"
+                    } else {
+                        "Wave Timer Schedule"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = scheduleTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            val resetSource = resetToRoutineConfig
+                            if (resetSource != null) {
+                                TextButton(
+                                    onClick = {
+                                        selectedIdx = 0
+                                        onConfigChange(
+                                            config.copy(
+                                                intervalSeconds = resetSource.intervalSeconds,
+                                                totalRounds = resetSource.totalRounds,
+                                                targetDurationSeconds = null,
+                                                perRoundIntervalSeconds = resetSource.perRoundIntervalSeconds,
+                                                perRoundLabels = resetSource.perRoundLabels,
+                                                schedulePatternLabel = resetSource.schedulePatternLabel,
+                                                perRoundScheduleSource = resetSource.perRoundScheduleSource
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Reset to routine", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(intervals) { idx, sec ->
+                                val isSelected = idx == selectedIdx
+                                val role = config.labelForRound(idx + 1)
+                                val chipPrefix = role ?: "R${idx + 1}"
+                                val formatted = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(sec)
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { selectedIdx = idx },
+                                    label = {
+                                        Text(
+                                            text = "$chipPrefix $formatted",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                )
+                            }
+                        }
+
+                        if (intervals.isNotEmpty()) {
+                            val activeIdx = selectedIdx.coerceIn(0, intervals.lastIndex)
+                            val currentSec = intervals[activeIdx]
+                            val roleLabel = config.labelForRound(activeIdx + 1)
+                            val roundTitle = if (roleLabel != null) {
+                                "Set ${activeIdx + 1} ($roleLabel)"
+                            } else {
+                                "Round ${activeIdx + 1}"
+                            }
+                            val boundsLabel = "${com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(minSec)}–" +
+                                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(maxSec)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = roundTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "±${stepSec}s • $boundsLabel",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onConfigChange(config.withPerRoundInterval(activeIdx, currentSec - stepSec))
+                                            },
+                                            enabled = currentSec > minSec,
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                                        ) {
+                                            Text("−${stepSec}s", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(
+                                            text = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(currentSec),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                onConfigChange(config.withPerRoundInterval(activeIdx, currentSec + stepSec))
+                                            },
+                                            enabled = currentSec < maxSec,
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                                        ) {
+                                            Text("+${stepSec}s", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AppNumericTextField(
+                                value = config.totalRounds,
+                                onValueChange = { nextRounds ->
+                                    onConfigChange(config.withPerRoundTotalRounds(nextRounds))
+                                },
+                                label = { Text("Total Rounds") },
+                                minValue = 1,
+                                maxValue = 999,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    onConfigChange(
+                                        config.copy(
+                                            targetDurationSeconds = null,
+                                            perRoundIntervalSeconds = null,
+                                            perRoundLabels = null,
+                                            schedulePatternLabel = null,
+                                            perRoundScheduleSource = null
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Use flat interval", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppNumericTextField(
+                            value = config.intervalSeconds,
+                            onValueChange = {
+                                onConfigChange(
+                                    config.copy(
+                                        intervalSeconds = it,
+                                        targetDurationSeconds = null,
+                                        perRoundIntervalSeconds = null,
+                                        perRoundLabels = null,
+                                        schedulePatternLabel = null,
+                                        perRoundScheduleSource = null
+                                    )
+                                )
+                            },
+                            label = { Text("Interval (s)") },
+                            minValue = 5,
+                            maxValue = 3600,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppNumericTextField(
+                            value = config.totalRounds,
+                            onValueChange = { onConfigChange(config.copy(totalRounds = it)) },
+                            label = { Text("Total Rounds") },
+                            minValue = 1,
+                            maxValue = 999,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
             TimerMode.AMRAP, TimerMode.TIME_CAP -> {
@@ -1131,6 +1326,9 @@ fun NextModeConfigSheet(
 ) {
     val preservedLabel = existingStage?.config?.workoutLabel.orEmpty()
     val preservedBlockKey = existingStage?.config?.sourceBlockKey
+    val originalRoutineSchedule = remember(existingStage?.id) {
+        existingStage?.config?.takeIf { it.isWaveEmom }
+    }
     val focusManager = LocalFocusManager.current
     val initialConfig = existingStage?.config ?: WorkoutTimerConfig(
         mode = TimerMode.AMRAP,
@@ -1249,14 +1447,23 @@ fun NextModeConfigSheet(
                     FilterChip(
                         selected = draftConfig.mode == mode,
                         onClick = {
-                            draftConfig = defaultConfigForMode(
-                                mode = mode,
-                                soundEnabled = baseSoundEnabled,
-                                vibrationEnabled = baseVibrationEnabled
-                            ).copy(
-                                workoutLabel = preservedLabel,
-                                sourceBlockKey = preservedBlockKey
-                            )
+                            draftConfig = if (mode == TimerMode.EMOM && originalRoutineSchedule != null) {
+                                originalRoutineSchedule.copy(
+                                    soundEnabled = baseSoundEnabled,
+                                    vibrationEnabled = baseVibrationEnabled,
+                                    workoutLabel = preservedLabel,
+                                    sourceBlockKey = preservedBlockKey
+                                )
+                            } else {
+                                defaultConfigForMode(
+                                    mode = mode,
+                                    soundEnabled = baseSoundEnabled,
+                                    vibrationEnabled = baseVibrationEnabled
+                                ).copy(
+                                    workoutLabel = preservedLabel,
+                                    sourceBlockKey = preservedBlockKey
+                                )
+                            }
                         },
                         label = { Text(mode.label) }
                     )
@@ -1266,7 +1473,8 @@ fun NextModeConfigSheet(
             TimerModeSetupForm(
                 config = draftConfig,
                 onConfigChange = { draftConfig = it },
-                showPrepAndAlertOptions = false
+                showPrepAndAlertOptions = false,
+                resetToRoutineConfig = originalRoutineSchedule
             )
 
             Row(
@@ -2254,19 +2462,21 @@ fun ActiveContinuousTimerCard(
 
                                 val isWaveEmom = snapshot.activeConfig.isWaveEmom
                                 val workMinSeconds = if (isWaveEmom) {
-                                    com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS
+                                    snapshot.activeConfig.minPerRoundSeconds()
                                 } else {
                                     5
                                 }
                                 val workMaxSeconds = if (isWaveEmom) {
-                                    com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+                                    snapshot.activeConfig.maxPerRoundSeconds()
                                 } else {
                                     86400
                                 }
-                                val helperBoundsText = if (isWaveEmom) {
-                                    "Range 0:30–10:00 (shifts remaining wave rounds together)."
-                                } else {
-                                    "Minimum 5s."
+                                val helperBoundsText = when {
+                                    snapshot.activeConfig.isSetSetupSchedule ->
+                                        "Range 0:05–30:00 (shifts remaining sets together)."
+                                    isWaveEmom ->
+                                        "Range 0:30–10:00 (shifts remaining wave rounds together)."
+                                    else -> "Minimum 5s."
                                 }
 
                                 LiveStepperRow(

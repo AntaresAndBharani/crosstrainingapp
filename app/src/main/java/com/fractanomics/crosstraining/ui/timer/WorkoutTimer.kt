@@ -52,6 +52,9 @@ enum class TimerPhase(val label: String) {
     FINISHED("Done!")
 }
 
+/** Origin of an EMOM per-round interval schedule. */
+enum class TimerPerRoundSource { WAVE, SET_SETUP }
+
 /** User configuration for a workout timer session. */
 @Immutable
 data class WorkoutTimerConfig(
@@ -68,11 +71,97 @@ data class WorkoutTimerConfig(
     val targetDurationSeconds: Int? = null, // Optional exact seconds override for setup/presets
     val sourceBlockKey: String? = null, // Originating Log Session block/exercise key for sync
     val origin: TimerOrigin = TimerOrigin.STANDALONE,
-    val perRoundIntervalSeconds: List<Int>? = null // Optional per-round intervals for Wave EMOM
+    val perRoundIntervalSeconds: List<Int>? = null, // Optional per-round intervals for Wave EMOM or Set Setup
+    val perRoundLabels: List<String>? = null, // Optional per-round role tags (e.g., WU, TOP, BO)
+    val schedulePatternLabel: String? = null, // Optional pattern label (e.g., Heavy Duty, Top + Back-off)
+    val perRoundScheduleSource: TimerPerRoundSource? = null // Null defaults to WAVE when perRoundIntervalSeconds is set
 ) {
-    /** True when running an incremental EMOM ("Wave Timer") with explicit per-round durations. */
+    companion object {
+        const val SET_SETUP_MIN_INTERVAL_SECONDS = 5
+        const val SET_SETUP_MAX_INTERVAL_SECONDS = 1800
+    }
+
+    /** True when running an EMOM with explicit per-round durations (Wave Timer or Set Setup schedule). */
     val isWaveEmom: Boolean
         get() = mode == TimerMode.EMOM && !perRoundIntervalSeconds.isNullOrEmpty()
+
+    /** Effective schedule origin when [isWaveEmom] is true; null otherwise. */
+    val effectivePerRoundSource: TimerPerRoundSource?
+        get() = if (isWaveEmom) (perRoundScheduleSource ?: TimerPerRoundSource.WAVE) else null
+
+    /** True when the per-round schedule was derived from an exercise's [ExerciseSetSetup]. */
+    val isSetSetupSchedule: Boolean
+        get() = effectivePerRoundSource == TimerPerRoundSource.SET_SETUP
+
+    /** Minimum allowed per-round interval (seconds) for the active schedule source. */
+    fun minPerRoundSeconds(): Int = if (isSetSetupSchedule) {
+        SET_SETUP_MIN_INTERVAL_SECONDS
+    } else {
+        com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS
+    }
+
+    /** Maximum allowed per-round interval (seconds) for the active schedule source. */
+    fun maxPerRoundSeconds(): Int = if (isSetSetupSchedule) {
+        SET_SETUP_MAX_INTERVAL_SECONDS
+    } else {
+        com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+    }
+
+    /** Returns the optional role/label for a 1-based round, or null if absent. */
+    fun labelForRound(round1Based: Int): String? =
+        perRoundLabels?.getOrNull(round1Based - 1)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Per-round intervals aligned to [totalRounds] for display/editing (repeating the final entry
+     * on overflow, matching [baseWorkDurationSecondsForRound]). Empty when no per-round schedule.
+     */
+    fun displayPerRoundIntervals(): List<Int> {
+        val stored = perRoundIntervalSeconds.orEmpty()
+        if (stored.isEmpty()) return emptyList()
+        val rounds = totalRounds.coerceAtLeast(1)
+        return List(rounds) { idx -> stored[idx.coerceAtMost(stored.lastIndex)] }
+    }
+
+    /**
+     * Returns a copy with the 0-based round [index0] set to [seconds] (clamped to the active source
+     * bounds), preserving any stored entries beyond [totalRounds].
+     */
+    fun withPerRoundInterval(index0: Int, seconds: Int): WorkoutTimerConfig {
+        val display = displayPerRoundIntervals()
+        if (index0 !in display.indices) return this
+        val stored = perRoundIntervalSeconds.orEmpty()
+        val base = (if (stored.size >= display.size) stored else display).toMutableList()
+        base[index0] = seconds.coerceIn(minPerRoundSeconds(), maxPerRoundSeconds())
+        return copy(
+            intervalSeconds = base.first(),
+            perRoundIntervalSeconds = base,
+            targetDurationSeconds = null
+        )
+    }
+
+    /**
+     * Returns a copy with [rounds] total rounds. Per-round intervals and labels are padded (repeating
+     * the final interval / blank labels) but never truncated, so intermediate keystrokes in a rounds
+     * field (e.g. clearing "2" before typing "10") cannot discard the routine-derived schedule tail.
+     */
+    fun withPerRoundTotalRounds(rounds: Int): WorkoutTimerConfig {
+        val clean = rounds.coerceIn(1, 999)
+        val stored = perRoundIntervalSeconds.orEmpty()
+        val paddedIntervals = when {
+            stored.isEmpty() -> perRoundIntervalSeconds
+            clean <= stored.size -> stored
+            else -> stored + List(clean - stored.size) { stored.last() }
+        }
+        val paddedLabels = perRoundLabels?.let { lbls ->
+            if (clean <= lbls.size) lbls else lbls + List(clean - lbls.size) { "" }
+        }
+        return copy(
+            totalRounds = clean,
+            intervalSeconds = paddedIntervals?.firstOrNull() ?: intervalSeconds,
+            perRoundIntervalSeconds = paddedIntervals,
+            perRoundLabels = paddedLabels
+        )
+    }
 
     /** Base duration of the active work/countdown segment for a single round (in seconds). */
     fun baseWorkDurationSeconds(): Int = when (mode) {
@@ -96,7 +185,8 @@ data class WorkoutTimerConfig(
 
     /**
      * Effective work duration for a 1-based round given [remainingOverrideOrDelta].
-     * - For Wave EMOM, [remainingOverrideOrDelta] is a signed shift delta (each round clamped 30..600s).
+     * - For per-round EMOM schedules, [remainingOverrideOrDelta] is a signed shift delta clamped
+     *   to `30..600s` (Wave) or `5..1800s` (Set Setup).
      * - For all other modes, it is an absolute duration override (legacy behavior unchanged).
      */
     fun effectiveWorkDurationSecondsForRound(
@@ -106,10 +196,7 @@ data class WorkoutTimerConfig(
         if (isWaveEmom) {
             val base = baseWorkDurationSecondsForRound(round1Based)
             val delta = remainingOverrideOrDelta ?: 0
-            return (base + delta).coerceIn(
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS,
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
-            )
+            return (base + delta).coerceIn(minPerRoundSeconds(), maxPerRoundSeconds())
         }
         return (remainingOverrideOrDelta ?: baseWorkDurationSeconds()).coerceAtLeast(0)
     }

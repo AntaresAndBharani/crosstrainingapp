@@ -194,6 +194,8 @@ import com.fractanomics.crosstraining.ui.timer.TimerEngine
 import com.fractanomics.crosstraining.ui.timer.TimerEngineProvider
 import com.fractanomics.crosstraining.ui.timer.TimerPhase
 import com.fractanomics.crosstraining.ui.timer.WorkoutFinishEtaResolver
+import com.fractanomics.crosstraining.ui.timer.ResolvedPerRoundSchedule
+import com.fractanomics.crosstraining.ui.timer.TimerPerRoundSource
 import com.fractanomics.crosstraining.ui.timer.TimerQueueAnchor
 import com.fractanomics.crosstraining.ui.timer.TimerService
 import com.fractanomics.crosstraining.ui.timer.WorkoutTimerQueueBuilder
@@ -206,6 +208,7 @@ import com.fractanomics.crosstraining.util.DailyRoutineAlternative
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItem
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
+import com.fractanomics.crosstraining.util.DailyRoutineTimerSpec
 import com.fractanomics.crosstraining.util.SessionBlockHydrationResult
 import com.fractanomics.crosstraining.util.EvaluatedPrChip
 import com.fractanomics.crosstraining.util.ExerciseTargetMetric
@@ -447,6 +450,7 @@ internal fun deriveRoutineItemsFromSessionStates(
                     resolvedExercise = srcExercise?.resolvedExercise,
                     targetSetsCount = srcExercise?.targetSetsCount,
                     targetSpec = srcExercise?.targetSpec,
+                    setSetup = srcExercise?.setSetup,
                     alternatives = srcExercise?.alternatives.orEmpty(),
                     timerSpec = srcExercise?.timerSpec
                 )
@@ -1034,16 +1038,21 @@ internal fun legacyEditorItemBlockKey(item: EditorBlockItem): String = when (ite
 }
 
 /**
- * Resolves the live Wave Timer intervals for a session block from [dailyRoutines], falling back
- * to the block's hydrated [LoadedAvailableBlockState.sourceRoutineItem] if the routine is absent
- * (e.g., deleted mid-session). For swapped blocks, prefers the active alternative's wave if set,
- * otherwise inherits the primary item's wave.
+ * Resolves the live per-round EMOM timer schedule for a session block from [dailyRoutines], falling
+ * back to the block's hydrated [LoadedAvailableBlockState.sourceRoutineItem] (and live exercise
+ * `setSetup` when present).
+ *
+ * Precedence:
+ * 1. Valid Wave Timer (`timerSpec`) — for swapped `alt:` blocks, prefers the alternative's wave
+ *    if set, otherwise inherits the primary item's wave; for `adhoc:` swaps, inherits primary wave.
+ * 2. Advanced `ExerciseSetSetup` with at least one explicit `restSec` (Auto → 180s).
+ * 3. `null` (flat E3MOM 180s fallback).
  */
-internal fun resolveLiveWaveIntervalsForBlock(
+internal fun resolveLiveTimerScheduleForBlock(
     availState: LoadedAvailableBlockState,
     dailyRoutines: List<DailyRoutine>,
     claimedByRoutine: MutableMap<Long, MutableSet<Int>> = mutableMapOf()
-): List<Int>? {
+): ResolvedPerRoundSchedule? {
     val drId = availState.originDailyRoutineId ?: availState.sourceDailyRoutineId
     val fallbackPrimary = availState.sourceRoutineItem
     val liveRoutine = drId?.let { id -> dailyRoutines.firstOrNull { it.id == id } }
@@ -1082,10 +1091,20 @@ internal fun resolveLiveWaveIntervalsForBlock(
         fallbackPrimary
     }
 
-    if (resolvedItem == null) return null
+    val hydratedSetSetup = if (availState.itemKind == SessionItemKind.EXERCISE) {
+        availState.exerciseSections.firstOrNull()?.setSetup
+    } else {
+        null
+    }
+
+    if (resolvedItem == null) {
+        return WorkoutTimerQueueBuilder.resolveSetSetupSchedule(hydratedSetSetup)
+    }
 
     val swapKey = availState.activeSwapOptionKey
-    val timerSpec = if (swapKey != null) {
+    val timerSpec: DailyRoutineTimerSpec?
+    val effectiveSetSetup: com.fractanomics.crosstraining.data.model.ExerciseSetSetup?
+    if (swapKey != null) {
         val matchedAlt = if (swapKey.startsWith("alt:")) {
             val bareKey = swapKey.removePrefix("alt:")
             resolvedItem.alternatives.firstOrNull { alt ->
@@ -1094,12 +1113,28 @@ internal fun resolveLiveWaveIntervalsForBlock(
         } else {
             null
         }
-        matchedAlt?.timerSpec ?: resolvedItem.timerSpec
+        timerSpec = matchedAlt?.timerSpec ?: resolvedItem.timerSpec
+        effectiveSetSetup = when {
+            swapKey.startsWith("alt:") -> when (matchedAlt) {
+                // Complex alternatives never inherit an exercise Set Setup.
+                is DailyRoutineAlternative.BlockRef -> null
+                is DailyRoutineAlternative.StandaloneExercise -> matchedAlt.setSetup ?: hydratedSetSetup
+                // Alternative no longer present in the live routine (e.g. deleted mid-session):
+                // keep the hydrated setup the card is still rendering (null for complexes).
+                null -> hydratedSetSetup
+            }
+            else -> hydratedSetSetup
+        }
     } else {
-        resolvedItem.timerSpec
+        timerSpec = resolvedItem.timerSpec
+        effectiveSetSetup = (resolvedItem as? DailyRoutineItem.StandaloneExercise)?.setSetup
+            ?: hydratedSetSetup
     }
 
-    return timerSpec?.takeIf { it.isValid() }?.waveIntervalSeconds?.toList()
+    return WorkoutTimerQueueBuilder.resolveEffectiveSchedule(
+        timerSpec = timerSpec,
+        setSetup = effectiveSetSetup
+    )
 }
 
 internal fun buildSessionTimerBlockEntries(
@@ -1118,16 +1153,20 @@ internal fun buildSessionTimerBlockEntries(
         } else {
             availState.block.title.ifBlank { "Complex ${entries.size + 1}" }
         }
+        val schedule = resolveLiveTimerScheduleForBlock(
+            availState = availState,
+            dailyRoutines = dailyRoutines,
+            claimedByRoutine = claimedByRoutine
+        )
         entries += SessionTimerBlockEntry(
             blockKey = availState.uiKey,
             positionIndex = entries.size,
             title = title.trim(),
             defaultSetCount = availState.complexSetCount.coerceAtLeast(1),
-            waveIntervalSeconds = resolveLiveWaveIntervalsForBlock(
-                availState = availState,
-                dailyRoutines = dailyRoutines,
-                claimedByRoutine = claimedByRoutine
-            )
+            waveIntervalSeconds = schedule?.intervalSeconds,
+            perRoundLabels = schedule?.labels,
+            schedulePatternLabel = schedule?.patternLabel,
+            perRoundScheduleSource = schedule?.source
         )
     }
 
@@ -2402,7 +2441,8 @@ fun SessionEditorBody(
         if (!ownsLiveTimerQueue()) return@syncOrder
         val currentEntries = buildSessionTimerBlockEntries(
             loadedAvailableBlocks = loadedAvailableBlocks,
-            legacyBlocks = blocks
+            legacyBlocks = blocks,
+            dailyRoutines = dailyRoutines
         )
         val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForWorkoutReorder(
             snapshot = timerEngine.snapshot.value,
@@ -2423,11 +2463,17 @@ fun SessionEditorBody(
                 expectedSourceBlockKey = swappedState.uiKey
             )
         }
+        val swappedSchedule = resolveLiveTimerScheduleForBlock(
+            availState = swappedState,
+            dailyRoutines = dailyRoutines
+        )
         val updatedQueue = WorkoutTimerQueueBuilder.syncQueuedStagesForBlockSwap(
             snapshot = timerEngine.snapshot.value,
             blockKey = swappedState.uiKey,
             newTitle = newTitle,
-            newTotalRounds = swappedState.complexSetCount
+            newTotalRounds = swappedState.complexSetCount,
+            newSchedule = swappedSchedule,
+            syncSchedule = true
         )
         if (updatedQueue != null) {
             timerEngine.setQueuedStages(updatedQueue)
@@ -2551,7 +2597,8 @@ fun SessionEditorBody(
                 pendingScrollTargetKey = outcome.blockState.uiKey
                 val restoredEntries = buildSessionTimerBlockEntries(
                     loadedAvailableBlocks = loadedAvailableBlocks,
-                    legacyBlocks = blocks
+                    legacyBlocks = blocks,
+                    dailyRoutines = dailyRoutines
                 )
                 val restoredTimerEntry = restoredEntries.firstOrNull {
                     it.blockKey == outcome.blockState.uiKey
@@ -2610,7 +2657,8 @@ fun SessionEditorBody(
                 pendingScrollTargetKey = restoredKey
                 val restoredEntries = buildSessionTimerBlockEntries(
                     loadedAvailableBlocks = loadedAvailableBlocks,
-                    legacyBlocks = blocks
+                    legacyBlocks = blocks,
+                    dailyRoutines = dailyRoutines
                 )
                 val restoredTimerEntry = restoredEntries.firstOrNull { it.blockKey == restoredKey }
                 if (restoredTimerEntry != null && ownsLiveTimerQueue()) {
@@ -3534,6 +3582,16 @@ fun SessionEditorBody(
             } else {
                 null
             }
+            val workoutBlockKeys = remember(sessionTimerEntries) {
+                sessionTimerEntries.mapTo(HashSet()) { it.blockKey }
+            }
+            val isMainWorkoutTimerActive = WorkoutTimerQueueBuilder.isTimerQueueLinkedToWorkout(
+                snapshot = timerSnapshot,
+                workoutBlockKeys = workoutBlockKeys
+            )
+            val timerEntriesByKey = remember(sessionTimerEntries) {
+                sessionTimerEntries.associateBy { it.blockKey }
+            }
 
             WorkoutOrderAndRecoveryBar(
                 canReorder = loadedAvailableBlocks.size >= 2,
@@ -3653,6 +3711,7 @@ fun SessionEditorBody(
                                 modifier = cardModifier
                             )
                         } else {
+                        val isCardWaveTimerOn = timerEntriesByKey[availState.uiKey]?.perRoundScheduleSource == TimerPerRoundSource.WAVE
                         SimplifiedExerciseLogCard(
                             blockState = availState,
                             exercises = exercises,
@@ -3665,6 +3724,8 @@ fun SessionEditorBody(
                             itemNumber = idx + 1,
                             isTimerActive = isCardTimerActive,
                             isTimerUpNext = isCardTimerUpNext,
+                            isWaveTimerOn = isCardWaveTimerOn,
+                            isMainTimerActive = isMainWorkoutTimerActive,
                             showReorderControls = showReorderControls,
                             canMoveUp = idx > 0,
                             canMoveDown = idx < loadedAvailableBlocks.lastIndex,
