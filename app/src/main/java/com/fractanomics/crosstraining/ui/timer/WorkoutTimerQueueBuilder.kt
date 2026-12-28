@@ -16,18 +16,24 @@ data class ResolvedPerRoundSchedule(
     val source: TimerPerRoundSource
 ) {
     /** Formats a compact summary of the intervals (e.g. `1:00 → 4:00`, or `1:00–3:00 × 5`). */
-    fun formatSummary(): String {
-        if (intervalSeconds.isEmpty()) return ""
-        return if (intervalSeconds.size <= 4) {
-            intervalSeconds.joinToString(" → ") { DailyRoutineTimerSpec.formatSecondsMmSs(it) }
+    fun formatSummary(): String = formatPerRoundIntervalsSummary(intervalSeconds)
+}
+
+/**
+ * Formats per-round intervals as explicit arrows (<= 4 rounds, e.g. `1:00 → 4:00`) or a
+ * min–max range (> 4 rounds, e.g. `1:00–3:00 × 5`). Returns an empty string for no intervals.
+ */
+internal fun formatPerRoundIntervalsSummary(intervals: List<Int>): String {
+    if (intervals.isEmpty()) return ""
+    return if (intervals.size <= 4) {
+        intervals.joinToString(" → ") { DailyRoutineTimerSpec.formatSecondsMmSs(it) }
+    } else {
+        val minSec = intervals.min()
+        val maxSec = intervals.max()
+        if (minSec == maxSec) {
+            "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)} × ${intervals.size}"
         } else {
-            val minSec = intervalSeconds.min()
-            val maxSec = intervalSeconds.max()
-            if (minSec == maxSec) {
-                "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)} × ${intervalSeconds.size}"
-            } else {
-                "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)}–${DailyRoutineTimerSpec.formatSecondsMmSs(maxSec)} × ${intervalSeconds.size}"
-            }
+            "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)}–${DailyRoutineTimerSpec.formatSecondsMmSs(maxSec)} × ${intervals.size}"
         }
     }
 }

@@ -411,6 +411,87 @@ class SetSetupTimerAlignmentTest {
     }
 
     @Test
+    fun `alt swap missing from live routine keeps hydrated Set Setup schedule`() {
+        val primarySetup = heavyDutySetup()
+        val altSetup = topBackoffWithAutoRest()
+        val altExercise = DailyRoutineAlternative.StandaloneExercise(
+            exerciseId = exCable.id,
+            exerciseName = exCable.name,
+            resolvedExercise = exCable,
+            setSetup = altSetup
+        )
+        val altComplex = DailyRoutineAlternative.BlockRef(
+            blockId = complexBlock.id,
+            blockTitle = complexBlock.title,
+            resolvedBlock = complexBlock
+        )
+        val primary = DailyRoutineItem.StandaloneExercise(
+            exerciseId = exLat.id,
+            exerciseName = exLat.name,
+            resolvedExercise = exLat,
+            setSetup = primarySetup,
+            alternatives = listOf(altExercise, altComplex)
+        )
+        // Exercise alternative deleted from the live routine mid-session.
+        val liveRoutine = DailyRoutine(
+            id = 100L,
+            title = "Shoulders",
+            notes = "",
+            items = listOf(primary.copy(alternatives = listOf(altComplex)))
+        )
+        val swapped = exerciseStateFor(
+            exercise = exCable,
+            setup = altSetup,
+            sourceItem = primary,
+            swapKey = "alt:${DailyRoutineCodec.alternativeIdentityKey(altExercise)}"
+        )
+        val entry = buildSessionTimerBlockEntries(listOf(swapped), emptyList(), listOf(liveRoutine)).single()
+        assertEquals(listOf(60, 180, 120), entry.waveIntervalSeconds)
+        assertEquals(TimerPerRoundSource.SET_SETUP, entry.perRoundScheduleSource)
+        assertEquals("Top + Back-off", entry.schedulePatternLabel)
+    }
+
+    @Test
+    fun `per-round rounds edits pad but never truncate the schedule and clamp per source`() {
+        val cfg = WorkoutTimerConfig(
+            mode = TimerMode.EMOM,
+            intervalSeconds = 60,
+            totalRounds = 2,
+            perRoundIntervalSeconds = listOf(60, 240),
+            perRoundLabels = listOf("WU", "TOP"),
+            schedulePatternLabel = "Heavy Duty",
+            perRoundScheduleSource = TimerPerRoundSource.SET_SETUP
+        )
+        // Intermediate keystroke (field cleared -> 1) must not discard the TOP round.
+        val shrunk = cfg.withPerRoundTotalRounds(1)
+        assertEquals(1, shrunk.totalRounds)
+        assertEquals(listOf(60, 240), shrunk.perRoundIntervalSeconds)
+        assertEquals(listOf(60), shrunk.displayPerRoundIntervals())
+        assertEquals(60, shrunk.stageTotalSeconds())
+
+        val grown = shrunk.withPerRoundTotalRounds(3)
+        assertEquals(listOf(60, 240, 240), grown.perRoundIntervalSeconds)
+        assertEquals(listOf("WU", "TOP", ""), grown.perRoundLabels)
+        assertEquals(540, grown.stageTotalSeconds())
+
+        // Editing a round while totalRounds < stored size keeps the stored tail.
+        val edited = shrunk.withPerRoundInterval(0, 75)
+        assertEquals(listOf(75, 240), edited.perRoundIntervalSeconds)
+        assertEquals(75, edited.intervalSeconds)
+
+        // Set Setup clamps to 5..1800s; Wave clamps to 30..600s.
+        assertEquals(5, cfg.withPerRoundInterval(0, 1).perRoundIntervalSeconds!!.first())
+        assertEquals(1800, cfg.withPerRoundInterval(1, 5000).perRoundIntervalSeconds!![1])
+        val wave = cfg.copy(perRoundLabels = null, schedulePatternLabel = null, perRoundScheduleSource = TimerPerRoundSource.WAVE)
+        assertEquals(30, wave.withPerRoundInterval(0, 1).perRoundIntervalSeconds!!.first())
+        assertEquals(600, wave.withPerRoundInterval(1, 5000).perRoundIntervalSeconds!![1])
+
+        // Display aligns to totalRounds when stored list is shorter (repeat final entry).
+        assertEquals(listOf(60, 240, 240), cfg.copy(totalRounds = 3).displayPerRoundIntervals())
+        assertEquals(listOf(60, 240, 90), cfg.copy(totalRounds = 3).withPerRoundInterval(2, 90).perRoundIntervalSeconds)
+    }
+
+    @Test
     fun `shouldAutoStartInlineSetRest suppresses when main timer is active or wave is on`() {
         assertTrue(shouldAutoStartInlineSetRest(nextDone = true, allSubBoutsDone = true, restSec = 60, waveTimerOn = false, mainTimerActive = false))
         assertFalse(shouldAutoStartInlineSetRest(nextDone = true, allSubBoutsDone = true, restSec = 60, waveTimerOn = false, mainTimerActive = true))

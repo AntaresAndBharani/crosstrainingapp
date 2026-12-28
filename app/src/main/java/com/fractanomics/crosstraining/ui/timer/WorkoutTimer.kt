@@ -111,6 +111,58 @@ data class WorkoutTimerConfig(
     fun labelForRound(round1Based: Int): String? =
         perRoundLabels?.getOrNull(round1Based - 1)?.trim()?.takeIf { it.isNotEmpty() }
 
+    /**
+     * Per-round intervals aligned to [totalRounds] for display/editing (repeating the final entry
+     * on overflow, matching [baseWorkDurationSecondsForRound]). Empty when no per-round schedule.
+     */
+    fun displayPerRoundIntervals(): List<Int> {
+        val stored = perRoundIntervalSeconds.orEmpty()
+        if (stored.isEmpty()) return emptyList()
+        val rounds = totalRounds.coerceAtLeast(1)
+        return List(rounds) { idx -> stored[idx.coerceAtMost(stored.lastIndex)] }
+    }
+
+    /**
+     * Returns a copy with the 0-based round [index0] set to [seconds] (clamped to the active source
+     * bounds), preserving any stored entries beyond [totalRounds].
+     */
+    fun withPerRoundInterval(index0: Int, seconds: Int): WorkoutTimerConfig {
+        val display = displayPerRoundIntervals()
+        if (index0 !in display.indices) return this
+        val stored = perRoundIntervalSeconds.orEmpty()
+        val base = (if (stored.size >= display.size) stored else display).toMutableList()
+        base[index0] = seconds.coerceIn(minPerRoundSeconds(), maxPerRoundSeconds())
+        return copy(
+            intervalSeconds = base.first(),
+            perRoundIntervalSeconds = base,
+            targetDurationSeconds = null
+        )
+    }
+
+    /**
+     * Returns a copy with [rounds] total rounds. Per-round intervals and labels are padded (repeating
+     * the final interval / blank labels) but never truncated, so intermediate keystrokes in a rounds
+     * field (e.g. clearing "2" before typing "10") cannot discard the routine-derived schedule tail.
+     */
+    fun withPerRoundTotalRounds(rounds: Int): WorkoutTimerConfig {
+        val clean = rounds.coerceIn(1, 999)
+        val stored = perRoundIntervalSeconds.orEmpty()
+        val paddedIntervals = when {
+            stored.isEmpty() -> perRoundIntervalSeconds
+            clean <= stored.size -> stored
+            else -> stored + List(clean - stored.size) { stored.last() }
+        }
+        val paddedLabels = perRoundLabels?.let { lbls ->
+            if (clean <= lbls.size) lbls else lbls + List(clean - lbls.size) { "" }
+        }
+        return copy(
+            totalRounds = clean,
+            intervalSeconds = paddedIntervals?.firstOrNull() ?: intervalSeconds,
+            perRoundIntervalSeconds = paddedIntervals,
+            perRoundLabels = paddedLabels
+        )
+    }
+
     /** Base duration of the active work/countdown segment for a single round (in seconds). */
     fun baseWorkDurationSeconds(): Int = when (mode) {
         TimerMode.EMOM -> perRoundIntervalSeconds?.firstOrNull()?.coerceAtLeast(0)

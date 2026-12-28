@@ -405,7 +405,7 @@ fun TimerModeSetupForm(
         when (config.mode) {
             TimerMode.EMOM -> {
                 if (config.isWaveEmom) {
-                    val intervals = config.perRoundIntervalSeconds.orEmpty()
+                    val intervals = config.displayPerRoundIntervals()
                     val minSec = config.minPerRoundSeconds()
                     val maxSec = config.maxPerRoundSeconds()
                     val stepSec = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.STEP_SECONDS
@@ -485,8 +485,14 @@ fun TimerModeSetupForm(
                         if (intervals.isNotEmpty()) {
                             val activeIdx = selectedIdx.coerceIn(0, intervals.lastIndex)
                             val currentSec = intervals[activeIdx]
-                            val roleLabel = config.labelForRound(activeIdx + 1) ?: "Round ${activeIdx + 1}"
-                            val boundsLabel = if (config.isSetSetupSchedule) "0:05–30:00" else "0:30–10:00"
+                            val roleLabel = config.labelForRound(activeIdx + 1)
+                            val roundTitle = if (roleLabel != null) {
+                                "Set ${activeIdx + 1} ($roleLabel)"
+                            } else {
+                                "Round ${activeIdx + 1}"
+                            }
+                            val boundsLabel = "${com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(minSec)}–" +
+                                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(maxSec)
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -501,7 +507,7 @@ fun TimerModeSetupForm(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Set ${activeIdx + 1} ($roleLabel)",
+                                            text = roundTitle,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -517,15 +523,7 @@ fun TimerModeSetupForm(
                                     ) {
                                         OutlinedButton(
                                             onClick = {
-                                                val nextSec = (currentSec - stepSec).coerceIn(minSec, maxSec)
-                                                val updated = intervals.toMutableList().apply { set(activeIdx, nextSec) }
-                                                onConfigChange(
-                                                    config.copy(
-                                                        intervalSeconds = updated.first(),
-                                                        perRoundIntervalSeconds = updated,
-                                                        targetDurationSeconds = null
-                                                    )
-                                                )
+                                                onConfigChange(config.withPerRoundInterval(activeIdx, currentSec - stepSec))
                                             },
                                             enabled = currentSec > minSec,
                                             contentPadding = PaddingValues(horizontal = 10.dp),
@@ -540,15 +538,7 @@ fun TimerModeSetupForm(
                                         )
                                         OutlinedButton(
                                             onClick = {
-                                                val nextSec = (currentSec + stepSec).coerceIn(minSec, maxSec)
-                                                val updated = intervals.toMutableList().apply { set(activeIdx, nextSec) }
-                                                onConfigChange(
-                                                    config.copy(
-                                                        intervalSeconds = updated.first(),
-                                                        perRoundIntervalSeconds = updated,
-                                                        targetDurationSeconds = null
-                                                    )
-                                                )
+                                                onConfigChange(config.withPerRoundInterval(activeIdx, currentSec + stepSec))
                                             },
                                             enabled = currentSec < maxSec,
                                             contentPadding = PaddingValues(horizontal = 10.dp),
@@ -568,25 +558,7 @@ fun TimerModeSetupForm(
                             AppNumericTextField(
                                 value = config.totalRounds,
                                 onValueChange = { nextRounds ->
-                                    val clean = nextRounds.coerceIn(1, 999)
-                                    val resizedIntervals = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.resize(
-                                        intervals,
-                                        clean
-                                    )
-                                    val resizedLabels = config.perRoundLabels?.let { lbls ->
-                                        when {
-                                            clean <= lbls.size -> lbls.take(clean)
-                                            else -> lbls + List(clean - lbls.size) { "" }
-                                        }
-                                    }
-                                    onConfigChange(
-                                        config.copy(
-                                            totalRounds = clean,
-                                            intervalSeconds = resizedIntervals.firstOrNull() ?: config.intervalSeconds,
-                                            perRoundIntervalSeconds = resizedIntervals,
-                                            perRoundLabels = resizedLabels
-                                        )
-                                    )
+                                    onConfigChange(config.withPerRoundTotalRounds(nextRounds))
                                 },
                                 label = { Text("Total Rounds") },
                                 minValue = 1,

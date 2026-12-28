@@ -1115,12 +1115,13 @@ internal fun resolveLiveTimerScheduleForBlock(
         }
         timerSpec = matchedAlt?.timerSpec ?: resolvedItem.timerSpec
         effectiveSetSetup = when {
-            swapKey.startsWith("alt:") -> {
-                if (matchedAlt is DailyRoutineAlternative.StandaloneExercise) {
-                    matchedAlt.setSetup ?: hydratedSetSetup
-                } else {
-                    null
-                }
+            swapKey.startsWith("alt:") -> when (matchedAlt) {
+                // Complex alternatives never inherit an exercise Set Setup.
+                is DailyRoutineAlternative.BlockRef -> null
+                is DailyRoutineAlternative.StandaloneExercise -> matchedAlt.setSetup ?: hydratedSetSetup
+                // Alternative no longer present in the live routine (e.g. deleted mid-session):
+                // keep the hydrated setup the card is still rendering (null for complexes).
+                null -> hydratedSetSetup
             }
             else -> hydratedSetSetup
         }

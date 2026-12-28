@@ -441,16 +441,7 @@ object ContinuousTimerUiResolver {
     fun formatPerRoundScheduleSummary(config: WorkoutTimerConfig): String {
         val rounds = config.totalRounds.coerceAtLeast(1)
         val durations = (1..rounds).map { config.baseWorkDurationSecondsForRound(it) }
-        return if (durations.size <= 4) {
-            durations.joinToString(" → ") {
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.formatSecondsMmSs(it)
-            }
-        } else {
-            val minSec = durations.min()
-            val maxSec = durations.max()
-            val fmt = com.fractanomics.crosstraining.util.DailyRoutineTimerSpec::formatSecondsMmSs
-            if (minSec == maxSec) "${fmt(minSec)} × $rounds" else "${fmt(minSec)}–${fmt(maxSec)} × $rounds"
-        }
+        return formatPerRoundIntervalsSummary(durations)
     }
 
     /** Summarizes a stage configuration concisely for previews and Up Next cards. */
