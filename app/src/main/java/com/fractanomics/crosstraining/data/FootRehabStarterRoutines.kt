@@ -88,8 +88,8 @@ object FootRehabStarterRoutines {
             val resolved = spec.exerciseSlugs.mapNotNull { slug ->
                 val meta = FootRehabCatalog.findBySlug(slug) ?: return@mapNotNull null
                 val id = db.query(
-                    "SELECT `id` FROM `exercises` WHERE `name` = ? LIMIT 1",
-                    arrayOf(meta.name)
+                    "SELECT `id` FROM `exercises` WHERE `name` = ? AND `category` = ? LIMIT 1",
+                    arrayOf(meta.name, ExerciseCategory.FOOT_REHAB.name)
                 ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
                 id?.let { meta.name to it }
             }
