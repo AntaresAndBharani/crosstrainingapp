@@ -590,5 +590,57 @@ class AppDatabaseMigrationTest {
             assertTrue("Historical set bandLabel must remain NULL", cursor.isNull(3))
         }
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate15To16_seedsFootRehabCatalogAndStarterRoutinesIdempotently() {
+        helper.createDatabase(TEST_DB, 15).apply {
+            // A pre-existing user exercise whose name collides with a catalog entry must be left untouched.
+            execSQL("INSERT INTO exercises (id, name, category, metricType, unit, tracksRepMax, notes, usesBodyWeight) VALUES (1, 'Short Foot (Arch Doming)', 'ACCESSORY', 'TIME', 'sec', 0, 'mine', 0)")
+            close()
+        }
+
+        val dbV16 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            16,
+            true,
+            AppDatabase.MIGRATION_15_16
+        )
+
+        fun footRehabCount(): Int =
+            dbV16.query("SELECT COUNT(*) FROM exercises WHERE category = 'FOOT_REHAB'").use { c ->
+                c.moveToFirst()
+                c.getInt(0)
+            }
+
+        assertEquals(FootRehabCatalog.entries.size - 1, footRehabCount())
+        dbV16.query("SELECT category, notes FROM exercises WHERE name = 'Short Foot (Arch Doming)'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("ACCESSORY", c.getString(0))
+            assertEquals("mine", c.getString(1))
+        }
+
+        fun starterBlockCounts(): Map<String, Int> =
+            dbV16.query(
+                "SELECT r.name, COUNT(b.id) FROM routines r LEFT JOIN routine_blocks b ON b.routineId = r.id " +
+                    "WHERE r.defaultFormat = 'DAILY_ROUTINE' GROUP BY r.id"
+            ).use { c ->
+                val out = mutableMapOf<String, Int>()
+                while (c.moveToNext()) out[c.getString(0)] = c.getInt(1)
+                out
+            }
+
+        // Catalog exercises that collide with a non-Foot-Rehab user exercise are skipped in the routine
+        // (Short Foot is in "Flat Feet Daily Activation", so that starter seeds 4 of its 5 blocks).
+        val expected = FootRehabCatalog.starterRoutines.associate { spec ->
+            spec.name to spec.exerciseSlugs.count { it != "foot-short-foot-doming" }
+        }
+        assertEquals(expected, starterBlockCounts())
+
+        // Re-running the seed must not duplicate exercises or routines.
+        FootRehabStarterRoutines.seedForMigration(dbV16)
+        assertEquals(FootRehabCatalog.entries.size - 1, footRehabCount())
+        assertEquals(expected, starterBlockCounts())
+    }
 }
 

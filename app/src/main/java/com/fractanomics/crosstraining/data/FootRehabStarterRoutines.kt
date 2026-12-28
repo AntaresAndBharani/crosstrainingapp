@@ -8,6 +8,7 @@ import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.Routine
 import com.fractanomics.crosstraining.data.model.RoutineBlock
+import com.fractanomics.crosstraining.data.model.RoutineWithBlocks
 import com.fractanomics.crosstraining.util.DAILY_ROUTINE_EXERCISE_ITEM_FORMAT
 import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
@@ -33,6 +34,37 @@ object FootRehabStarterRoutines {
             section = "",
             subBlock = ""
         )
+
+    /**
+     * True when [rwb] is an *unmodified* bundled starter Daily Routine. It must have the exact
+     * starter name, description and Daily Routine format, and each block must be exactly what
+     * [buildBlock] produces, in an in-order subsequence of the spec's exercises (a subsequence
+     * because seeding skips catalog names that collide with a non-Foot-Rehab exercise).
+     *
+     * Cloud upload treats a routine list made only of unmodified starters as locally empty, so a
+     * fresh install can never overwrite the user's remote routines backup with just the two
+     * starters. Any user edit (rename, description, block add/remove/reorder/target) makes the
+     * routine count as user data again, so the edit still syncs.
+     */
+    fun isBundledStarter(rwb: RoutineWithBlocks): Boolean {
+        val routine = rwb.routine
+        if (!routine.defaultFormat.equals(DAILY_ROUTINE_FORMAT, ignoreCase = true)) return false
+        val spec = FootRehabCatalog.starterRoutines.firstOrNull { it.name == routine.name } ?: return false
+        if (routine.description != spec.description) return false
+        val blocks = rwb.blocks.sortedBy { it.position }
+        if (blocks.isEmpty()) return false
+        val specNames = spec.exerciseSlugs.mapNotNull { FootRehabCatalog.findBySlug(it)?.name }
+        var cursor = 0
+        blocks.forEachIndexed { idx, b ->
+            val exId = b.exerciseIdsCsv.toLongOrNull() ?: return false
+            val expected = buildBlock(routine.id, idx, b.name, exId)
+            if (b.copy(id = 0) != expected.copy(id = 0)) return false
+            while (cursor < specNames.size && specNames[cursor] != b.name) cursor++
+            if (cursor == specNames.size) return false
+            cursor++
+        }
+        return true
+    }
 
     /** DAO-based seeding for fresh installs and forced reseeds. Idempotent by routine name. */
     suspend fun seed(exerciseDao: ExerciseDao, routineDao: RoutineDao) {

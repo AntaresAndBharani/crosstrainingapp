@@ -106,7 +106,7 @@ export interface RoutineExerciseTargetSlot {
 const exerciseCategorySchema = () =>
   z
     .enum(ExerciseCategoryValues)
-    .describe("Movement classification: BARBELL, GYMNASTICS, MACHINE, ACCESSORY, or OTHER");
+    .describe("Movement classification: BARBELL, GYMNASTICS, MACHINE, ACCESSORY, ISOMETRIC, FOOT_REHAB, or OTHER");
 
 const metricTypeSchema = () =>
   z
@@ -162,7 +162,7 @@ export const IsoDateSchema = isoDateSchema();
 export const ListExercisesInputSchema = {
   category: exerciseCategorySchema()
     .optional()
-    .describe("Optional movement category filter (BARBELL, GYMNASTICS, MACHINE, ACCESSORY, OTHER)"),
+    .describe("Optional movement category filter (BARBELL, GYMNASTICS, MACHINE, ACCESSORY, ISOMETRIC, FOOT_REHAB, OTHER)"),
   search: z
     .string()
     .max(200)

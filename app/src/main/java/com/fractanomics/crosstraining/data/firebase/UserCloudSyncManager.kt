@@ -698,7 +698,13 @@ object UserCloudSyncManager {
                                 collectionName = "routines",
                                 docRef = doc?.collection("data")?.document("routines"),
                                 payload = routinesPayload,
-                                isLocallyEmpty = allRoutinesWithBlocks.isEmpty()
+                                // Bundled Foot Rehab starters are seeded on every fresh install (production
+                                // included), so a list made only of *unmodified* starters still counts as "locally
+                                // empty" for the overwrite guard. `all` on an empty list is true, preserving the old
+                                // behavior; any edited starter or user routine makes the list real user data.
+                                isLocallyEmpty = allRoutinesWithBlocks.all {
+                                    com.fractanomics.crosstraining.data.FootRehabStarterRoutines.isBundledStarter(it)
+                                }
                             )
                         }
                     }
