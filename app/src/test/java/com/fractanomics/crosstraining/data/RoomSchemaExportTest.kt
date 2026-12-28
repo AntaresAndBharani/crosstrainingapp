@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion16() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion17() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 16", Regex("""version\s*=\s*16""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 17", Regex("""version\s*=\s*17""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -274,5 +274,17 @@ class RoomSchemaExportTest {
         val content16 = schemaFile16!!.readText()
         assertTrue("Schema 16.json must specify database version 16", content16.contains("\"version\": 16"))
         assertTrue("Schema 16.json must contain identityHash", content16.contains("\"identityHash\":"))
+
+        // Now verify 17.json (Foot Strength catalog expansion seed migration; no table changes)
+        val candidatePaths17 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/17.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/17.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/17.json")
+        )
+        val schemaFile17 = candidatePaths17.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 17.json must exist in schemas directory", schemaFile17)
+        val content17 = schemaFile17!!.readText()
+        assertTrue("Schema 17.json must specify database version 17", content17.contains("\"version\": 17"))
+        assertTrue("Schema 17.json must contain identityHash", content17.contains("\"identityHash\":"))
     }
 }

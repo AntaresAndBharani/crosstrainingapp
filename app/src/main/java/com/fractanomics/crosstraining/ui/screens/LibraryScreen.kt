@@ -196,7 +196,7 @@ internal fun formatLibraryTabLabels(
     "Complexes ($blocksCount)",
     "Exercises ($exercisesCount)",
     "Isometrics ($isometricsCount)",
-    "Foot Rehab ($footRehabCount)"
+    "Foot Strength ($footRehabCount)"
 )
 
 internal fun formatLibraryTabContentDescription(
@@ -209,7 +209,7 @@ internal fun formatLibraryTabContentDescription(
         1 -> "Complexes, $count items, Tab 2 of 5"
         2 -> "Exercises, $count items, Tab 3 of 5"
         3 -> "Isometrics, $count items, Tab 4 of 5"
-        else -> "Foot Rehab, $count items, Tab 5 of 5"
+        else -> "Foot Strength, $count items, Tab 5 of 5"
     }
     return if (hasDraft) "$base, unsaved draft" else base
 }
@@ -223,7 +223,7 @@ internal fun librarySearchPlaceholder(tabIndex: Int): String = when (tabIndex) {
     1 -> "Search complexes..."
     2 -> "Search exercises..."
     3 -> "Search isometric exercises..."
-    else -> "Search foot rehab exercises..."
+    else -> "Search foot strength exercises..."
 }
 
 /**
@@ -2153,7 +2153,7 @@ fun LibraryScreen(
             onDeleteLog = { log ->
                 viewModel.softDeleteIsometricLog(log.id)
                 scope.launch {
-                    val undone = snackbar.showUndoSnackbar("Removed foot rehab log")
+                    val undone = snackbar.showUndoSnackbar("Removed foot strength log")
                     if (undone) {
                         viewModel.restoreIsometricLog(log.id)
                     }

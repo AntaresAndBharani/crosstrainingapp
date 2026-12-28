@@ -9,7 +9,7 @@ enum class ExerciseCategory(val label: String) {
     MACHINE("Machine"),
     ACCESSORY("Accessory"),
     ISOMETRIC("Isometric"),
-    FOOT_REHAB("Foot Rehab"),
+    FOOT_REHAB("Foot Strength"),
     OTHER("Other");
 
     /** True for curated, completion-only libraries (1-tap logging, no weight/rep sets). */

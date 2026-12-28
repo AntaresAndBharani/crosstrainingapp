@@ -642,5 +642,49 @@ class AppDatabaseMigrationTest {
         assertEquals(FootRehabCatalog.entries.size - 1, footRehabCount())
         assertEquals(expected, starterBlockCounts())
     }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate16To17_seedsExpandedFootStrengthCatalogAndMobilityStarterIdempotently() {
+        helper.createDatabase(TEST_DB, 16).apply {
+            // Simulate an existing v16 install with an original exercise already seeded.
+            execSQL("INSERT INTO exercises (id, name, category, metricType, unit, tracksRepMax, notes, usesBodyWeight) VALUES (1, 'Short Foot (Arch Doming)', 'FOOT_REHAB', 'TIME', 'sec', 0, 'existing', 0)")
+            execSQL("INSERT INTO routines (id, name, mainExerciseId, description, defaultFormat) VALUES (1, 'Flat Feet Daily Activation', 1, 'custom edit', 'DAILY_ROUTINE')")
+            close()
+        }
+
+        val dbV17 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            17,
+            true,
+            AppDatabase.MIGRATION_16_17
+        )
+
+        fun footStrengthCount(): Int =
+            dbV17.query("SELECT COUNT(*) FROM exercises WHERE category = 'FOOT_REHAB'").use { c ->
+                c.moveToFirst()
+                c.getInt(0)
+            }
+
+        assertEquals(FootRehabCatalog.entries.size, footStrengthCount())
+        dbV17.query("SELECT notes FROM exercises WHERE name = 'Short Foot (Arch Doming)'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("existing", c.getString(0))
+        }
+        dbV17.query("SELECT description FROM routines WHERE name = 'Flat Feet Daily Activation'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("custom edit", c.getString(0))
+        }
+
+        val routineNames = mutableSetOf<String>()
+        dbV17.query("SELECT name FROM routines WHERE defaultFormat = 'DAILY_ROUTINE'").use { c ->
+            while (c.moveToNext()) routineNames.add(c.getString(0))
+        }
+        assertEquals(FootRehabCatalog.starterRoutines.map { it.name }.toSet(), routineNames)
+
+        // Re-running migration seed must stay idempotent.
+        FootRehabStarterRoutines.seedForMigration(dbV17)
+        assertEquals(FootRehabCatalog.entries.size, footStrengthCount())
+    }
 }
 

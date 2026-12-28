@@ -14,7 +14,7 @@ import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 
 /**
- * Seeds the two bundled Foot Rehab starter Daily Routines using the exact
+ * Seeds the bundled Foot Strength starter Daily Routines using the exact
  * [DailyRoutineCodec] persisted encoding so they decode like user-built routines.
  */
 object FootRehabStarterRoutines {
@@ -91,7 +91,7 @@ object FootRehabStarterRoutines {
         }
     }
 
-    /** Raw-SQL seeding for the Room v15→v16 migration (exercises + 2 starter routines). */
+    /** Raw-SQL seeding for Room v15→v16 and v16→v17 migrations (exercises + starter routines). */
     fun seedForMigration(db: SupportSQLiteDatabase) {
         val insertExercise = """
             INSERT OR IGNORE INTO `exercises` (`name`, `category`, `metricType`, `unit`, `tracksRepMax`, `notes`, `usesBodyWeight`)

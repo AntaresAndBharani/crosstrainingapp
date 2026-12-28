@@ -275,7 +275,10 @@ class UserCloudSyncManagerOverwriteGuardTest {
 
         assertTrue(result.isSuccess)
         assertTrue("routines must upload once a user routine exists", writtenCollections.containsKey("routines"))
-        assertEquals(3, (writtenCollections["routines"]?.get("list") as? List<*>)?.size)
+        assertEquals(
+            FootRehabCatalog.starterRoutines.size + 1,
+            (writtenCollections["routines"]?.get("list") as? List<*>)?.size
+        )
     }
 
     @Test

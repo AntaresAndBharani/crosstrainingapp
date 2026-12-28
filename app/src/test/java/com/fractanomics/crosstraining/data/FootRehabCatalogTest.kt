@@ -7,6 +7,7 @@ import com.fractanomics.crosstraining.data.model.IsometricLogSource
 import com.fractanomics.crosstraining.data.model.MetricType
 import com.fractanomics.crosstraining.ui.screens.buildDailyIsometricSummaries
 import com.fractanomics.crosstraining.ui.screens.filterFootRehabExercises
+import com.fractanomics.crosstraining.ui.screens.groupFootRehabByIntent
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 import com.fractanomics.crosstraining.util.DailyRoutineItemType
 import org.junit.Assert.assertEquals
@@ -24,20 +25,37 @@ class FootRehabCatalogTest {
         .mapIndexed { idx, ex -> ex.copy(id = idx + 1L) }
 
     @Test
-    fun `catalog has 20 unique slugs and names`() {
-        assertEquals(20, FootRehabCatalog.entries.size)
-        assertEquals(20, FootRehabCatalog.entries.map { it.slug }.toSet().size)
-        assertEquals(20, FootRehabCatalog.entries.map { FootRehabCatalog.normalizeName(it.name) }.toSet().size)
+    fun `catalog has 36 unique slugs and names evenly split across rehab strength and mobility`() {
+        assertEquals(36, FootRehabCatalog.entries.size)
+        assertEquals(36, FootRehabCatalog.entries.map { it.slug }.toSet().size)
+        assertEquals(36, FootRehabCatalog.entries.map { FootRehabCatalog.normalizeName(it.name) }.toSet().size)
+
+        val byIntent = FootRehabCatalog.entries.groupingBy { it.intent }.eachCount()
+        assertEquals(12, byIntent[FootRehabIntent.REHAB])
+        assertEquals(12, byIntent[FootRehabIntent.STRENGTH])
+        assertEquals(12, byIntent[FootRehabIntent.MOBILITY])
+
+        FootRehabCatalog.entries.forEach { meta ->
+            assertEquals(
+                "showRehabPainNotice mismatch for ${meta.slug}",
+                meta.intent == FootRehabIntent.REHAB,
+                meta.showRehabPainNotice
+            )
+        }
     }
 
     @Test
-    fun `seed defaults include every foot rehab exercise without rep max tracking`() {
+    fun `seed defaults include every foot strength exercise without collisions or rep max tracking`() {
+        val allNames = SeedData.defaults.map { FootRehabCatalog.normalizeName(it.name) }
+        assertEquals("SeedData.defaults must have unique exercise names", allNames.size, allNames.toSet().size)
+
         val seeded = SeedData.defaults.filter { it.category == ExerciseCategory.FOOT_REHAB }
-        assertEquals(20, seeded.size)
+        assertEquals(36, seeded.size)
         seeded.forEach { ex ->
             assertFalse("${ex.name} must not track rep maxes", ex.tracksRepMax)
             assertNotNull(FootRehabCatalog.findByName(ex.name))
         }
+        assertEquals("Foot Strength", ExerciseCategory.FOOT_REHAB.label)
         assertTrue(ExerciseCategory.FOOT_REHAB.isCompletionOnly)
         assertTrue(ExerciseCategory.ISOMETRIC.isCompletionOnly)
         assertFalse(ExerciseCategory.BARBELL.isCompletionOnly)
@@ -45,7 +63,7 @@ class FootRehabCatalogTest {
 
     @Test
     fun `starter routines reference valid catalog slugs`() {
-        assertEquals(2, FootRehabCatalog.starterRoutines.size)
+        assertEquals(3, FootRehabCatalog.starterRoutines.size)
         FootRehabCatalog.starterRoutines.forEach { spec ->
             assertTrue(spec.exerciseSlugs.isNotEmpty())
             spec.exerciseSlugs.forEach { slug ->
@@ -82,21 +100,37 @@ class FootRehabCatalogTest {
     @Test
     fun `filterFootRehabExercises filters by search focus intent and equipment`() {
         val all = seededFootRehab()
-        assertEquals(20, filterFootRehabExercises(all, "", null, null, null).size)
+        assertEquals(36, filterFootRehabExercises(all, "", null, null, null).size)
 
         val focusSizes = FootRehabFocus.entries.sumOf { f -> filterFootRehabExercises(all, "", f, null, null).size }
-        assertEquals(20, focusSizes)
+        assertEquals(36, focusSizes)
 
         val intentSizes = FootRehabIntent.entries.sumOf { i -> filterFootRehabExercises(all, "", null, i, null).size }
-        assertEquals(20, intentSizes)
+        assertEquals(36, intentSizes)
 
         val equipSizes = FootRehabEquipment.entries.sumOf { e -> filterFootRehabExercises(all, "", null, null, e).size }
-        assertEquals(20, equipSizes)
+        assertEquals(36, equipSizes)
 
         val firstName = FootRehabCatalog.entries.first().name
         val searched = filterFootRehabExercises(all, "  ${firstName.uppercase()}  ", null, null, null)
         assertTrue(searched.any { it.first.name == firstName })
         assertTrue(filterFootRehabExercises(all, "zzz-no-match", null, null, null).isEmpty())
+    }
+
+    @Test
+    fun `groupFootRehabByIntent preserves canonical order and omits empty groups`() {
+        val all = filterFootRehabExercises(seededFootRehab(), "", null, null, null)
+        val grouped = groupFootRehabByIntent(all)
+        assertEquals(
+            listOf(FootRehabIntent.REHAB, FootRehabIntent.STRENGTH, FootRehabIntent.MOBILITY),
+            grouped.map { it.first }
+        )
+        assertEquals(listOf(12, 12, 12), grouped.map { it.second.size })
+
+        val onlyMobility = filterFootRehabExercises(seededFootRehab(), "", null, FootRehabIntent.MOBILITY, null)
+        val mobilityGroups = groupFootRehabByIntent(onlyMobility)
+        assertEquals(listOf(FootRehabIntent.MOBILITY), mobilityGroups.map { it.first })
+        assertEquals(12, mobilityGroups.single().second.size)
     }
 
     @Test

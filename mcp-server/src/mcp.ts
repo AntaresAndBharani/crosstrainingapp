@@ -633,7 +633,7 @@ export function createCrossTrainingMcpServer(
     {
       title: "Log Isometric Completion",
       description:
-        "Append a completion-only timestamp for an isometric or Foot Rehab exercise (auto-creating the exercise as ISOMETRIC/TIME, or FOOT_REHAB/TIME when exerciseCategory is FOOT_REHAB, if missing). Tracks only exercise + timestamp (no sets, load, or duration progression).",
+        "Append a completion-only timestamp for an isometric or Foot Strength exercise (auto-creating the exercise as ISOMETRIC/TIME, or FOOT_REHAB/TIME when exerciseCategory is FOOT_REHAB, if missing). Tracks only exercise + timestamp (no sets, load, or duration progression).",
       inputSchema: LogIsometricInputSchema,
       annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
     },
