@@ -2,6 +2,36 @@ package com.fractanomics.crosstraining.ui.timer
 
 import androidx.compose.runtime.Immutable
 
+import com.fractanomics.crosstraining.data.model.ExerciseSetSetup
+import com.fractanomics.crosstraining.util.DailyRoutineTimerSpec
+
+/**
+ * Resolved per-round EMOM timer schedule (Wave Timer override or derived from [ExerciseSetSetup]).
+ */
+@Immutable
+data class ResolvedPerRoundSchedule(
+    val intervalSeconds: List<Int>,
+    val labels: List<String>? = null,
+    val patternLabel: String? = null,
+    val source: TimerPerRoundSource
+) {
+    /** Formats a compact summary of the intervals (e.g. `1:00 → 4:00`, or `1:00–3:00 × 5`). */
+    fun formatSummary(): String {
+        if (intervalSeconds.isEmpty()) return ""
+        return if (intervalSeconds.size <= 4) {
+            intervalSeconds.joinToString(" → ") { DailyRoutineTimerSpec.formatSecondsMmSs(it) }
+        } else {
+            val minSec = intervalSeconds.min()
+            val maxSec = intervalSeconds.max()
+            if (minSec == maxSec) {
+                "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)} × ${intervalSeconds.size}"
+            } else {
+                "${DailyRoutineTimerSpec.formatSecondsMmSs(minSec)}–${DailyRoutineTimerSpec.formatSecondsMmSs(maxSec)} × ${intervalSeconds.size}"
+            }
+        }
+    }
+}
+
 /**
  * Immutable descriptor for an ordered workout block or exercise inside `Log Session`,
  * decoupling pure timer queue extrapolation from Compose form state holders.
@@ -12,7 +42,10 @@ data class SessionTimerBlockEntry(
     val positionIndex: Int,
     val title: String,
     val defaultSetCount: Int,
-    val waveIntervalSeconds: List<Int>? = null
+    val waveIntervalSeconds: List<Int>? = null,
+    val perRoundLabels: List<String>? = null,
+    val schedulePatternLabel: String? = null,
+    val perRoundScheduleSource: TimerPerRoundSource? = null
 )
 
 /**
@@ -97,6 +130,51 @@ object WorkoutTimerQueueBuilder {
         )
     }
 
+    /**
+     * Resolves a per-round EMOM schedule from an advanced [ExerciseSetSetup] when at least one set
+     * specifies an explicit [PrescribedSet.restSec]. Auto-rest sets fall back to
+     * [DEFAULT_EXMOM_INTERVAL_SECONDS] (180s). Intervals are clamped to `5..1800s`.
+     */
+    fun resolveSetSetupSchedule(setup: ExerciseSetSetup?): ResolvedPerRoundSchedule? {
+        if (setup == null || !setup.isAdvanced() || setup.sets.isEmpty()) return null
+        if (setup.sets.none { it.restSec != null }) return null
+        val intervals = setup.sets.map { s ->
+            (s.restSec ?: DEFAULT_EXMOM_INTERVAL_SECONDS).coerceIn(
+                WorkoutTimerConfig.SET_SETUP_MIN_INTERVAL_SECONDS,
+                WorkoutTimerConfig.SET_SETUP_MAX_INTERVAL_SECONDS
+            )
+        }
+        val labels = setup.sets.map { s ->
+            s.unknownRoleToken?.takeIf { it.isNotBlank() } ?: s.role.shortTag
+        }
+        val patternLabel = setup.unknownPatternToken?.takeIf { it.isNotBlank() } ?: setup.pattern.shortLabel
+        return ResolvedPerRoundSchedule(
+            intervalSeconds = intervals,
+            labels = labels,
+            patternLabel = patternLabel,
+            source = TimerPerRoundSource.SET_SETUP
+        )
+    }
+
+    /**
+     * Precedence: valid Wave [timerSpec] > advanced [setSetup] with any explicit `restSec` > null (flat E3MOM).
+     */
+    fun resolveEffectiveSchedule(
+        timerSpec: DailyRoutineTimerSpec?,
+        setSetup: ExerciseSetSetup?
+    ): ResolvedPerRoundSchedule? {
+        val validWave = timerSpec?.takeIf { it.isValid() }?.waveIntervalSeconds?.toList()
+        if (!validWave.isNullOrEmpty()) {
+            return ResolvedPerRoundSchedule(
+                intervalSeconds = validWave,
+                labels = null,
+                patternLabel = null,
+                source = TimerPerRoundSource.WAVE
+            )
+        }
+        return resolveSetSetupSchedule(setSetup)
+    }
+
     fun buildFromAnchor(
         entries: List<SessionTimerBlockEntry>,
         anchorIndex: Int,
@@ -119,7 +197,10 @@ object WorkoutTimerQueueBuilder {
             workoutLabel = anchorEntry.title.trim(),
             sourceBlockKey = anchorEntry.blockKey,
             origin = baseConfig.origin,
-            perRoundIntervalSeconds = validWave
+            perRoundIntervalSeconds = validWave,
+            perRoundLabels = if (validWave != null) anchorEntry.perRoundLabels else null,
+            schedulePatternLabel = if (validWave != null) anchorEntry.schedulePatternLabel else null,
+            perRoundScheduleSource = if (validWave != null) anchorEntry.perRoundScheduleSource else null
         )
 
         val queuedStages = entries.drop(safeAnchor + 1).map { entry ->
@@ -154,7 +235,10 @@ object WorkoutTimerQueueBuilder {
                 workoutLabel = entry.title.trim(),
                 sourceBlockKey = entry.blockKey,
                 origin = baseConfig.origin,
-                perRoundIntervalSeconds = validWave
+                perRoundIntervalSeconds = validWave,
+                perRoundLabels = if (validWave != null) entry.perRoundLabels else null,
+                schedulePatternLabel = if (validWave != null) entry.schedulePatternLabel else null,
+                perRoundScheduleSource = if (validWave != null) entry.perRoundScheduleSource else null
             ),
             transitionSeconds = sanitizeTransitionSeconds(transitionSeconds)
         )
@@ -318,7 +402,9 @@ object WorkoutTimerQueueBuilder {
         snapshot: TimerSnapshot,
         blockKey: String,
         newTitle: String,
-        newTotalRounds: Int
+        newTotalRounds: Int,
+        newSchedule: ResolvedPerRoundSchedule? = null,
+        syncSchedule: Boolean = false
     ): List<QueuedTimerStage>? {
         if (snapshot.phase == TimerPhase.IDLE || snapshot.phase == TimerPhase.FINISHED) return null
         if (blockKey.isBlank()) return null
@@ -327,10 +413,25 @@ object WorkoutTimerQueueBuilder {
         var changed = false
         val updated = snapshot.queuedStages.map { stage ->
             if (stage.config.sourceBlockKey == blockKey) {
-                val nextConfig = stage.config.copy(
-                    workoutLabel = cleanTitle.ifBlank { stage.config.workoutLabel },
-                    totalRounds = if (stage.config.mode == TimerMode.EMOM) cleanRounds else stage.config.totalRounds
-                )
+                val isEmom = stage.config.mode == TimerMode.EMOM
+                val nextConfig = if (isEmom && syncSchedule) {
+                    val validSchedule = newSchedule?.takeIf { it.intervalSeconds.isNotEmpty() }
+                    stage.config.copy(
+                        workoutLabel = cleanTitle.ifBlank { stage.config.workoutLabel },
+                        totalRounds = cleanRounds,
+                        intervalSeconds = validSchedule?.intervalSeconds?.firstOrNull()
+                            ?: DEFAULT_EXMOM_INTERVAL_SECONDS,
+                        perRoundIntervalSeconds = validSchedule?.intervalSeconds,
+                        perRoundLabels = validSchedule?.labels,
+                        schedulePatternLabel = validSchedule?.patternLabel,
+                        perRoundScheduleSource = validSchedule?.source
+                    )
+                } else {
+                    stage.config.copy(
+                        workoutLabel = cleanTitle.ifBlank { stage.config.workoutLabel },
+                        totalRounds = if (isEmom) cleanRounds else stage.config.totalRounds
+                    )
+                }
                 if (nextConfig != stage.config) {
                     changed = true
                     stage.copy(config = nextConfig)

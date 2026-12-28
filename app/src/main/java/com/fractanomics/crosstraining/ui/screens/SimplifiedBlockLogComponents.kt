@@ -3159,6 +3159,8 @@ internal fun SimplifiedExerciseLogCard(
     itemNumber: Int? = null,
     isTimerActive: Boolean = false,
     isTimerUpNext: Boolean = false,
+    isWaveTimerOn: Boolean? = null,
+    isMainTimerActive: Boolean = false,
     showReorderControls: Boolean = false,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
@@ -3254,7 +3256,8 @@ internal fun SimplifiedExerciseLogCard(
                         blockState = blockState,
                         setup = activeSetup,
                         weightUnit = weightUnit,
-                        waveTimerOn = blockState.sourceRoutineItem?.timerSpec != null
+                        waveTimerOn = isWaveTimerOn ?: (blockState.sourceRoutineItem?.timerSpec != null),
+                        mainTimerActive = isMainTimerActive
                     )
                 } else {
                     SessionExerciseSetTilesSection(

@@ -198,6 +198,19 @@ internal object SubBoutSnapshotCodec {
 }
 
 /**
+ * Pure policy for auto-starting the card-local `SET_REST` micro-timer when a set completes.
+ * Suppressed when Wave Timer overrides rest or when the main Continuous Timer is linked and active
+ * for the workout. Intra-set timers (`INTRA_PAUSE`, `STATIC_HOLD`) are intentionally unaffected.
+ */
+internal fun shouldAutoStartInlineSetRest(
+    nextDone: Boolean,
+    allSubBoutsDone: Boolean,
+    restSec: Int?,
+    waveTimerOn: Boolean,
+    mainTimerActive: Boolean
+): Boolean = nextDone && !waveTimerOn && !mainTimerActive && allSubBoutsDone && restSec != null && restSec > 0
+
+/**
  * Adaptive full-width structured set logging UI rendered inside `SimplifiedExerciseLogCard`
  * whenever an exercise has an advanced [ExerciseSetSetup] active.
  *
@@ -211,6 +224,7 @@ internal fun StructuredSetSetupLogSection(
     setup: ExerciseSetSetup,
     weightUnit: String,
     waveTimerOn: Boolean,
+    mainTimerActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var microTimer by remember(exState) { mutableStateOf(MicroTimerState()) }
@@ -339,12 +353,46 @@ internal fun StructuredSetSetupLogSection(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            prescribed.tempo?.let { t ->
-                                Text(
-                                    text = t.format(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val restBadgeText = when {
+                                    prescribed.restSec != null && prescribed.restSec > 0 ->
+                                        "Rest ${DailyRoutineTimerSpec.formatSecondsMmSs(prescribed.restSec)}"
+                                    prescribed.restSec == null && mainTimerActive && !waveTimerOn ->
+                                        "Rest 3:00 (Auto)"
+                                    else -> null
+                                }
+                                if (restBadgeText != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (mainTimerActive) {
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    ) {
+                                        Text(
+                                            text = restBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (mainTimerActive) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                prescribed.tempo?.let { t ->
+                                    Text(
+                                        text = t.format(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
@@ -435,14 +483,21 @@ internal fun StructuredSetSetupLogSection(
                                     )
                                     blockState.mutationCount += 1
 
-                                    // Auto-start SET_REST when Wave timer is OFF and all sub-bouts are done
+                                    // Auto-start SET_REST only when Wave timer is OFF, main workout timer is inactive, and all sub-bouts are done
                                     val allSubBoutsDone = subBouts.all { it.isDone }
                                     val restSec = prescribed.restSec
-                                    if (nextDone && !waveTimerOn && allSubBoutsDone && restSec != null && restSec > 0) {
+                                    if (shouldAutoStartInlineSetRest(
+                                            nextDone = nextDone,
+                                            allSubBoutsDone = allSubBoutsDone,
+                                            restSec = restSec,
+                                            waveTimerOn = waveTimerOn,
+                                            mainTimerActive = mainTimerActive
+                                        )
+                                    ) {
                                         microTimer = MicroTimerReducer.start(
                                             mode = MicroTimerMode.SET_REST,
                                             label = "Rest after Set #${idx + 1} (${prescribed.role.shortTag})",
-                                            durationSeconds = restSec,
+                                            durationSeconds = restSec!!,
                                             nowElapsedMillis = SystemClock.elapsedRealtime(),
                                             targetSetIndex = idx
                                         )
@@ -559,14 +614,21 @@ internal fun StructuredSetSetupLogSection(
                                                 onClick = {
                                                     bout.isDone = !bout.isDone
                                                     blockState.mutationCount += 1
-                                                    // If last sub-bout just finished and Wave timer is OFF, auto-start SET_REST
+                                                    // If last sub-bout just finished, Wave timer is OFF, and main workout timer is inactive, auto-start SET_REST
                                                     val allDone = subBouts.all { it.isDone }
                                                     val restSec = prescribed.restSec
-                                                    if (bout.isDone && allDone && !waveTimerOn && restSec != null && restSec > 0) {
+                                                    if (shouldAutoStartInlineSetRest(
+                                                            nextDone = bout.isDone,
+                                                            allSubBoutsDone = allDone,
+                                                            restSec = restSec,
+                                                            waveTimerOn = waveTimerOn,
+                                                            mainTimerActive = mainTimerActive
+                                                        )
+                                                    ) {
                                                         microTimer = MicroTimerReducer.start(
                                                             mode = MicroTimerMode.SET_REST,
                                                             label = "Rest after Set #${idx + 1}",
-                                                            durationSeconds = restSec,
+                                                            durationSeconds = restSec!!,
                                                             nowElapsedMillis = SystemClock.elapsedRealtime(),
                                                             targetSetIndex = idx
                                                         )

@@ -52,6 +52,9 @@ enum class TimerPhase(val label: String) {
     FINISHED("Done!")
 }
 
+/** Origin of an EMOM per-round interval schedule. */
+enum class TimerPerRoundSource { WAVE, SET_SETUP }
+
 /** User configuration for a workout timer session. */
 @Immutable
 data class WorkoutTimerConfig(
@@ -68,11 +71,45 @@ data class WorkoutTimerConfig(
     val targetDurationSeconds: Int? = null, // Optional exact seconds override for setup/presets
     val sourceBlockKey: String? = null, // Originating Log Session block/exercise key for sync
     val origin: TimerOrigin = TimerOrigin.STANDALONE,
-    val perRoundIntervalSeconds: List<Int>? = null // Optional per-round intervals for Wave EMOM
+    val perRoundIntervalSeconds: List<Int>? = null, // Optional per-round intervals for Wave EMOM or Set Setup
+    val perRoundLabels: List<String>? = null, // Optional per-round role tags (e.g., WU, TOP, BO)
+    val schedulePatternLabel: String? = null, // Optional pattern label (e.g., Heavy Duty, Top + Back-off)
+    val perRoundScheduleSource: TimerPerRoundSource? = null // Null defaults to WAVE when perRoundIntervalSeconds is set
 ) {
-    /** True when running an incremental EMOM ("Wave Timer") with explicit per-round durations. */
+    companion object {
+        const val SET_SETUP_MIN_INTERVAL_SECONDS = 5
+        const val SET_SETUP_MAX_INTERVAL_SECONDS = 1800
+    }
+
+    /** True when running an EMOM with explicit per-round durations (Wave Timer or Set Setup schedule). */
     val isWaveEmom: Boolean
         get() = mode == TimerMode.EMOM && !perRoundIntervalSeconds.isNullOrEmpty()
+
+    /** Effective schedule origin when [isWaveEmom] is true; null otherwise. */
+    val effectivePerRoundSource: TimerPerRoundSource?
+        get() = if (isWaveEmom) (perRoundScheduleSource ?: TimerPerRoundSource.WAVE) else null
+
+    /** True when the per-round schedule was derived from an exercise's [ExerciseSetSetup]. */
+    val isSetSetupSchedule: Boolean
+        get() = effectivePerRoundSource == TimerPerRoundSource.SET_SETUP
+
+    /** Minimum allowed per-round interval (seconds) for the active schedule source. */
+    fun minPerRoundSeconds(): Int = if (isSetSetupSchedule) {
+        SET_SETUP_MIN_INTERVAL_SECONDS
+    } else {
+        com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS
+    }
+
+    /** Maximum allowed per-round interval (seconds) for the active schedule source. */
+    fun maxPerRoundSeconds(): Int = if (isSetSetupSchedule) {
+        SET_SETUP_MAX_INTERVAL_SECONDS
+    } else {
+        com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
+    }
+
+    /** Returns the optional role/label for a 1-based round, or null if absent. */
+    fun labelForRound(round1Based: Int): String? =
+        perRoundLabels?.getOrNull(round1Based - 1)?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Base duration of the active work/countdown segment for a single round (in seconds). */
     fun baseWorkDurationSeconds(): Int = when (mode) {
@@ -96,7 +133,8 @@ data class WorkoutTimerConfig(
 
     /**
      * Effective work duration for a 1-based round given [remainingOverrideOrDelta].
-     * - For Wave EMOM, [remainingOverrideOrDelta] is a signed shift delta (each round clamped 30..600s).
+     * - For per-round EMOM schedules, [remainingOverrideOrDelta] is a signed shift delta clamped
+     *   to `30..600s` (Wave) or `5..1800s` (Set Setup).
      * - For all other modes, it is an absolute duration override (legacy behavior unchanged).
      */
     fun effectiveWorkDurationSecondsForRound(
@@ -106,10 +144,7 @@ data class WorkoutTimerConfig(
         if (isWaveEmom) {
             val base = baseWorkDurationSecondsForRound(round1Based)
             val delta = remainingOverrideOrDelta ?: 0
-            return (base + delta).coerceIn(
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MIN_SECONDS,
-                com.fractanomics.crosstraining.util.DailyRoutineTimerSpec.MAX_SECONDS
-            )
+            return (base + delta).coerceIn(minPerRoundSeconds(), maxPerRoundSeconds())
         }
         return (remainingOverrideOrDelta ?: baseWorkDurationSeconds()).coerceAtLeast(0)
     }
