@@ -473,7 +473,10 @@ private fun FootStrengthIntentSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .semantics { heading() },
+            .semantics(mergeDescendants = true) {
+                heading()
+                contentDescription = "${intent.label}, $count ${if (count == 1) "exercise" else "exercises"}"
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

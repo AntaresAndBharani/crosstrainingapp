@@ -368,6 +368,35 @@ object FootRehabCatalog {
         )
     )
 
+    /**
+     * Slugs added in the Room v17 Foot Strength expansion (20 -> 36). `MIGRATION_16_17` seeds only
+     * these so it never re-inserts original v16 exercises the user has deliberately deleted.
+     */
+    val v17AddedSlugs: Set<String> = setOf(
+        "foot-banded-ankle-eversion",
+        "foot-banded-ankle-dorsiflexion",
+        "foot-rathleff-heel-raise",
+        "foot-star-excursion-reach",
+        "foot-big-toe-band-press",
+        "foot-tiptoe-farmer-walk",
+        "foot-heel-walk",
+        "foot-barefoot-pogo-hops",
+        "foot-ankle-cars",
+        "foot-kneeling-toe-sit",
+        "foot-kneeling-shin-sit",
+        "foot-big-toe-wall-stretch",
+        "foot-interlace-fingers-toes",
+        "foot-banded-ankle-distraction",
+        "foot-calf-ball-release",
+        "foot-deep-squat-ankle-pry"
+    )
+
+    /**
+     * Starter Daily Routines added in Room v17. `MIGRATION_16_17` seeds only these so it never
+     * resurrects a v16 starter the user has deliberately deleted.
+     */
+    val v17AddedStarterNames: Set<String> = setOf("Foot & Ankle Mobility Flow")
+
     private val byNormalizedName: Map<String, FootRehabMetadata> =
         entries.associateBy { normalizeName(it.name) }
 

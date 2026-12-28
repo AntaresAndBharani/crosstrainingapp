@@ -7,6 +7,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -666,7 +667,10 @@ class AppDatabaseMigrationTest {
                 c.getInt(0)
             }
 
-        assertEquals(FootRehabCatalog.entries.size, footStrengthCount())
+        // Only the 16 v17 additions are seeded; the 19 original exercises missing from this v16
+        // fixture (i.e. deleted by the user) must NOT be resurrected.
+        val expectedFootCount = 1 + FootRehabCatalog.v17AddedSlugs.size
+        assertEquals(expectedFootCount, footStrengthCount())
         dbV17.query("SELECT notes FROM exercises WHERE name = 'Short Foot (Arch Doming)'").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("existing", c.getString(0))
@@ -676,15 +680,28 @@ class AppDatabaseMigrationTest {
             assertEquals("custom edit", c.getString(0))
         }
 
-        val routineNames = mutableSetOf<String>()
-        dbV17.query("SELECT name FROM routines WHERE defaultFormat = 'DAILY_ROUTINE'").use { c ->
-            while (c.moveToNext()) routineNames.add(c.getString(0))
+        fun dailyRoutineNames(): Set<String> {
+            val names = mutableSetOf<String>()
+            dbV17.query("SELECT name FROM routines WHERE defaultFormat = 'DAILY_ROUTINE'").use { c ->
+                while (c.moveToNext()) names.add(c.getString(0))
+            }
+            return names
         }
-        assertEquals(FootRehabCatalog.starterRoutines.map { it.name }.toSet(), routineNames)
+        // The v16 starter absent from this fixture ("Flat Feet Strength & Stability", i.e. deleted
+        // by the user) must NOT be resurrected; only the new v17 Mobility starter is added.
+        assertEquals(
+            setOf("Flat Feet Daily Activation") + FootRehabCatalog.v17AddedStarterNames,
+            dailyRoutineNames()
+        )
+        assertFalse("Flat Feet Strength & Stability" in dailyRoutineNames())
 
-        // Re-running migration seed must stay idempotent.
-        FootRehabStarterRoutines.seedForMigration(dbV17)
-        assertEquals(FootRehabCatalog.entries.size, footStrengthCount())
+        // Re-running the v16 -> v17 migration must stay idempotent.
+        AppDatabase.MIGRATION_16_17.migrate(dbV17)
+        assertEquals(expectedFootCount, footStrengthCount())
+        assertEquals(
+            setOf("Flat Feet Daily Activation") + FootRehabCatalog.v17AddedStarterNames,
+            dailyRoutineNames()
+        )
     }
 }
 

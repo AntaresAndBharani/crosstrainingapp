@@ -342,7 +342,12 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Foot Strength catalog expansion (20 -> 36 exercises, +1 Mobility starter routine); no table schema changes.
-                FootRehabStarterRoutines.seedForMigration(db)
+                // Seed only the v17 additions so original exercises/starters deleted on v16 are not resurrected.
+                FootRehabStarterRoutines.seedForMigration(
+                    db,
+                    entries = FootRehabCatalog.entries.filter { it.slug in FootRehabCatalog.v17AddedSlugs },
+                    starters = FootRehabCatalog.starterRoutines.filter { it.name in FootRehabCatalog.v17AddedStarterNames }
+                )
             }
         }
 

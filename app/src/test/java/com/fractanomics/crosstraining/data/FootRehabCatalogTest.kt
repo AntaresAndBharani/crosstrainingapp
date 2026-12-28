@@ -118,6 +118,29 @@ class FootRehabCatalogTest {
     }
 
     @Test
+    fun `v17 migration delta lists exactly the 16 new exercises and the new mobility starter`() {
+        val added = FootRehabCatalog.v17AddedSlugs
+        assertEquals(16, added.size)
+        added.forEach { slug -> assertNotNull("Unknown v17 slug $slug", FootRehabCatalog.findBySlug(slug)) }
+
+        // The 16 additions are the tail of the catalog; the first 20 are the original v16 entries.
+        val originalV16Slugs = FootRehabCatalog.entries.take(20).map { it.slug }.toSet()
+        assertTrue("v17 additions must not include original v16 slugs", added.intersect(originalV16Slugs).isEmpty())
+        assertEquals(FootRehabCatalog.entries.drop(20).map { it.slug }.toSet(), added)
+
+        val addedIntents = FootRehabCatalog.entries.filter { it.slug in added }.groupingBy { it.intent }.eachCount()
+        assertEquals(4, addedIntents[FootRehabIntent.REHAB])
+        assertEquals(4, addedIntents[FootRehabIntent.STRENGTH])
+        assertEquals(8, addedIntents[FootRehabIntent.MOBILITY])
+
+        assertEquals(setOf("Foot & Ankle Mobility Flow"), FootRehabCatalog.v17AddedStarterNames)
+        val starterNames = FootRehabCatalog.starterRoutines.map { it.name }.toSet()
+        assertTrue(starterNames.containsAll(FootRehabCatalog.v17AddedStarterNames))
+        assertFalse("Flat Feet Daily Activation" in FootRehabCatalog.v17AddedStarterNames)
+        assertFalse("Flat Feet Strength & Stability" in FootRehabCatalog.v17AddedStarterNames)
+    }
+
+    @Test
     fun `groupFootRehabByIntent preserves canonical order and omits empty groups`() {
         val all = filterFootRehabExercises(seededFootRehab(), "", null, null, null)
         val grouped = groupFootRehabByIntent(all)
