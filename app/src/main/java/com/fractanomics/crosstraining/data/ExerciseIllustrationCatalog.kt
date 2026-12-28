@@ -254,8 +254,34 @@ object ExerciseIllustrationCatalog {
         "treadmill" to R.drawable.ex_std_run
     )
 
+    private val footRehabBySlug: Map<String, Int> = mapOf(
+        "foot-short-foot-doming" to R.drawable.ex_foot_short_foot_doming,
+        "foot-toe-yoga" to R.drawable.ex_foot_toe_yoga,
+        "foot-towel-scrunches" to R.drawable.ex_foot_towel_scrunches,
+        "foot-toe-spreading" to R.drawable.ex_foot_toe_spreading,
+        "foot-marble-pickup" to R.drawable.ex_foot_marble_pickup,
+        "foot-banded-ankle-inversion" to R.drawable.ex_foot_banded_ankle_inversion,
+        "foot-heel-raise-ball-squeeze" to R.drawable.ex_foot_heel_raise_ball_squeeze,
+        "foot-single-leg-calf-raise" to R.drawable.ex_foot_single_leg_calf_raise,
+        "foot-bent-knee-soleus-raise" to R.drawable.ex_foot_bent_knee_soleus_raise,
+        "foot-eccentric-heel-drop" to R.drawable.ex_foot_eccentric_heel_drop,
+        "foot-tibialis-wall-raise" to R.drawable.ex_foot_tibialis_wall_raise,
+        "foot-single-leg-arch-balance" to R.drawable.ex_foot_single_leg_arch_balance,
+        "foot-barefoot-split-squat" to R.drawable.ex_foot_barefoot_split_squat,
+        "foot-banded-clamshell" to R.drawable.ex_foot_banded_clamshell,
+        "foot-banded-lateral-walk" to R.drawable.ex_foot_banded_lateral_walk,
+        "foot-single-leg-rdl-reach" to R.drawable.ex_foot_single_leg_rdl_reach,
+        "foot-plantar-fascia-roll" to R.drawable.ex_foot_plantar_fascia_roll,
+        "foot-wall-gastroc-stretch" to R.drawable.ex_foot_wall_gastroc_stretch,
+        "foot-wall-soleus-stretch" to R.drawable.ex_foot_wall_soleus_stretch,
+        "foot-knee-to-wall-dorsiflexion" to R.drawable.ex_foot_knee_to_wall_dorsiflexion
+    )
+
     internal val registeredIsometricSlugs: Set<String>
         get() = isometricBySlug.keys
+
+    internal val registeredFootRehabSlugs: Set<String>
+        get() = footRehabBySlug.keys
 
     internal val registeredStandardDrawables: Set<Int>
         get() = standardByNormalizedName.values.toSet()
@@ -281,10 +307,23 @@ object ExerciseIllustrationCatalog {
                 return ExerciseIllustration(resId = resId, isFallback = false)
             }
         }
+        // 1b. Exact built-in Foot Rehab match
+        FootRehabCatalog.findByName(exercise.name)?.let { meta ->
+            footRehabBySlug[meta.slug]?.let { resId ->
+                return ExerciseIllustration(resId = resId, isFallback = false)
+            }
+        }
         // 2. Hard guardrail: custom user-created isometrics stay on the generic isometric fallback
         if (exercise.category == ExerciseCategory.ISOMETRIC) {
             return ExerciseIllustration(
                 resId = R.drawable.ex_fallback_isometric,
+                isFallback = true
+            )
+        }
+        // 2b. Same guardrail for unmatched Foot Rehab exercises
+        if (exercise.category == ExerciseCategory.FOOT_REHAB) {
+            return ExerciseIllustration(
+                resId = R.drawable.ex_fallback_foot_rehab,
                 isFallback = true
             )
         }
@@ -552,6 +591,7 @@ object ExerciseIllustrationCatalog {
     @DrawableRes
     fun fallbackForCategory(category: ExerciseCategory): Int = when (category) {
         ExerciseCategory.ISOMETRIC -> R.drawable.ex_fallback_isometric
+        ExerciseCategory.FOOT_REHAB -> R.drawable.ex_fallback_foot_rehab
         ExerciseCategory.BARBELL -> R.drawable.ex_fallback_barbell
         ExerciseCategory.GYMNASTICS -> R.drawable.ex_fallback_gymnastics
         ExerciseCategory.MACHINE -> R.drawable.ex_fallback_machine

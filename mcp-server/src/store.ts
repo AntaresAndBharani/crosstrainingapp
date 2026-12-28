@@ -1092,6 +1092,7 @@ export interface IsometricLogRecord {
   id: string;
   exerciseId: number;
   exerciseName: string;
+  exerciseCategory?: string;
   completedAtMillis: number;
   sourceType: "STANDALONE" | "ROUTINE";
   routineId: number | null;
@@ -5340,6 +5341,7 @@ export class WorkoutDomainService {
     input: {
       id?: string;
       exerciseName: string;
+      exerciseCategory?: "ISOMETRIC" | "FOOT_REHAB";
       completedAtMillis?: number;
       sourceType?: "STANDALONE" | "ROUTINE";
       routineId?: number;
@@ -5360,7 +5362,7 @@ export class WorkoutDomainService {
         const created: ExerciseRecord = {
           id: nextId,
           name: cleanName,
-          category: "ISOMETRIC",
+          category: input.exerciseCategory ?? "ISOMETRIC",
           metricType: "TIME",
           unit: "sec",
           tracksRepMax: false,
@@ -5378,6 +5380,7 @@ export class WorkoutDomainService {
         id,
         exerciseId: Number(resolvedExercise.id),
         exerciseName: resolvedExercise.name,
+        exerciseCategory: resolvedExercise.category,
         completedAtMillis,
         sourceType: input.sourceType ?? "STANDALONE",
         routineId: input.routineId ?? null,

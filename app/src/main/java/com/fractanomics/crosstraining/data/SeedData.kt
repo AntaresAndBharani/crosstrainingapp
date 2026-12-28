@@ -77,6 +77,15 @@ object SeedData {
             tracksRepMax = false,
             notes = meta.cueText
         )
+    } + FootRehabCatalog.entries.map { meta ->
+        Exercise(
+            name = meta.name,
+            category = ExerciseCategory.FOOT_REHAB,
+            metricType = meta.metricType,
+            unit = meta.metricType.defaultUnit,
+            tracksRepMax = false,
+            notes = meta.cueText
+        )
     }
 
     suspend fun populate(
@@ -90,8 +99,13 @@ object SeedData {
         if (force || exerciseDao.count() == 0) {
             exerciseDao.insertAll(defaults)
         }
+        val seedStarterRoutines = force || routineDao.getAllOnce().isEmpty()
 
-        if (isProduction) return
+        if (isProduction) {
+            // Starter Foot Rehab Daily Routines ship in every environment (production included).
+            if (seedStarterRoutines) FootRehabStarterRoutines.seed(exerciseDao, routineDao)
+            return
+        }
 
         val allExercises = exerciseDao.getAllOnce()
         val exMap: Map<String, Exercise> = allExercises.associateBy { it.name }
@@ -226,5 +240,8 @@ object SeedData {
                 )
             )
         }
+
+        // Seeded after the sample routines so they never suppress the empty-library sample seed.
+        if (seedStarterRoutines) FootRehabStarterRoutines.seed(exerciseDao, routineDao)
     }
 }

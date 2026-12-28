@@ -61,4 +61,41 @@ describe("Isometric Logs (MCP domain)", () => {
     const deleteMissing = await domain.deleteIsometricLog(ctx, "iso-a");
     assert.equal(deleteMissing, false);
   });
+
+  it("auto-creates FOOT_REHAB exercises and preserves existing categories", async () => {
+    const store = new InMemoryBackingStore();
+    const domain = new WorkoutDomainService(store);
+    const ctx = { uid: "u-foot", email: "foot@example.com", env: "snapshot" as const };
+
+    const created = await domain.logIsometric(ctx, {
+      id: "foot-a",
+      exerciseName: "Short Foot (Arch Doming)",
+      exerciseCategory: "FOOT_REHAB",
+      completedAtMillis: 1766130000000,
+    });
+    assert.equal(created.exerciseCategory, "FOOT_REHAB");
+
+    // Re-logging with a different requested category must not overwrite the existing exercise.
+    const again = await domain.logIsometric(ctx, {
+      id: "foot-b",
+      exerciseName: "Short Foot (Arch Doming)",
+      exerciseCategory: "ISOMETRIC",
+      completedAtMillis: 1766140000000,
+    });
+    assert.equal(again.exerciseId, created.exerciseId);
+    assert.equal(again.exerciseCategory, "FOOT_REHAB");
+
+    const exercises = await store.readCollection<{ name: string; category: string; metricType: string }>(
+      ctx,
+      "exercises"
+    );
+    const ex = exercises.find((e) => e.name === "Short Foot (Arch Doming)");
+    assert.equal(ex?.category, "FOOT_REHAB");
+    assert.equal(ex?.metricType, "TIME");
+
+    // Default (no category) still creates ISOMETRIC.
+    await domain.logIsometric(ctx, { exerciseName: "Plain Hold" });
+    const after = await store.readCollection<{ name: string; category: string }>(ctx, "exercises");
+    assert.equal(after.find((e) => e.name === "Plain Hold")?.category, "ISOMETRIC");
+  });
 });

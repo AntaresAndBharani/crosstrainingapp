@@ -41,6 +41,7 @@ export const ExerciseCategoryValues = [
   "MACHINE",
   "ACCESSORY",
   "ISOMETRIC",
+  "FOOT_REHAB",
   "OTHER",
 ] as const;
 
@@ -105,7 +106,7 @@ export interface RoutineExerciseTargetSlot {
 const exerciseCategorySchema = () =>
   z
     .enum(ExerciseCategoryValues)
-    .describe("Movement classification: BARBELL, GYMNASTICS, MACHINE, ACCESSORY, or OTHER");
+    .describe("Movement classification: BARBELL, GYMNASTICS, MACHINE, ACCESSORY, ISOMETRIC, FOOT_REHAB, or OTHER");
 
 const metricTypeSchema = () =>
   z
@@ -161,7 +162,7 @@ export const IsoDateSchema = isoDateSchema();
 export const ListExercisesInputSchema = {
   category: exerciseCategorySchema()
     .optional()
-    .describe("Optional movement category filter (BARBELL, GYMNASTICS, MACHINE, ACCESSORY, OTHER)"),
+    .describe("Optional movement category filter (BARBELL, GYMNASTICS, MACHINE, ACCESSORY, ISOMETRIC, FOOT_REHAB, OTHER)"),
   search: z
     .string()
     .max(200)
@@ -3739,7 +3740,11 @@ export const LogIsometricInputSchema = {
   exerciseName: z
     .string()
     .min(1)
-    .describe("Isometric exercise name (created as ISOMETRIC/TIME if not yet present)."),
+    .describe("Completion-only exercise name (created as ISOMETRIC/TIME, or FOOT_REHAB/TIME when exerciseCategory is FOOT_REHAB, if not yet present)."),
+  exerciseCategory: z
+    .enum(["ISOMETRIC", "FOOT_REHAB"])
+    .optional()
+    .describe("Category used only when auto-creating a missing exercise (default ISOMETRIC). Existing exercises keep their category."),
   completedAtMillis: z
     .number()
     .optional()

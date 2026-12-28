@@ -76,6 +76,7 @@ import com.fractanomics.crosstraining.data.analytics.ResolvedBodyWeight
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
+import com.fractanomics.crosstraining.data.model.ExerciseCategory
 import com.fractanomics.crosstraining.data.model.IsometricLog
 import com.fractanomics.crosstraining.data.model.IsometricLogSource
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
@@ -103,7 +104,8 @@ import java.util.Locale
 /** Compact daily summary of deduplicated isometric logs rendered in [HistoryScreen]. */
 internal data class DailyIsometricSummary(
     val date: LocalDate,
-    val logs: List<IsometricLog>
+    val logs: List<IsometricLog>,
+    val category: ExerciseCategory = ExerciseCategory.ISOMETRIC
 )
 
 /**
@@ -114,7 +116,8 @@ internal data class DailyIsometricSummary(
 internal fun buildDailyIsometricSummaries(
     isometricLogs: List<IsometricLog>,
     sessions: List<SessionWithBlocks>,
-    zoneId: ZoneId = ZoneId.systemDefault()
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    exerciseCategories: Map<Long, ExerciseCategory> = emptyMap()
 ): List<DailyIsometricSummary> {
     val sessionExerciseIdsByDate: Map<LocalDate, Set<Long>> = sessions
         .groupBy { it.session.date }
@@ -135,15 +138,19 @@ internal fun buildDailyIsometricSummaries(
     return isometricLogs
         .filter { it.deletedAtMillis == null }
         .groupBy { Instant.ofEpochMilli(it.completedAtMillis).atZone(zoneId).toLocalDate() }
-        .mapNotNull { (date, dayLogs) ->
+        .map { (date, dayLogs) ->
             val coveredExerciseIds = sessionExerciseIdsByDate[date].orEmpty()
             val visibleLogs = dayLogs
                 .filter { log ->
                     !(log.sourceType == IsometricLogSource.ROUTINE && log.exerciseId in coveredExerciseIds)
                 }
                 .sortedByDescending { it.completedAtMillis }
-            if (visibleLogs.isEmpty()) null else DailyIsometricSummary(date = date, logs = visibleLogs)
+            visibleLogs
+                .groupBy { exerciseCategories[it.exerciseId] ?: ExerciseCategory.ISOMETRIC }
+                .map { (category, logs) -> DailyIsometricSummary(date = date, logs = logs, category = category) }
+                .sortedBy { it.category.ordinal }
         }
+        .flatten()
         .sortedByDescending { it.date }
 }
 
@@ -293,7 +300,7 @@ fun HistoryScreen(
                 }
             }
 
-            val dailyIsometricSummaries = remember(isometricLogs, sessions, searchQuery, selectedCycleFilter, exerciseNames) {
+            val dailyIsometricSummaries = remember(isometricLogs, sessions, searchQuery, selectedCycleFilter, exerciseNames, exercisesById) {
                 if (selectedCycleFilter != null) {
                     emptyList()
                 } else {
@@ -303,7 +310,11 @@ fun HistoryScreen(
                             exerciseNames[log.exerciseId]?.lowercase()?.contains(query) == true
                         }
                     }
-                    buildDailyIsometricSummaries(filteredLogs, sessions)
+                    buildDailyIsometricSummaries(
+                        filteredLogs,
+                        sessions,
+                        exerciseCategories = exercisesById.mapValues { it.value.category }
+                    )
                 }
             }
             var selectedIsometricExerciseId by remember { mutableStateOf<Long?>(null) }
@@ -317,7 +328,7 @@ fun HistoryScreen(
                 filteredSessions.groupBy { it.session.date }
             }
             val isoByDate = remember(dailyIsometricSummaries) {
-                dailyIsometricSummaries.associateBy { it.date }
+                dailyIsometricSummaries.groupBy { it.date }
             }
 
             if (combinedDates.isEmpty()) {
@@ -329,9 +340,8 @@ fun HistoryScreen(
             } else {
                 ScreenList {
                     combinedDates.forEach { date ->
-                        val isoSummary = isoByDate[date]
-                        if (isoSummary != null) {
-                            item(key = "iso_${date.toEpochDay()}") {
+                        isoByDate[date].orEmpty().forEach { isoSummary ->
+                            item(key = "iso_${isoSummary.category.name}_${date.toEpochDay()}") {
                                 DailyIsometricHistoryCard(
                                     summary = isoSummary,
                                     exerciseNames = exerciseNames,
@@ -392,42 +402,65 @@ fun HistoryScreen(
                 selectedIsometricExerciseId?.let { exercisesById[it] }
             }
             if (selectedIsoExercise != null) {
-                IsometricDetailSheet(
-                    exercise = selectedIsoExercise,
-                    logs = isometricLogs,
-                    routineNamesById = dailyRoutineTitlesById,
-                    onDismiss = { selectedIsometricExerciseId = null },
-                    onLogDone = {
-                        val logId = viewModel.logIsometric(
+                val isFootRehabSelection = selectedIsoExercise.category == ExerciseCategory.FOOT_REHAB
+                val onLogDoneSel: () -> Unit = {
+                    val logId = viewModel.logIsometric(
+                        exerciseId = selectedIsoExercise.id,
+                        sourceType = IsometricLogSource.STANDALONE
+                    )
+                    coroutineScope.launch {
+                        val undone = snackbarHostState.showUndoSnackbar("Logged ${selectedIsoExercise.name}")
+                        if (undone) viewModel.softDeleteIsometricLog(logId)
+                    }
+                }
+                val onDeleteLogSel: (IsometricLog) -> Unit = { log ->
+                    viewModel.softDeleteIsometricLog(log.id)
+                    coroutineScope.launch {
+                        val undone = snackbarHostState.showUndoSnackbar(
+                            if (isFootRehabSelection) "Removed foot rehab log" else "Removed isometric log"
+                        )
+                        if (undone) viewModel.restoreIsometricLog(log.id)
+                    }
+                }
+                val onStartTimerSel: (Int, Int) -> Unit = { workSec, restSec ->
+                    viewModel.requestIsometricTimerLaunch(
+                        com.fractanomics.crosstraining.ui.IsometricTimerLaunchRequest(
                             exerciseId = selectedIsoExercise.id,
+                            exerciseName = selectedIsoExercise.name,
+                            workSeconds = workSec,
+                            restSeconds = restSec,
+                            totalRounds = if (isFootRehabSelection) {
+                                com.fractanomics.crosstraining.data.FootRehabCatalog.DEFAULT_TIMER_ROUNDS
+                            } else {
+                                com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS
+                            },
                             sourceType = IsometricLogSource.STANDALONE
                         )
-                        coroutineScope.launch {
-                            val undone = snackbarHostState.showUndoSnackbar("Logged ${selectedIsoExercise.name}")
-                            if (undone) viewModel.softDeleteIsometricLog(logId)
-                        }
-                    },
-                    onDeleteLog = { log ->
-                        viewModel.softDeleteIsometricLog(log.id)
-                        coroutineScope.launch {
-                            val undone = snackbarHostState.showUndoSnackbar("Removed isometric log")
-                            if (undone) viewModel.restoreIsometricLog(log.id)
-                        }
-                    },
-                    onStartTimer = { workSec, restSec ->
-                        viewModel.requestIsometricTimerLaunch(
-                            com.fractanomics.crosstraining.ui.IsometricTimerLaunchRequest(
-                                exerciseId = selectedIsoExercise.id,
-                                exerciseName = selectedIsoExercise.name,
-                                workSeconds = workSec,
-                                restSeconds = restSec,
-                                sourceType = IsometricLogSource.STANDALONE
-                            )
-                        )
-                        selectedIsometricExerciseId = null
-                        onOpenTimer()
-                    }
-                )
+                    )
+                    selectedIsometricExerciseId = null
+                    onOpenTimer()
+                }
+                if (isFootRehabSelection) {
+                    FootRehabDetailSheet(
+                        exercise = selectedIsoExercise,
+                        logs = isometricLogs,
+                        routineNamesById = dailyRoutineTitlesById,
+                        onDismiss = { selectedIsometricExerciseId = null },
+                        onLogDone = onLogDoneSel,
+                        onDeleteLog = onDeleteLogSel,
+                        onStartTimer = onStartTimerSel
+                    )
+                } else {
+                    IsometricDetailSheet(
+                        exercise = selectedIsoExercise,
+                        logs = isometricLogs,
+                        routineNamesById = dailyRoutineTitlesById,
+                        onDismiss = { selectedIsometricExerciseId = null },
+                        onLogDone = onLogDoneSel,
+                        onDeleteLog = onDeleteLogSel,
+                        onStartTimer = onStartTimerSel
+                    )
+                }
             }
         }
     }
@@ -468,7 +501,7 @@ private fun DailyIsometricHistoryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "$dateLabel · Isometrics",
+                    text = "$dateLabel · ${if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Rehab" else "Isometrics"}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.primary
@@ -480,7 +513,7 @@ private fun DailyIsometricHistoryCard(
                 )
             }
             summary.logs.forEachIndexed { idx, log ->
-                val exName = exerciseNames[log.exerciseId] ?: "Isometric Exercise"
+                val exName = exerciseNames[log.exerciseId] ?: if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Rehab Exercise" else "Isometric Exercise"
                 val timeStr = Instant.ofEpochMilli(log.completedAtMillis).atZone(zoneId).toLocalTime().format(timeFmt)
                 if (idx > 0) HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
                 Row(

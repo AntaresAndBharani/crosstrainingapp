@@ -103,7 +103,7 @@ class ExerciseIllustrationCatalogTest {
             "Chin-ups" to R.drawable.ex_std_pull_ups,
             "Muscle-ups" to R.drawable.ex_std_bar_muscle_up
         )
-        val standardDefaults = SeedData.defaults.filter { it.category != ExerciseCategory.ISOMETRIC }
+        val standardDefaults = SeedData.defaults.filter { !it.category.isCompletionOnly }
         assertEquals(26, standardDefaults.size)
 
         standardDefaults.forEachIndexed { idx, ex ->
@@ -143,7 +143,7 @@ class ExerciseIllustrationCatalogTest {
                 Exercise(id = idx + 1L, name = meta.name, category = ExerciseCategory.ISOMETRIC, metricType = MetricType.TIME, unit = "sec")
             ).also { assertFalse(it.isFallback) }.resId
         }
-        val stdDefaults = SeedData.defaults.filter { it.category != ExerciseCategory.ISOMETRIC }
+        val stdDefaults = SeedData.defaults.filter { !it.category.isCompletionOnly }
         stdDefaults.forEachIndexed { idx, ex ->
             assertFalse(
                 "Expected non-fallback illustration for ${ex.name}",
@@ -259,5 +259,29 @@ class ExerciseIllustrationCatalogTest {
             assertTrue("Expected fallback for '$name' (no false positive)", resolved.isFallback)
             assertEquals(ExerciseIllustrationCatalog.fallbackForCategory(category), resolved.resId)
         }
+    }
+
+    @Test
+    fun allFootRehabCatalogEntriesResolveToUniqueNonFallbackDrawables() {
+        assertEquals(20, FootRehabCatalog.entries.size)
+        val resolved = FootRehabCatalog.entries.mapIndexed { idx, meta ->
+            ExerciseIllustrationCatalog.resolve(
+                Exercise(id = 500L + idx, name = meta.name, category = ExerciseCategory.FOOT_REHAB, metricType = meta.metricType, unit = meta.metricType.defaultUnit)
+            ).also { assertFalse("Expected non-fallback for ${meta.name}", it.isFallback) }.resId
+        }
+        assertEquals(20, resolved.toSet().size)
+    }
+
+    @Test
+    fun customFootRehabExerciseUsesFootRehabFallback() {
+        val resolved = ExerciseIllustrationCatalog.resolve(
+            Exercise(id = 900L, name = "My custom ankle drill", category = ExerciseCategory.FOOT_REHAB, metricType = MetricType.REPS, unit = "reps")
+        )
+        assertTrue(resolved.isFallback)
+        assertEquals(R.drawable.ex_fallback_foot_rehab, resolved.resId)
+        assertNotEquals(
+            ExerciseIllustrationCatalog.fallbackForCategory(ExerciseCategory.ISOMETRIC),
+            ExerciseIllustrationCatalog.fallbackForCategory(ExerciseCategory.FOOT_REHAB)
+        )
     }
 }

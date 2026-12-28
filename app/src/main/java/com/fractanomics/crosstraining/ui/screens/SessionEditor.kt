@@ -2866,7 +2866,7 @@ fun SessionEditorBody(
             routineId = availState.sourceDailyRoutineId,
             onError = {
                 scope.launch {
-                    snackbar.showSnackbar("Couldn't log isometric. Tap to retry.")
+                    snackbar.showSnackbar("Couldn't save log. Tap to retry.")
                 }
             }
         )
@@ -2896,7 +2896,11 @@ fun SessionEditorBody(
             mode = com.fractanomics.crosstraining.ui.timer.TimerMode.TABATA,
             workSeconds = workSec,
             restSeconds = restSec,
-            totalRounds = com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS,
+            totalRounds = if (isoExercise.category == ExerciseCategory.FOOT_REHAB) {
+                com.fractanomics.crosstraining.data.FootRehabCatalog.DEFAULT_TIMER_ROUNDS
+            } else {
+                com.fractanomics.crosstraining.data.IsometricCatalog.DEFAULT_TIMER_ROUNDS
+            },
             prepCountdownSeconds = 5,
             soundEnabled = false,
             vibrationEnabled = false,
@@ -2939,6 +2943,28 @@ fun SessionEditorBody(
         val routineNamesById = remember(dailyRoutines) {
             dailyRoutines.associate { it.id to it.title }
         }
+        if (selectedIsoExercise.category == ExerciseCategory.FOOT_REHAB) {
+        FootRehabDetailSheet(
+            exercise = selectedIsoExercise,
+            logs = isometricLogs,
+            routineNamesById = routineNamesById,
+            onDismiss = { selectedIsometricCardUiKey = null },
+            onLogDone = {
+                markIsometricCardDone(selectedIsoCardState, selectedIsoExState, selectedIsoExercise)
+            },
+            onDeleteLog = { log ->
+                viewModel.softDeleteIsometricLog(log.id)
+                scope.launch {
+                    val undone = snackbar.showUndoSnackbar("Removed foot rehab log")
+                    if (undone) viewModel.restoreIsometricLog(log.id)
+                }
+            },
+            onStartTimer = { workSec, restSec ->
+                selectedIsometricCardUiKey = null
+                openIsometricTimerForCard(selectedIsoCardState, selectedIsoExercise, workSec, restSec)
+            }
+        )
+        } else {
         IsometricDetailSheet(
             exercise = selectedIsoExercise,
             logs = isometricLogs,
@@ -2959,6 +2985,7 @@ fun SessionEditorBody(
                 openIsometricTimerForCard(selectedIsoCardState, selectedIsoExercise, workSec, restSec)
             }
         )
+        }
     }
 
     val conflictTargetEntry = pendingRebuildAnchorIndex?.let { sessionTimerEntries.getOrNull(it) }
@@ -3672,7 +3699,7 @@ fun SessionEditorBody(
                         val firstExState = availState.exerciseSections.firstOrNull()
                         val resolvedIsoExercise = remember(firstExState?.exerciseId, exercises) {
                             firstExState?.exerciseId?.let { id ->
-                                exercises.firstOrNull { it.id == id && it.category == ExerciseCategory.ISOMETRIC }
+                                exercises.firstOrNull { it.id == id && it.category.isCompletionOnly }
                             }
                         }
                         if (resolvedIsoExercise != null && firstExState != null) {
@@ -3696,6 +3723,22 @@ fun SessionEditorBody(
                                         .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
                                 }
                             }
+                            if (resolvedIsoExercise.category == ExerciseCategory.FOOT_REHAB) {
+                            RoutineFootRehabCard(
+                                exercise = resolvedIsoExercise,
+                                sessionLogCount = todayIsoLogs.size,
+                                lastLoggedTimeLabel = lastTimeLabel,
+                                isCompleted = availState.rawIsCompleted && todayIsoLogs.isNotEmpty(),
+                                onCardClick = { selectedIsometricCardUiKey = availState.uiKey },
+                                onOpenTimer = { workSec, restSec ->
+                                    openIsometricTimerForCard(availState, resolvedIsoExercise, workSec, restSec)
+                                },
+                                onMarkDone = {
+                                    markIsometricCardDone(availState, firstExState, resolvedIsoExercise)
+                                },
+                                modifier = cardModifier
+                            )
+                            } else {
                             RoutineIsometricCard(
                                 exercise = resolvedIsoExercise,
                                 sessionLogCount = todayIsoLogs.size,
@@ -3710,6 +3753,7 @@ fun SessionEditorBody(
                                 },
                                 modifier = cardModifier
                             )
+                            }
                         } else {
                         val isCardWaveTimerOn = timerEntriesByKey[availState.uiKey]?.perRoundScheduleSource == TimerPerRoundSource.WAVE
                         SimplifiedExerciseLogCard(

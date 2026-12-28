@@ -1262,7 +1262,7 @@ internal class LoadedAvailableBlockState(
             // even if its composable never flagged the state (e.g. exercises loaded after first frame).
             val isIsometricSection = exState.isIsometric || (
                 isStandaloneEx && idx == 0 && exState.exerciseId > 0L &&
-                    exercises.any { it.id == exState.exerciseId && it.category == ExerciseCategory.ISOMETRIC }
+                    exercises.any { it.id == exState.exerciseId && it.category.isCompletionOnly }
                 )
             val sets = when {
                 isIsometricSection -> emptyList()
@@ -2299,7 +2299,7 @@ internal fun buildLoadedStandaloneExerciseState(
         .filter { it.exerciseId == exercise.id && it.reps == 1 && it.weight > 0.0 }
         .maxOfOrNull { it.weight }
     val activeAdvancedSetup = setSetup?.takeIf {
-        it.isAdvanced() && exercise.category != ExerciseCategory.ISOMETRIC
+        it.isAdvanced() && !exercise.category.isCompletionOnly
     }
     val exState = if (activeAdvancedSetup != null) {
         val count = activeAdvancedSetup.sets.size.coerceAtLeast(1)

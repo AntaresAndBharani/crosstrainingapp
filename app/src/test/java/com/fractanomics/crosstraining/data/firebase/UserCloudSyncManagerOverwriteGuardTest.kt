@@ -15,6 +15,10 @@ import com.fractanomics.crosstraining.data.model.Session
 import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.BlockSet
 import com.fractanomics.crosstraining.data.BlockInsert
+import com.fractanomics.crosstraining.data.FootRehabCatalog
+import com.fractanomics.crosstraining.data.FootRehabStarterRoutines
+import com.fractanomics.crosstraining.data.SeedData
+import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -224,6 +228,97 @@ class UserCloudSyncManagerOverwriteGuardTest {
             val payload = writtenCollections[col]?.get("list") as? List<*>
             assertEquals("Collection $col must write empty list", 0, payload?.size)
         }
+    }
+
+    private suspend fun seedFootRehabStarters() {
+        SeedData.defaults
+            .filter { it.category == ExerciseCategory.FOOT_REHAB }
+            .forEach { db.exerciseDao().insert(it) }
+        FootRehabStarterRoutines.seed(db.exerciseDao(), db.routineDao())
+        val seeded = repo.getAllRoutinesWithBlocksOnce()
+        assertEquals(FootRehabCatalog.starterRoutines.size, seeded.size)
+        assertTrue(
+            "Freshly seeded starters must be recognized as unmodified bundled starters",
+            seeded.all { FootRehabStarterRoutines.isBundledStarter(it) }
+        )
+    }
+
+    @Test
+    fun uploadUserData_treatsOnlyUnmodifiedBundledFootRehabStarters_asLocallyEmptyRoutines() = runTest {
+        // Given the cloud routines backup is populated
+        remoteCollectionsState["routines"] = true
+
+        // And a fresh install holds only the two seeded Foot Rehab starter Daily Routines
+        seedFootRehabStarters()
+
+        // When uploadUserData executes before any download
+        val result = UserCloudSyncManager.uploadUserData(repo)
+
+        // Then the remote routines must not be replaced by just the bundled starters
+        assertTrue(result.isSuccess)
+        assertFalse(
+            "routines must be protected when local only holds unmodified bundled starters",
+            writtenCollections.containsKey("routines")
+        )
+    }
+
+    @Test
+    fun uploadUserData_uploadsRoutines_whenUserRoutineExistsAlongsideBundledStarters() = runTest {
+        remoteCollectionsState["routines"] = true
+        seedFootRehabStarters()
+        repo.saveRoutineWithBlocks(
+            Routine(id = 0L, name = "My Custom Day", description = "", defaultFormat = DAILY_ROUTINE_FORMAT),
+            emptyList()
+        )
+
+        val result = UserCloudSyncManager.uploadUserData(repo)
+
+        assertTrue(result.isSuccess)
+        assertTrue("routines must upload once a user routine exists", writtenCollections.containsKey("routines"))
+        assertEquals(3, (writtenCollections["routines"]?.get("list") as? List<*>)?.size)
+    }
+
+    @Test
+    fun uploadUserData_uploadsRoutines_whenABundledStarterWasEdited() = runTest {
+        remoteCollectionsState["routines"] = true
+        seedFootRehabStarters()
+
+        // The user edits a starter (description changed, one block dropped) but keeps its name
+        val starter = repo.getAllRoutinesWithBlocksOnce().first()
+        repo.saveRoutineWithBlocks(
+            starter.routine.copy(description = "My tweaked plan"),
+            starter.blocks.sortedBy { it.position }.drop(1)
+        )
+        assertFalse(
+            FootRehabStarterRoutines.isBundledStarter(
+                repo.getAllRoutinesWithBlocksOnce().first { it.routine.id == starter.routine.id }
+            )
+        )
+
+        val result = UserCloudSyncManager.uploadUserData(repo)
+
+        assertTrue(result.isSuccess)
+        assertTrue("edited starters are user data and must sync", writtenCollections.containsKey("routines"))
+    }
+
+    @Test
+    fun isBundledStarter_rejectsReorderedOrRetargetedStarterBlocks() = runTest {
+        seedFootRehabStarters()
+        val starter = repo.getAllRoutinesWithBlocksOnce().first()
+        val ordered = starter.blocks.sortedBy { it.position }
+
+        val reordered = starter.copy(
+            blocks = ordered.reversed().mapIndexed { idx, b -> b.copy(position = idx) }
+        )
+        assertFalse(FootRehabStarterRoutines.isBundledStarter(reordered))
+
+        val retargeted = starter.copy(
+            blocks = ordered.mapIndexed { idx, b -> if (idx == 0) b.copy(setsCount = 3, targetRepsScheme = "3x10") else b }
+        )
+        assertFalse(FootRehabStarterRoutines.isBundledStarter(retargeted))
+
+        val renamed = starter.copy(routine = starter.routine.copy(name = starter.routine.name + " (mine)"))
+        assertFalse(FootRehabStarterRoutines.isBundledStarter(renamed))
     }
 
     @Test
