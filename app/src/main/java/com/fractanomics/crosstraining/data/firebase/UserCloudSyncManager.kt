@@ -959,6 +959,7 @@ object UserCloudSyncManager {
                                     "id" to il.id,
                                     "exerciseId" to il.exerciseId,
                                     "exerciseName" to exName,
+                                    "exerciseCategory" to exercisesById[il.exerciseId]?.category?.name,
                                     "completedAtMillis" to il.completedAtMillis,
                                     "sourceType" to il.sourceType,
                                     "routineId" to il.routineId,
@@ -2094,10 +2095,21 @@ object UserCloudSyncManager {
                         val exerciseName = (map["exerciseName"] as? String)?.trim().orEmpty()
                         val rawExerciseId = (map["exerciseId"] as? Number)?.toLong() ?: 0L
                         val resolvedExerciseId = if (exerciseName.isNotEmpty()) {
+                            val footMeta = com.fractanomics.crosstraining.data.FootRehabCatalog.findByName(exerciseName)
+                            val declaredCategory = (map["exerciseCategory"] as? String)?.trim()?.uppercase()
+                            val logCategory = when {
+                                footMeta != null || declaredCategory == ExerciseCategory.FOOT_REHAB.name ->
+                                    ExerciseCategory.FOOT_REHAB
+                                else -> ExerciseCategory.ISOMETRIC
+                            }
                             repo.getOrCreateExercise(
                                 exerciseName,
-                                ExerciseCategory.ISOMETRIC,
-                                MetricType.TIME
+                                logCategory,
+                                if (logCategory == ExerciseCategory.FOOT_REHAB) {
+                                    footMeta?.metricType ?: MetricType.TIME
+                                } else {
+                                    MetricType.TIME
+                                }
                             ).id
                         } else if (rawExerciseId > 0L) {
                             rawExerciseId

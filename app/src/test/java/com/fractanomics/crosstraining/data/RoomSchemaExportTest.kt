@@ -21,7 +21,7 @@ import java.io.File
 class RoomSchemaExportTest {
 
     @Test
-    fun appDatabaseSource_hasExportSchemaEnabledAtVersion15() {
+    fun appDatabaseSource_hasExportSchemaEnabledAtVersion16() {
         val candidatePaths = listOf(
             File("src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
             File("app/src/main/java/com/fractanomics/crosstraining/data/AppDatabase.kt"),
@@ -31,7 +31,7 @@ class RoomSchemaExportTest {
         assertNotNull("AppDatabase.kt source file must be found", sourceFile)
 
         val content = sourceFile!!.readText()
-        assertTrue("AppDatabase must have version = 15", Regex("""version\s*=\s*15""").containsMatchIn(content))
+        assertTrue("AppDatabase must have version = 16", Regex("""version\s*=\s*16""").containsMatchIn(content))
         assertTrue("AppDatabase must have exportSchema = true", Regex("""exportSchema\s*=\s*true""").containsMatchIn(content))
     }
 
@@ -262,5 +262,17 @@ class RoomSchemaExportTest {
         assertTrue("Schema 15.json must contain bodyWeightKgSnapshot in block_sets", content15.contains("\"columnName\": \"bodyWeightKgSnapshot\""))
         assertTrue("Schema 15.json must contain bandMode in block_sets", content15.contains("\"columnName\": \"bandMode\""))
         assertTrue("Schema 15.json must contain bandLabel in block_sets", content15.contains("\"columnName\": \"bandLabel\""))
+
+        // Now verify 16.json (Foot Rehab catalog seed migration; no table changes)
+        val candidatePaths16 = listOf(
+            File("schemas/com.fractanomics.crosstraining.data.AppDatabase/16.json"),
+            File("app/schemas/com.fractanomics.crosstraining.data.AppDatabase/16.json"),
+            File("../app/schemas/com.fractanomics.crosstraining.data.AppDatabase/16.json")
+        )
+        val schemaFile16 = candidatePaths16.firstOrNull { it.exists() }
+        assertNotNull("Schema artifact 16.json must exist in schemas directory", schemaFile16)
+        val content16 = schemaFile16!!.readText()
+        assertTrue("Schema 16.json must specify database version 16", content16.contains("\"version\": 16"))
+        assertTrue("Schema 16.json must contain identityHash", content16.contains("\"identityHash\":"))
     }
 }

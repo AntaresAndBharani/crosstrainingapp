@@ -41,6 +41,7 @@ export const ExerciseCategoryValues = [
   "MACHINE",
   "ACCESSORY",
   "ISOMETRIC",
+  "FOOT_REHAB",
   "OTHER",
 ] as const;
 
@@ -3739,7 +3740,11 @@ export const LogIsometricInputSchema = {
   exerciseName: z
     .string()
     .min(1)
-    .describe("Isometric exercise name (created as ISOMETRIC/TIME if not yet present)."),
+    .describe("Completion-only exercise name (created as ISOMETRIC/TIME, or FOOT_REHAB/TIME when exerciseCategory is FOOT_REHAB, if not yet present)."),
+  exerciseCategory: z
+    .enum(["ISOMETRIC", "FOOT_REHAB"])
+    .optional()
+    .describe("Category used only when auto-creating a missing exercise (default ISOMETRIC). Existing exercises keep their category."),
   completedAtMillis: z
     .number()
     .optional()
