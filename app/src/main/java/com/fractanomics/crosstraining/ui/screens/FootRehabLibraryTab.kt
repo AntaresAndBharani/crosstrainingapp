@@ -59,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +139,7 @@ internal fun FootRehabIntentBadge(intent: FootRehabIntent, modifier: Modifier = 
     }
 }
 
-/** Pure filter helper for the Foot Rehab Library tab (unit-testable). */
+/** Pure filter helper for the Foot Strength Library tab (unit-testable). */
 internal fun filterFootRehabExercises(
     exercises: List<Exercise>,
     searchQuery: String,
@@ -164,6 +165,18 @@ internal fun filterFootRehabExercises(
         }
 }
 
+/**
+ * Pure grouping helper for the Foot Strength Library tab (unit-testable).
+ * Orders groups canonically (Rehab, Strength, Mobility) and omits empty groups.
+ */
+internal fun groupFootRehabByIntent(
+    items: List<Pair<Exercise, FootRehabMetadata>>
+): List<Pair<FootRehabIntent, List<Pair<Exercise, FootRehabMetadata>>>> =
+    FootRehabIntent.entries.mapNotNull { intent ->
+        val group = items.filter { (_, meta) -> meta.intent == intent }
+        if (group.isEmpty()) null else intent to group
+    }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FootRehabLibraryTab(
@@ -183,7 +196,7 @@ fun FootRehabLibraryTab(
     var selectedEquipment by remember { mutableStateOf<FootRehabEquipment?>(null) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
-    val activeSecondaryFilterCount = listOfNotNull(selectedIntent, selectedEquipment).size
+    val activeSecondaryFilterCount = listOfNotNull(selectedFocus, selectedEquipment).size
 
     val zoneId = remember { ZoneId.systemDefault() }
     val today = remember { LocalDate.now(zoneId) }
@@ -197,15 +210,26 @@ fun FootRehabLibraryTab(
             .eachCount()
     }
 
-    val filtered = remember(exercises, searchQuery, selectedFocus, selectedIntent, selectedEquipment) {
+    val baseFiltered = remember(exercises, searchQuery, selectedFocus, selectedEquipment) {
         filterFootRehabExercises(
             exercises = exercises,
             searchQuery = searchQuery,
             focusFilter = selectedFocus,
-            intentFilter = selectedIntent,
+            intentFilter = null,
             equipmentFilter = selectedEquipment
         )
     }
+
+    val intentCounts = remember(baseFiltered) {
+        baseFiltered.groupingBy { (_, meta) -> meta.intent }.eachCount()
+    }
+
+    val filtered = remember(baseFiltered, selectedIntent) {
+        if (selectedIntent == null) baseFiltered
+        else baseFiltered.filter { (_, meta) -> meta.intent == selectedIntent }
+    }
+
+    val grouped = remember(filtered) { groupFootRehabByIntent(filtered) }
 
     fun resetFilters() {
         searchQuery = ""
@@ -224,7 +248,7 @@ fun FootRehabLibraryTab(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search foot, arch, ankle, or calf drills...") },
+                placeholder = { Text("Search foot, arch, ankle, or mobility drills...") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -255,24 +279,44 @@ fun FootRehabLibraryTab(
                         },
                         label = {
                             Text(
-                                if (activeSecondaryFilterCount > 0) "Filters ($activeSecondaryFilterCount)"
-                                else "Filters"
+                                text = if (activeSecondaryFilterCount > 0) "Filters ($activeSecondaryFilterCount)"
+                                else "Filters",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
                             )
                         }
                     )
                 }
-                item(key = "focus_all") {
+                item(key = "intent_all") {
                     FilterChip(
-                        selected = selectedFocus == null,
-                        onClick = { selectedFocus = null },
-                        label = { Text("All") }
+                        selected = selectedIntent == null,
+                        onClick = { selectedIntent = null },
+                        label = {
+                            Text(
+                                text = "All (${baseFiltered.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+                            )
+                        }
                     )
                 }
-                items(FootRehabFocus.entries, key = { it.name }) { focus ->
+                items(FootRehabIntent.entries, key = { it.name }) { intent ->
+                    val style = footRehabIntentBadgeColors(intent)
+                    val count = intentCounts[intent] ?: 0
                     FilterChip(
-                        selected = selectedFocus == focus,
-                        onClick = { selectedFocus = if (selectedFocus == focus) null else focus },
-                        label = { Text(focus.label) }
+                        selected = selectedIntent == intent,
+                        onClick = { selectedIntent = if (selectedIntent == intent) null else intent },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = style.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "${intent.label} ($count)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+                            )
+                        }
                     )
                 }
             }
@@ -298,7 +342,7 @@ fun FootRehabLibraryTab(
                         modifier = Modifier.size(36.dp)
                     )
                     Text(
-                        text = "No foot rehab exercises match these filters.",
+                        text = "No foot strength exercises match these filters.",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -313,19 +357,45 @@ fun FootRehabLibraryTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filtered, key = { (ex, _) -> ex.id }) { (exercise, meta) ->
-                    val todayCount = todayCountsByExerciseId[exercise.id] ?: 0
-                    FootRehabExerciseListItem(
-                        exercise = exercise,
-                        meta = meta,
-                        todayCount = todayCount,
-                        stackActions = stackActions,
-                        onClick = { onExerciseClick(exercise) },
-                        onQuickLog = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onQuickLog(exercise)
+                if (selectedIntent == null) {
+                    grouped.forEachIndexed { groupIdx, (intent, groupItems) ->
+                        item(key = "section_${intent.name}") {
+                            FootStrengthIntentSectionHeader(
+                                intent = intent,
+                                count = groupItems.size,
+                                modifier = Modifier.padding(top = if (groupIdx == 0) 2.dp else 10.dp, bottom = 2.dp)
+                            )
                         }
-                    )
+                        items(groupItems, key = { (ex, _) -> ex.id }) { (exercise, meta) ->
+                            val todayCount = todayCountsByExerciseId[exercise.id] ?: 0
+                            FootRehabExerciseListItem(
+                                exercise = exercise,
+                                meta = meta,
+                                todayCount = todayCount,
+                                stackActions = stackActions,
+                                onClick = { onExerciseClick(exercise) },
+                                onQuickLog = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onQuickLog(exercise)
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    items(filtered, key = { (ex, _) -> ex.id }) { (exercise, meta) ->
+                        val todayCount = todayCountsByExerciseId[exercise.id] ?: 0
+                        FootRehabExerciseListItem(
+                            exercise = exercise,
+                            meta = meta,
+                            todayCount = todayCount,
+                            stackActions = stackActions,
+                            onClick = { onExerciseClick(exercise) },
+                            onQuickLog = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onQuickLog(exercise)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -346,17 +416,17 @@ fun FootRehabLibraryTab(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Filter Foot Rehab",
+                    text = "Filter Foot Strength",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
 
-                FootRehabFilterGroupSection(title = "Intent") {
-                    FootRehabIntent.entries.forEach { intent ->
+                FootRehabFilterGroupSection(title = "Focus Area") {
+                    FootRehabFocus.entries.forEach { focus ->
                         FilterChip(
-                            selected = selectedIntent == intent,
-                            onClick = { selectedIntent = if (selectedIntent == intent) null else intent },
-                            label = { Text(intent.label) }
+                            selected = selectedFocus == focus,
+                            onClick = { selectedFocus = if (selectedFocus == focus) null else focus },
+                            label = { Text(focus.label) }
                         )
                     }
                 }
@@ -388,6 +458,63 @@ fun FootRehabLibraryTab(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FootStrengthIntentSectionHeader(
+    intent: FootRehabIntent,
+    count: Int,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val style = footRehabIntentBadgeColors(intent)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                heading()
+                contentDescription = "${intent.label}, $count ${if (count == 1) "exercise" else "exercises"}"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = style.container,
+                contentColor = style.content,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Icon(
+                    imageVector = style.icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(5.dp)
+                        .size(15.dp)
+                )
+            }
+            Text(
+                text = intent.label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface
+            )
+        }
+        Surface(
+            color = cs.surfaceContainerHigh,
+            contentColor = cs.onSurfaceVariant,
+            shape = RoundedCornerShape(6.dp)
+        ) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
         }
     }
 }

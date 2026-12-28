@@ -14,7 +14,7 @@ import com.fractanomics.crosstraining.util.DAILY_ROUTINE_FORMAT
 import com.fractanomics.crosstraining.util.DailyRoutineCodec
 
 /**
- * Seeds the two bundled Foot Rehab starter Daily Routines using the exact
+ * Seeds the bundled Foot Strength starter Daily Routines using the exact
  * [DailyRoutineCodec] persisted encoding so they decode like user-built routines.
  */
 object FootRehabStarterRoutines {
@@ -91,13 +91,25 @@ object FootRehabStarterRoutines {
         }
     }
 
-    /** Raw-SQL seeding for the Room v15→v16 migration (exercises + 2 starter routines). */
-    fun seedForMigration(db: SupportSQLiteDatabase) {
+    /**
+     * Raw-SQL seeding for Room migrations (exercises + starter routines). Idempotent by exercise
+     * name (`INSERT OR IGNORE` on the unique name index) and by starter routine name.
+     *
+     * v15→v16 seeds the full catalog (defaults). v16→v17 passes only the v17 additions
+     * ([FootRehabCatalog.v17AddedSlugs] / [FootRehabCatalog.v17AddedStarterNames]). Exercise and
+     * routine deletes are hard deletes, so re-seeding the full catalog would bring back
+     * original exercises or starters the user removed on v16.
+     */
+    fun seedForMigration(
+        db: SupportSQLiteDatabase,
+        entries: List<FootRehabMetadata> = FootRehabCatalog.entries,
+        starters: List<StarterFootRehabRoutineSpec> = FootRehabCatalog.starterRoutines
+    ) {
         val insertExercise = """
             INSERT OR IGNORE INTO `exercises` (`name`, `category`, `metricType`, `unit`, `tracksRepMax`, `notes`, `usesBodyWeight`)
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """.trimIndent()
-        for (meta in FootRehabCatalog.entries) {
+        for (meta in entries) {
             db.execSQL(
                 insertExercise,
                 arrayOf(
@@ -111,7 +123,7 @@ object FootRehabStarterRoutines {
                 )
             )
         }
-        for (spec in FootRehabCatalog.starterRoutines) {
+        for (spec in starters) {
             val alreadyThere = db.query(
                 "SELECT COUNT(*) FROM `routines` WHERE `name` = ? AND `defaultFormat` = ?",
                 arrayOf(spec.name, DAILY_ROUTINE_FORMAT)

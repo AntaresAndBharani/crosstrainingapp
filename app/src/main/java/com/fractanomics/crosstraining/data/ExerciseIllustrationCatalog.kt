@@ -274,7 +274,23 @@ object ExerciseIllustrationCatalog {
         "foot-plantar-fascia-roll" to R.drawable.ex_foot_plantar_fascia_roll,
         "foot-wall-gastroc-stretch" to R.drawable.ex_foot_wall_gastroc_stretch,
         "foot-wall-soleus-stretch" to R.drawable.ex_foot_wall_soleus_stretch,
-        "foot-knee-to-wall-dorsiflexion" to R.drawable.ex_foot_knee_to_wall_dorsiflexion
+        "foot-knee-to-wall-dorsiflexion" to R.drawable.ex_foot_knee_to_wall_dorsiflexion,
+        "foot-banded-ankle-eversion" to R.drawable.ex_foot_banded_ankle_eversion,
+        "foot-banded-ankle-dorsiflexion" to R.drawable.ex_foot_banded_ankle_dorsiflexion,
+        "foot-rathleff-heel-raise" to R.drawable.ex_foot_rathleff_heel_raise,
+        "foot-star-excursion-reach" to R.drawable.ex_foot_star_excursion_reach,
+        "foot-big-toe-band-press" to R.drawable.ex_foot_big_toe_band_press,
+        "foot-tiptoe-farmer-walk" to R.drawable.ex_foot_tiptoe_farmer_walk,
+        "foot-heel-walk" to R.drawable.ex_foot_heel_walk,
+        "foot-barefoot-pogo-hops" to R.drawable.ex_foot_barefoot_pogo_hops,
+        "foot-ankle-cars" to R.drawable.ex_foot_ankle_cars,
+        "foot-kneeling-toe-sit" to R.drawable.ex_foot_kneeling_toe_sit,
+        "foot-kneeling-shin-sit" to R.drawable.ex_foot_kneeling_shin_sit,
+        "foot-big-toe-wall-stretch" to R.drawable.ex_foot_big_toe_wall_stretch,
+        "foot-interlace-fingers-toes" to R.drawable.ex_foot_interlace_fingers_toes,
+        "foot-banded-ankle-distraction" to R.drawable.ex_foot_banded_ankle_distraction,
+        "foot-calf-ball-release" to R.drawable.ex_foot_calf_ball_release,
+        "foot-deep-squat-ankle-pry" to R.drawable.ex_foot_deep_squat_ankle_pry
     )
 
     internal val registeredIsometricSlugs: Set<String>

@@ -42,14 +42,14 @@ class LibraryDailyRoutinesTest {
     )
 
     @Test
-    fun `formatLibraryTabLabels produces concise 5-tab labels in Routines Complexes Exercises Isometrics Foot Rehab order`() {
-        val labels = formatLibraryTabLabels(routinesCount = 3, blocksCount = 2, exercisesCount = 23, isometricsCount = 34, footRehabCount = 20)
-        assertEquals(listOf("Routines (3)", "Complexes (2)", "Exercises (23)", "Isometrics (34)", "Foot Rehab (20)"), labels)
+    fun `formatLibraryTabLabels produces concise 5-tab labels in Routines Complexes Exercises Isometrics Foot Strength order`() {
+        val labels = formatLibraryTabLabels(routinesCount = 3, blocksCount = 2, exercisesCount = 23, isometricsCount = 34, footRehabCount = 36)
+        assertEquals(listOf("Routines (3)", "Complexes (2)", "Exercises (23)", "Isometrics (34)", "Foot Strength (36)"), labels)
         assertEquals("Routines, 3 items, Tab 1 of 5", formatLibraryTabContentDescription(0, 3))
         assertEquals("Complexes, 2 items, Tab 2 of 5", formatLibraryTabContentDescription(1, 2))
         assertEquals("Exercises, 23 items, Tab 3 of 5", formatLibraryTabContentDescription(2, 23))
         assertEquals("Isometrics, 34 items, Tab 4 of 5", formatLibraryTabContentDescription(3, 34))
-        assertEquals("Foot Rehab, 20 items, Tab 5 of 5", formatLibraryTabContentDescription(4, 20))
+        assertEquals("Foot Strength, 36 items, Tab 5 of 5", formatLibraryTabContentDescription(4, 36))
     }
 
     @Test
@@ -67,7 +67,7 @@ class LibraryDailyRoutinesTest {
         assertEquals("Search complexes...", librarySearchPlaceholder(1))
         assertEquals("Search exercises...", librarySearchPlaceholder(2))
         assertEquals("Search isometric exercises...", librarySearchPlaceholder(3))
-        assertEquals("Search foot rehab exercises...", librarySearchPlaceholder(4))
+        assertEquals("Search foot strength exercises...", librarySearchPlaceholder(4))
 
         assertFalse(canSaveComplexEditor("   ", 0))
         assertFalse(canSaveComplexEditor("Clean Complex", 0))

@@ -67,9 +67,9 @@ private const val INITIAL_HISTORY_LIMIT = 10
 private const val HISTORY_PAGE_INCREMENT = 20
 
 /**
- * Detail bottom sheet for a foot rehab exercise: static reference cues, conditional
- * rehab pain-ceiling banner, append-only completion timestamp history with delete/undo,
- * and sticky Start Timer + Log Done actions.
+ * Detail bottom sheet for a foot strength exercise: static reference cues, conditional
+ * rehab pain-ceiling banner (shown only on Rehab exercises), append-only completion timestamp
+ * history with delete/undo, and sticky Start Timer + Log Done actions.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

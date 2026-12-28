@@ -263,13 +263,13 @@ class ExerciseIllustrationCatalogTest {
 
     @Test
     fun allFootRehabCatalogEntriesResolveToUniqueNonFallbackDrawables() {
-        assertEquals(20, FootRehabCatalog.entries.size)
+        assertEquals(36, FootRehabCatalog.entries.size)
         val resolved = FootRehabCatalog.entries.mapIndexed { idx, meta ->
             ExerciseIllustrationCatalog.resolve(
                 Exercise(id = 500L + idx, name = meta.name, category = ExerciseCategory.FOOT_REHAB, metricType = meta.metricType, unit = meta.metricType.defaultUnit)
             ).also { assertFalse("Expected non-fallback for ${meta.name}", it.isFallback) }.resId
         }
-        assertEquals(20, resolved.toSet().size)
+        assertEquals(36, resolved.toSet().size)
     }
 
     @Test

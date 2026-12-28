@@ -3,7 +3,7 @@ package com.fractanomics.crosstraining.data
 import com.fractanomics.crosstraining.data.model.Exercise
 import com.fractanomics.crosstraining.data.model.MetricType
 
-/** Body-region focus area used to group the Foot Rehab library. */
+/** Body-region focus area used to group the Foot Strength library. */
 enum class FootRehabFocus(val label: String) {
     ARCH_INTRINSIC("Arch & Foot"),
     ANKLE_CALF("Ankle & Calf"),
@@ -11,14 +11,14 @@ enum class FootRehabFocus(val label: String) {
     MOBILITY_RELEASE("Mobility & Release")
 }
 
-/** Training intent of a Foot Rehab drill. */
+/** Training intent of a Foot Strength drill. */
 enum class FootRehabIntent(val label: String) {
     REHAB("Rehab"),
     STRENGTH("Strength"),
     MOBILITY("Mobility")
 }
 
-/** Primary equipment needed for a Foot Rehab drill. */
+/** Primary equipment needed for a Foot Strength drill. */
 enum class FootRehabEquipment(val label: String) {
     BAREFOOT("Barefoot / None"),
     RESISTANCE_BAND("Resistance Band"),
@@ -27,7 +27,7 @@ enum class FootRehabEquipment(val label: String) {
 }
 
 /**
- * Platform-neutral static metadata for a Foot Rehab exercise. Bundled as a catalog (no extra
+ * Platform-neutral static metadata for a Foot Strength exercise. Bundled as a catalog (no extra
  * Room columns) exactly like [IsometricMetadata].
  */
 data class FootRehabMetadata(
@@ -41,7 +41,7 @@ data class FootRehabMetadata(
     val referenceRestSec: Int,
     val cueText: String,
     val metricType: MetricType,
-    val showRehabPainNotice: Boolean = true
+    val showRehabPainNotice: Boolean = intent == FootRehabIntent.REHAB
 ) {
     val formattedRest: String
         get() = if (referenceRestSec >= 60 && referenceRestSec % 60 == 0) {
@@ -61,7 +61,7 @@ data class StarterFootRehabRoutineSpec(
     val exerciseSlugs: List<String>
 )
 
-/** Bundled 20-exercise Foot Rehab Library (flat-feet rehab and strength). */
+/** Bundled 36-exercise Foot Strength Library (12 Rehab, 12 Strength, 12 Mobility). */
 object FootRehabCatalog {
 
     const val DEFAULT_WORK_SEC = 30
@@ -212,6 +212,121 @@ object FootRehabCatalog {
             equipment = FootRehabEquipment.STEP_WALL, prescriptionLabel = "3×10 pulses / side",
             referenceWorkSec = 30, referenceRestSec = 30, metricType = MetricType.REPS,
             cueText = "Foot flat a few inches from the wall; drive the knee over the second toe to touch the wall without the heel lifting."
+        ),
+        // --- Expanded Rehab (+4 -> 12 total) ---
+        FootRehabMetadata(
+            slug = "foot-banded-ankle-eversion", name = "Banded Ankle Eversion (Peroneals)",
+            focus = FootRehabFocus.ANKLE_CALF, intent = FootRehabIntent.REHAB,
+            equipment = FootRehabEquipment.RESISTANCE_BAND, prescriptionLabel = "3×15 reps / side",
+            referenceWorkSec = 30, referenceRestSec = 45, metricType = MetricType.REPS,
+            cueText = "Anchor a band on the inside and turn the outer edge of the foot outward against tension. Isolates the peroneals to protect against lateral ankle sprains."
+        ),
+        FootRehabMetadata(
+            slug = "foot-banded-ankle-dorsiflexion", name = "Banded Ankle Dorsiflexion",
+            focus = FootRehabFocus.ANKLE_CALF, intent = FootRehabIntent.REHAB,
+            equipment = FootRehabEquipment.RESISTANCE_BAND, prescriptionLabel = "3×15 reps / side",
+            referenceWorkSec = 30, referenceRestSec = 45, metricType = MetricType.REPS,
+            cueText = "Anchor a band in front of the toes and pull the forefoot smoothly toward the shin without rolling the ankle. Restores anterior tibialis control."
+        ),
+        FootRehabMetadata(
+            slug = "foot-rathleff-heel-raise", name = "Rathleff Towel-Under-Toes Heel Raise",
+            focus = FootRehabFocus.ARCH_INTRINSIC, intent = FootRehabIntent.REHAB,
+            equipment = FootRehabEquipment.TOWEL_BALL, prescriptionLabel = "3×12 reps (3-2-3s)",
+            referenceWorkSec = 45, referenceRestSec = 60, metricType = MetricType.REPS,
+            cueText = "Place a rolled towel under the toes to engage the windlass mechanism. Rise for 3 seconds, hold 2 seconds at the top, and lower for 3 seconds."
+        ),
+        FootRehabMetadata(
+            slug = "foot-star-excursion-reach", name = "Single-Leg Star Excursion Reach",
+            focus = FootRehabFocus.BALANCE_HIP, intent = FootRehabIntent.REHAB,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "3×6 reaches / side",
+            referenceWorkSec = 40, referenceRestSec = 45, metricType = MetricType.REPS,
+            cueText = "Balance barefoot on a domed arch and lightly tap the free foot forward, sideways, and diagonally behind. Trains dynamic ankle proprioception."
+        ),
+        // --- Expanded Strength (+4 -> 12 total) ---
+        FootRehabMetadata(
+            slug = "foot-big-toe-band-press", name = "Big Toe Band Press (FHL Strength)",
+            focus = FootRehabFocus.ARCH_INTRINSIC, intent = FootRehabIntent.STRENGTH,
+            equipment = FootRehabEquipment.RESISTANCE_BAND, prescriptionLabel = "3×12 reps / side",
+            referenceWorkSec = 35, referenceRestSec = 45, metricType = MetricType.REPS,
+            cueText = "Loop a band under the big toe with gentle upward tension, then press the big toe straight down without curling the joint. Builds push-off power."
+        ),
+        FootRehabMetadata(
+            slug = "foot-tiptoe-farmer-walk", name = "Barefoot Tip-Toe Walk",
+            focus = FootRehabFocus.ANKLE_CALF, intent = FootRehabIntent.STRENGTH,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "3×25m walk",
+            referenceWorkSec = 30, referenceRestSec = 60, metricType = MetricType.TIME,
+            cueText = "Rise high onto the balls of the feet and walk forward with tall posture and locked ankles. Keep weight centered over the first and second toes."
+        ),
+        FootRehabMetadata(
+            slug = "foot-heel-walk", name = "Barefoot Heel Walk (Tibialis)",
+            focus = FootRehabFocus.ANKLE_CALF, intent = FootRehabIntent.STRENGTH,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "3×25m walk",
+            referenceWorkSec = 30, referenceRestSec = 45, metricType = MetricType.TIME,
+            cueText = "Pull the toes and forefeet high off the floor and walk on the heels with short, controlled steps. Strengthens the anterior shin and ankle dorsiflexors."
+        ),
+        FootRehabMetadata(
+            slug = "foot-barefoot-pogo-hops", name = "Barefoot Pogo Hops (Elasticity)",
+            focus = FootRehabFocus.BALANCE_HIP, intent = FootRehabIntent.STRENGTH,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "3×20 hops",
+            referenceWorkSec = 20, referenceRestSec = 60, metricType = MetricType.REPS,
+            cueText = "Bounce lightly off the forefeet with stiff ankles, minimal knee bend, and quick quiet ground contact. Develops reactive Achilles and arch stiffness."
+        ),
+        // --- Expanded Mobility (+8 -> 12 total) ---
+        FootRehabMetadata(
+            slug = "foot-ankle-cars", name = "Ankle CARs (Controlled Rotations)",
+            focus = FootRehabFocus.MOBILITY_RELEASE, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "2×6 circles / direction",
+            referenceWorkSec = 45, referenceRestSec = 20, metricType = MetricType.REPS,
+            cueText = "Seated with the shin locked still, trace the largest slow pain-free circle possible with the foot in both directions to lubricate the ankle capsule."
+        ),
+        FootRehabMetadata(
+            slug = "foot-kneeling-toe-sit", name = "Kneeling Toe-Sit Stretch",
+            focus = FootRehabFocus.MOBILITY_RELEASE, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "2×45s hold",
+            referenceWorkSec = 45, referenceRestSec = 30, metricType = MetricType.TIME,
+            cueText = "Kneel with all ten toes tucked under and gradually shift weight back onto the heels. Opens the plantar fascia and builds big-toe extension."
+        ),
+        FootRehabMetadata(
+            slug = "foot-kneeling-shin-sit", name = "Kneeling Plantarflexion Sit (Shin Stretch)",
+            focus = FootRehabFocus.MOBILITY_RELEASE, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "2×45s hold",
+            referenceWorkSec = 45, referenceRestSec = 30, metricType = MetricType.TIME,
+            cueText = "Kneel with the tops of the feet flat on the floor and sit gently back on the heels. Stretches the anterior ankle, shin, and top of the foot."
+        ),
+        FootRehabMetadata(
+            slug = "foot-big-toe-wall-stretch", name = "Big Toe Wall Extension Stretch",
+            focus = FootRehabFocus.MOBILITY_RELEASE, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.STEP_WALL, prescriptionLabel = "2×45s / side",
+            referenceWorkSec = 45, referenceRestSec = 20, metricType = MetricType.TIME,
+            cueText = "Prop the big toe up against a wall with the ball of the foot on the floor, then glide the knee gently forward to restore push-off extension."
+        ),
+        FootRehabMetadata(
+            slug = "foot-interlace-fingers-toes", name = "Finger-to-Toe Interlace & Ankle Twist",
+            focus = FootRehabFocus.ARCH_INTRINSIC, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "60s / side",
+            referenceWorkSec = 60, referenceRestSec = 20, metricType = MetricType.TIME,
+            cueText = "Thread the opposite hand's fingers gently between the toes to open compressed spaces, then slowly flex, extend, and circle the forefoot."
+        ),
+        FootRehabMetadata(
+            slug = "foot-banded-ankle-distraction", name = "Banded Ankle Joint Mobilisation",
+            focus = FootRehabFocus.ANKLE_CALF, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.RESISTANCE_BAND, prescriptionLabel = "2×12 rocks / side",
+            referenceWorkSec = 40, referenceRestSec = 30, metricType = MetricType.REPS,
+            cueText = "Anchor a band low behind you and loop it across the front ankle crease. Drive the knee over the toes while keeping the heel glued down."
+        ),
+        FootRehabMetadata(
+            slug = "foot-calf-ball-release", name = "Calf & Peroneal Ball Release",
+            focus = FootRehabFocus.MOBILITY_RELEASE, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.TOWEL_BALL, prescriptionLabel = "60s / side",
+            referenceWorkSec = 60, referenceRestSec = 20, metricType = MetricType.TIME,
+            cueText = "Sit on the floor with a massage ball under the calf or outer lower leg. Slowly flex and point the ankle over tight knots to restore tissue glide."
+        ),
+        FootRehabMetadata(
+            slug = "foot-deep-squat-ankle-pry", name = "Deep Squat Ankle Pry",
+            focus = FootRehabFocus.BALANCE_HIP, intent = FootRehabIntent.MOBILITY,
+            equipment = FootRehabEquipment.BAREFOOT, prescriptionLabel = "2×45s hold",
+            referenceWorkSec = 45, referenceRestSec = 30, metricType = MetricType.TIME,
+            cueText = "Hold a barefoot deep squat (holding a doorframe if needed) and shift weight side to side, gently driving each knee forward over the toes."
         )
     )
 
@@ -238,8 +353,49 @@ object FootRehabCatalog {
                 "foot-barefoot-split-squat",
                 "foot-wall-gastroc-stretch"
             )
+        ),
+        StarterFootRehabRoutineSpec(
+            name = "Foot & Ankle Mobility Flow",
+            description = "~12 min foot, toe, calf, and ankle mobility sequence to restore dorsiflexion and tissue glide.",
+            exerciseSlugs = listOf(
+                "foot-plantar-fascia-roll",
+                "foot-interlace-fingers-toes",
+                "foot-ankle-cars",
+                "foot-kneeling-toe-sit",
+                "foot-knee-to-wall-dorsiflexion",
+                "foot-wall-soleus-stretch"
+            )
         )
     )
+
+    /**
+     * Slugs added in the Room v17 Foot Strength expansion (20 -> 36). `MIGRATION_16_17` seeds only
+     * these so it never re-inserts original v16 exercises the user has deliberately deleted.
+     */
+    val v17AddedSlugs: Set<String> = setOf(
+        "foot-banded-ankle-eversion",
+        "foot-banded-ankle-dorsiflexion",
+        "foot-rathleff-heel-raise",
+        "foot-star-excursion-reach",
+        "foot-big-toe-band-press",
+        "foot-tiptoe-farmer-walk",
+        "foot-heel-walk",
+        "foot-barefoot-pogo-hops",
+        "foot-ankle-cars",
+        "foot-kneeling-toe-sit",
+        "foot-kneeling-shin-sit",
+        "foot-big-toe-wall-stretch",
+        "foot-interlace-fingers-toes",
+        "foot-banded-ankle-distraction",
+        "foot-calf-ball-release",
+        "foot-deep-squat-ankle-pry"
+    )
+
+    /**
+     * Starter Daily Routines added in Room v17. `MIGRATION_16_17` seeds only these so it never
+     * resurrects a v16 starter the user has deliberately deleted.
+     */
+    val v17AddedStarterNames: Set<String> = setOf("Foot & Ankle Mobility Flow")
 
     private val byNormalizedName: Map<String, FootRehabMetadata> =
         entries.associateBy { normalizeName(it.name) }

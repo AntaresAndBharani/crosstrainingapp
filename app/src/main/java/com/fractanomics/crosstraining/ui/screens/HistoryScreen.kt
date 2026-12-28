@@ -417,7 +417,7 @@ fun HistoryScreen(
                     viewModel.softDeleteIsometricLog(log.id)
                     coroutineScope.launch {
                         val undone = snackbarHostState.showUndoSnackbar(
-                            if (isFootRehabSelection) "Removed foot rehab log" else "Removed isometric log"
+                            if (isFootRehabSelection) "Removed foot strength log" else "Removed isometric log"
                         )
                         if (undone) viewModel.restoreIsometricLog(log.id)
                     }
@@ -501,7 +501,7 @@ private fun DailyIsometricHistoryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "$dateLabel · ${if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Rehab" else "Isometrics"}",
+                    text = "$dateLabel · ${if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Strength" else "Isometrics"}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.primary
@@ -513,7 +513,7 @@ private fun DailyIsometricHistoryCard(
                 )
             }
             summary.logs.forEachIndexed { idx, log ->
-                val exName = exerciseNames[log.exerciseId] ?: if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Rehab Exercise" else "Isometric Exercise"
+                val exName = exerciseNames[log.exerciseId] ?: if (summary.category == ExerciseCategory.FOOT_REHAB) "Foot Strength Exercise" else "Isometric Exercise"
                 val timeStr = Instant.ofEpochMilli(log.completedAtMillis).atZone(zoneId).toLocalTime().format(timeFmt)
                 if (idx > 0) HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
                 Row(

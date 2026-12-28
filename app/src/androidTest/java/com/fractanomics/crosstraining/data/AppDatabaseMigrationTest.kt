@@ -7,6 +7,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -641,6 +642,66 @@ class AppDatabaseMigrationTest {
         FootRehabStarterRoutines.seedForMigration(dbV16)
         assertEquals(FootRehabCatalog.entries.size - 1, footRehabCount())
         assertEquals(expected, starterBlockCounts())
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate16To17_seedsExpandedFootStrengthCatalogAndMobilityStarterIdempotently() {
+        helper.createDatabase(TEST_DB, 16).apply {
+            // Simulate an existing v16 install with an original exercise already seeded.
+            execSQL("INSERT INTO exercises (id, name, category, metricType, unit, tracksRepMax, notes, usesBodyWeight) VALUES (1, 'Short Foot (Arch Doming)', 'FOOT_REHAB', 'TIME', 'sec', 0, 'existing', 0)")
+            execSQL("INSERT INTO routines (id, name, mainExerciseId, description, defaultFormat) VALUES (1, 'Flat Feet Daily Activation', 1, 'custom edit', 'DAILY_ROUTINE')")
+            close()
+        }
+
+        val dbV17 = helper.runMigrationsAndValidate(
+            TEST_DB,
+            17,
+            true,
+            AppDatabase.MIGRATION_16_17
+        )
+
+        fun footStrengthCount(): Int =
+            dbV17.query("SELECT COUNT(*) FROM exercises WHERE category = 'FOOT_REHAB'").use { c ->
+                c.moveToFirst()
+                c.getInt(0)
+            }
+
+        // Only the 16 v17 additions are seeded; the 19 original exercises missing from this v16
+        // fixture (i.e. deleted by the user) must NOT be resurrected.
+        val expectedFootCount = 1 + FootRehabCatalog.v17AddedSlugs.size
+        assertEquals(expectedFootCount, footStrengthCount())
+        dbV17.query("SELECT notes FROM exercises WHERE name = 'Short Foot (Arch Doming)'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("existing", c.getString(0))
+        }
+        dbV17.query("SELECT description FROM routines WHERE name = 'Flat Feet Daily Activation'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("custom edit", c.getString(0))
+        }
+
+        fun dailyRoutineNames(): Set<String> {
+            val names = mutableSetOf<String>()
+            dbV17.query("SELECT name FROM routines WHERE defaultFormat = 'DAILY_ROUTINE'").use { c ->
+                while (c.moveToNext()) names.add(c.getString(0))
+            }
+            return names
+        }
+        // The v16 starter absent from this fixture ("Flat Feet Strength & Stability", i.e. deleted
+        // by the user) must NOT be resurrected; only the new v17 Mobility starter is added.
+        assertEquals(
+            setOf("Flat Feet Daily Activation") + FootRehabCatalog.v17AddedStarterNames,
+            dailyRoutineNames()
+        )
+        assertFalse("Flat Feet Strength & Stability" in dailyRoutineNames())
+
+        // Re-running the v16 -> v17 migration must stay idempotent.
+        AppDatabase.MIGRATION_16_17.migrate(dbV17)
+        assertEquals(expectedFootCount, footStrengthCount())
+        assertEquals(
+            setOf("Flat Feet Daily Activation") + FootRehabCatalog.v17AddedStarterNames,
+            dailyRoutineNames()
+        )
     }
 }
 

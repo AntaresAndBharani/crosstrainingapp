@@ -75,7 +75,7 @@ fun RoutineFootRehabCard(
 
     val infoA11y = buildString {
         append(exercise.name)
-        append(", foot rehab exercise, ").append(meta.intent.label)
+        append(", foot strength exercise, ").append(meta.intent.label)
         append(". Reference ").append(meta.prescriptionLabel).append(", ")
         append(meta.formattedRest).append(" rest. ").append(statusText)
         append(". Double-tap for full cues and history.")
@@ -100,7 +100,7 @@ fun RoutineFootRehabCard(
             ) {
                 FootRehabIntentBadge(intent = meta.intent)
                 Text(
-                    text = "Foot Rehab · Completion only",
+                    text = "Foot Strength · Completion only",
                     style = MaterialTheme.typography.labelSmall,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,

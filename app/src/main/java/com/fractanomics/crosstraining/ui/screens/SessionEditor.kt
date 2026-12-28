@@ -2955,7 +2955,7 @@ fun SessionEditorBody(
             onDeleteLog = { log ->
                 viewModel.softDeleteIsometricLog(log.id)
                 scope.launch {
-                    val undone = snackbar.showUndoSnackbar("Removed foot rehab log")
+                    val undone = snackbar.showUndoSnackbar("Removed foot strength log")
                     if (undone) viewModel.restoreIsometricLog(log.id)
                 }
             },
