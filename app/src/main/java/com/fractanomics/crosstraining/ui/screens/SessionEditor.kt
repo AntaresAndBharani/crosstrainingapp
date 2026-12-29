@@ -1258,7 +1258,7 @@ private fun blocksSignature(blocks: List<BlockState>): String =
         "${blk.name}#${blk.kind}#${blk.format}#${blk.scheme}#${blk.description}#${blk.resultText}#" +
             "${blk.exercise?.id}#${blk.newExerciseName}#${blk.routine?.id}#${blk.dailyRoutineId}#${blk.recordRm}#${blk.rmReps}#${blk.rmWeight}#${blk.bodyWeightKgSnapshot}#" +
             blk.sets.joinToString(",") {
-                "${it.reps}:${it.value}:${it.isWarmup}:${it.isFailed}:${it.group}:${it.bodyWeightKgSnapshot}:${it.bandMode?.name}:${it.bandLabel}"
+                "${it.reps}:${it.value}:${it.isWarmup}:${it.isFailed}:${it.group}:${it.bodyWeightKgSnapshot}:${it.bandMode?.name}:${it.bandLabel}:${it.notes}"
             }
     }
 
@@ -1405,6 +1405,7 @@ fun SessionEditorBody(
     onDraftChanged: ((ActiveWorkoutDraftSnapshot) -> Unit)? = null,
     onFlushDraft: ((ActiveWorkoutDraftSnapshot) -> Unit)? = null,
     onDiscardDraft: (() -> Unit)? = null,
+    initialFocusBlockId: Long? = null,
     onSubmit: (SessionDraft) -> Unit
 ) {
     val cycles by viewModel.cycles.collectAsStateWithLifecycle()
@@ -1632,11 +1633,17 @@ fun SessionEditorBody(
         }
     }
     var showDiscardChangesDialog by remember { mutableStateOf(false) }
+    var topBarSaveRequested by remember(key) { mutableStateOf(false) }
 
     BackHandler(enabled = isEditMode && isDirty && onBack != null) {
         showDiscardChangesDialog = true
     }
 
+    // One-shot deep link from History: scroll to the tapped persisted block once cards are laid out.
+    var lastFocusedHydrationSig by remember(key) { mutableStateOf<String?>(null) }
+    var residualLegacyBlockIds by remember(key) {
+        mutableStateOf(initialHydration?.residualLegacyBlocks?.map { it.block.id }.orEmpty())
+    }
     var lastHydrationSignature by remember(key) {
         mutableStateOf(
             if (initialHydration != null) {
@@ -1958,8 +1965,24 @@ fun SessionEditorBody(
         legacySeeds.forEach { blocks.add(buildBlockState(it, exercises, routines, defaultCompleted = !isFatLoss)) }
         initialLegacySignature = blocksSignature(blocks)
         managedRepMaxIds = if (isEditMode) managedRepMaxIdsOf(hydrated) else emptySet()
+        residualLegacyBlockIds = hydrated.residualLegacyBlocks.map { it.block.id }
         lastHydrationSignature = sig
     }
+
+    LaunchedEffect(key, initialFocusBlockId, lastHydrationSignature) {
+        if (initialFocusBlockId == null || !isEditMode) return@LaunchedEffect
+        if (lastFocusedHydrationSig == lastHydrationSignature) return@LaunchedEffect
+        if (lastFocusedHydrationSig != null && isDirty) return@LaunchedEffect
+        lastFocusedHydrationSig = lastHydrationSignature
+        pendingScrollTargetKey = resolveInitialFocusScrollKey(
+            focusBlockId = initialFocusBlockId,
+            simplifiedBlocks = loadedAvailableBlocks.map { st ->
+                st.uiKey to st.exerciseSections.mapNotNull { it.sourceBlockId }
+            },
+            residualLegacyBlockIds = residualLegacyBlockIds
+        )
+    }
+
 
     LaunchedEffect(pendingBlockIdsToLog, availableBlocks) {
         if (pendingBlockIdsToLog.isEmpty() || availableBlocks.isEmpty()) return@LaunchedEffect
@@ -2864,6 +2887,14 @@ fun SessionEditorBody(
             exerciseId = isoExercise.id,
             sourceType = com.fractanomics.crosstraining.data.model.IsometricLogSource.ROUTINE,
             routineId = availState.sourceDailyRoutineId,
+            completedAtMillis = if (isEditMode) {
+                date.atTime(java.time.LocalTime.NOON)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            } else {
+                System.currentTimeMillis()
+            },
             onError = {
                 scope.launch {
                     snackbar.showSnackbar("Couldn't save log. Tap to retry.")
@@ -3141,21 +3172,31 @@ fun SessionEditorBody(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { showWorkoutAssistantSheet = true }
-                    ) {
-                        Icon(
-                            Icons.Filled.ContentPaste,
-                            contentDescription = "Paste Workout Notes",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = { showQuickAddDialog = true }) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Quick Add / Parse", tint = MaterialTheme.colorScheme.primary)
-                    }
-                    if (onOpenTimer != null || sessionTimerEntries.isNotEmpty()) {
-                        IconButton(onClick = openTimerFromTopBar) {
-                            Icon(Icons.Filled.Timer, contentDescription = "Workout Timer Queue")
+                    if (isEditMode) {
+                        TextButton(
+                            onClick = { topBarSaveRequested = true },
+                            enabled = isDirty,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Save", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { showWorkoutAssistantSheet = true }
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentPaste,
+                                contentDescription = "Paste Workout Notes",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { showQuickAddDialog = true }) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Quick Add / Parse", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        if (onOpenTimer != null || sessionTimerEntries.isNotEmpty()) {
+                            IconButton(onClick = openTimerFromTopBar) {
+                                Icon(Icons.Filled.Timer, contentDescription = "Workout Timer Queue")
+                            }
                         }
                     }
                     val showOverflow = (isActiveLogTab && isCurrentDraftActive) ||
@@ -3853,6 +3894,7 @@ fun SessionEditorBody(
                                 routines = routines,
                                 isEditMode = isEditMode,
                                 canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
+                                weightUnit = weightUnit,
                                 onRemove = {
                                     val liveIdx = blocks.indexOf(item.block).takeIf { it >= 0 } ?: item.index
                                     handleRemoveLegacyItem(liveIdx, legacyKey)
@@ -4017,6 +4059,7 @@ fun SessionEditorBody(
                                             routines = routines,
                                             isEditMode = isEditMode,
                                             canRemove = canRemoveResidualLegacyBlock(loadedAvailableBlocks.size, blocks.size),
+                                            weightUnit = weightUnit,
                                             onRemove = {
                                                 val liveIdx = blocks.indexOf(childBlock).takeIf { it >= 0 } ?: childIndex
                                                 val timerKey = if (item.items.size <= 1) {
@@ -4371,33 +4414,43 @@ fun SessionEditorBody(
                 }
             }
 
-            Button(
-                onClick = {
-                    val ready = validateReadyBlockDrafts() ?: return@Button
-                    val (cycleId, blockDrafts) = ready
-                    if (isActiveLogTab) {
-                        val now = System.currentTimeMillis()
-                        val timingDraft = viewModel.activeSessionTiming.value
-                        val logTimerRunning = timerSnapshot.isRunning &&
-                            LiveSessionDockResolver.isLogSessionTimer(timerSnapshot)
-                        if (SessionTimingRules.shouldPromptForgottenSave(timingDraft, now, logTimerRunning)) {
-                            forgottenSaveNowMillis = now
-                            showForgottenSaveDialog = true
-                            return@Button
-                        }
-                        val finalized = SessionTimingRules.finalizeForSave(timingDraft, now)
-                            .takeIf { it.hasAnyTiming }
-                        submitSession(cycleId, blockDrafts, finalized)
-                    } else {
-                        submitSession(cycleId, blockDrafts, editedTiming.takeIf { it.hasAnyTiming })
+            fun handlePrimarySave() {
+                val ready = validateReadyBlockDrafts() ?: return
+                val (cycleId, blockDrafts) = ready
+                if (isActiveLogTab) {
+                    val now = System.currentTimeMillis()
+                    val timingDraft = viewModel.activeSessionTiming.value
+                    val logTimerRunning = timerSnapshot.isRunning &&
+                        LiveSessionDockResolver.isLogSessionTimer(timerSnapshot)
+                    if (SessionTimingRules.shouldPromptForgottenSave(timingDraft, now, logTimerRunning)) {
+                        forgottenSaveNowMillis = now
+                        showForgottenSaveDialog = true
+                        return
                     }
-                },
+                    val finalized = SessionTimingRules.finalizeForSave(timingDraft, now)
+                        .takeIf { it.hasAnyTiming }
+                    submitSession(cycleId, blockDrafts, finalized)
+                } else {
+                    submitSession(cycleId, blockDrafts, editedTiming.takeIf { it.hasAnyTiming })
+                }
+            }
+
+            // Sticky top-bar "Save" (edit mode) routes through the same save path as the bottom button.
+            LaunchedEffect(topBarSaveRequested) {
+                if (topBarSaveRequested) {
+                    topBarSaveRequested = false
+                    handlePrimarySave()
+                }
+            }
+
+            Button(
+                onClick = { handlePrimarySave() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(dynamicSaveLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(dynamicSaveLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(16.dp))
@@ -4426,10 +4479,11 @@ private fun CompactBlockEditor(
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onShowUndoSnackbar: (String, () -> Unit) -> Unit = { _, _ -> },
+    weightUnit: String = "kg",
     modifier: Modifier = Modifier
 ) {
     val metric = block.exercise?.metricType ?: MetricType.WEIGHT
-    val valueLabel = if (metric == MetricType.WEIGHT) "kg" else metric.defaultUnit
+    val valueLabel = if (metric == MetricType.WEIGHT) weightUnit else metric.defaultUnit
     val canRecordRm = block.exercise?.tracksRepMax ?: block.newExerciseName.isNotBlank()
     val isMetabolic = block.kind == BlockKind.METCON || block.kind == BlockKind.METABOLIC || block.kind == BlockKind.CARDIO
 
@@ -4981,7 +5035,7 @@ private fun CompactBlockEditor(
                                 cur += 2.5
                             }
                         },
-                        label = { Text("+2.5kg", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("+2.5$weightUnit", style = MaterialTheme.typography.labelSmall) }
                     )
                     AssistChip(
                         onClick = {
@@ -4991,7 +5045,7 @@ private fun CompactBlockEditor(
                                 cur += 5.0
                             }
                         },
-                        label = { Text("+5kg", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("+5$weightUnit", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -5037,7 +5091,7 @@ private fun CompactBlockEditor(
                             AppNumericTextField(
                                 value = block.rmWeight,
                                 onValueChange = { block.rmWeight = it },
-                                label = { Text("kg") },
+                                label = { Text(weightUnit) },
                                 singleLine = true,
                                 allowDecimals = true,
                                 minValue = 0.0,
@@ -5166,6 +5220,7 @@ private fun SpreadsheetSetRow(
             // [W] Warm-up
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(34.dp, 36.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(
@@ -5190,6 +5245,7 @@ private fun SpreadsheetSetRow(
             // [F] Failed
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(34.dp, 36.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(
@@ -5207,7 +5263,7 @@ private fun SpreadsheetSetRow(
                     "F",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (set.isFailed) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (set.isFailed) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -5237,7 +5293,8 @@ fun SessionEditorScreen(
     outerPadding: PaddingValues,
     sessionId: Long,
     copy: Boolean,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialFocusBlockId: Long? = null
 ) {
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     // Collected before the `target == null` early return so weigh-ins start loading while sessions do.
@@ -5290,6 +5347,7 @@ fun SessionEditorScreen(
         editingSessionTarget = if (isEditMode) target else null,
         hydrationSourceSession = target,
         isEditMode = isEditMode,
+        initialFocusBlockId = initialFocusBlockId,
         onSubmit = { draft ->
             if (copy) viewModel.saveSession(draft) else viewModel.updateSession(sessionId, draft)
         }
@@ -5338,4 +5396,19 @@ private fun LogSessionTimingCard(
         onEdit = onEdit,
         onClear = { viewModel.clearActiveSessionTiming() }
     )
+}
+
+/**
+ * Resolves the scroll key (card `uiKey`, or `legacy_<index>` for residual legacy blocks) for the
+ * persisted block the user tapped in History. Returns null when the block cannot be found.
+ */
+internal fun resolveInitialFocusScrollKey(
+    focusBlockId: Long,
+    simplifiedBlocks: List<Pair<String, List<Long>>>,
+    residualLegacyBlockIds: List<Long>
+): String? {
+    if (focusBlockId <= 0L) return null
+    simplifiedBlocks.firstOrNull { (_, ids) -> focusBlockId in ids }?.let { return it.first }
+    val legacyIdx = residualLegacyBlockIds.indexOf(focusBlockId)
+    return if (legacyIdx >= 0) "legacy_$legacyIdx" else null
 }

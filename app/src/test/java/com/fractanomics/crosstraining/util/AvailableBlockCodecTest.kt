@@ -513,7 +513,7 @@ class AvailableBlockCodecTest {
     }
 
     @Test
-    fun `hydrateSessionBlocksForEditor keeps warm-up on legacy editor and hydrates unweighted rep-only metricValue and groupIndex sets into simplified cards`() {
+    fun `hydrateSessionBlocksForEditor hydrates warm-up sets and hydrates unweighted rep-only metricValue and groupIndex sets into simplified cards`() {
         val airBike = Exercise(
             id = 4L,
             name = "Air Bike",
@@ -578,17 +578,74 @@ class AvailableBlockCodecTest {
             sessionRepMaxes = emptyList()
         )
 
-        assertEquals(listOf(listOf(401L), listOf(403L), listOf(404L)), hydrated.simplifiedBlocks.map { it.sourceBlockIds })
-        assertEquals(listOf(402L), hydrated.residualLegacyBlocks.map { it.block.id })
+        assertEquals(
+            listOf(listOf(401L), listOf(402L), listOf(403L), listOf(404L)),
+            hydrated.simplifiedBlocks.map { it.sourceBlockIds }
+        )
+        assertEquals(emptyList<Long>(), hydrated.residualLegacyBlocks.map { it.block.id })
 
-        val burpeesSeed = hydrated.simplifiedBlocks[1].exercises.single()
+        val warmupSeed = hydrated.simplifiedBlocks[1].exercises.single()
+        assertEquals(listOf(true, false), warmupSeed.warmupFlags)
+        assertEquals(listOf(false, false), warmupSeed.failedFlags)
+
+        val burpeesSeed = hydrated.simplifiedBlocks[2].exercises.single()
         assertEquals(listOf(10, 12), burpeesSeed.perSetReps)
         assertEquals(ExerciseTargetMetric.REPS, burpeesSeed.loggedMetric)
 
-        val bikeSeed = hydrated.simplifiedBlocks[2].exercises.single()
+        val bikeSeed = hydrated.simplifiedBlocks[3].exercises.single()
         assertEquals(listOf(15.0, 12.0), bikeSeed.metricValues)
         assertEquals(listOf(1, 3), bikeSeed.groupIndices)
         assertEquals(ExerciseTargetMetric.CALORIES, bikeSeed.loggedMetric)
+    }
+
+    @Test
+    fun `set_meta blocks hydrate when single-exercise but stay legacy for multi-exercise complexes`() {
+        val metaNote = "[set_meta=role=TOP]"
+        val complex = AvailableBlock(
+            id = 77L,
+            title = "Complex",
+            instructions = "",
+            exercises = listOf(
+                AvailableBlockExercise(1L, "Back Squat", true),
+                AvailableBlockExercise(2L, "Clean & Jerk", true)
+            ),
+            trackedPrs = emptyList()
+        )
+        val session = SessionWithBlocks(
+            session = Session(id = 50L, cycleId = 1L, date = LocalDate.of(2026, 11, 14), title = "Meta"),
+            blocks = listOf(
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 501L, sessionId = 50L, position = 0, name = "Back Squat",
+                        kind = BlockKind.STRENGTH, mainExerciseId = 1L
+                    ),
+                    sets = listOf(
+                        BlockSet(blockId = 501L, position = 0, reps = 5, weight = 100.0, notes = "$metaNote felt good")
+                    )
+                ),
+                BlockWithSets(
+                    block = SessionBlock(
+                        id = 502L, sessionId = 50L, position = 1, name = "Complex",
+                        kind = BlockKind.WEIGHTLIFTING, mainExerciseId = 2L, routineId = 77L, subBlock = "Complex"
+                    ),
+                    sets = listOf(
+                        BlockSet(blockId = 502L, position = 0, reps = 2, weight = 80.0, notes = metaNote)
+                    )
+                )
+            )
+        )
+
+        val hydrated = AvailableBlockCodec.hydrateSessionBlocksForEditor(
+            session = session,
+            availableBlocks = listOf(complex),
+            exercises = listOf(backSquat, cleanAndJerk),
+            sessionRepMaxes = emptyList()
+        )
+
+        assertEquals(listOf(listOf(501L)), hydrated.simplifiedBlocks.map { it.sourceBlockIds })
+        assertEquals(listOf(502L), hydrated.residualLegacyBlocks.map { it.block.id })
+        val seed = hydrated.simplifiedBlocks[0].exercises.single()
+        assertEquals(listOf("$metaNote felt good"), seed.setNotes)
     }
 
     @Test

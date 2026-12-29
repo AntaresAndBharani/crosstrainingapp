@@ -329,30 +329,34 @@ fun AppNavigation(
                         showDrawerActiveBadge = dockUiState.showDrawerActiveBadge,
                         showDrawerLibraryDraftBadge = showDrawerLibraryDraftBadge,
                         onToggleRole = {
-                            val newRole = if (userRole.isCoach) UserRole.ATHLETE else UserRole.COACH
-                            viewModel.setUserRole(newRole)
-                            // Navigate to default starting tab for new role
-                            val targetRoute = if (newRole.isCoach) BottomDestination.CYCLES.route else BottomDestination.LOG.route
-                            navController.navigate(targetRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                            navigateWithDirtyEditGuard {
+                                val newRole = if (userRole.isCoach) UserRole.ATHLETE else UserRole.COACH
+                                viewModel.setUserRole(newRole)
+                                // Navigate to default starting tab for new role
+                                val targetRoute = if (newRole.isCoach) BottomDestination.CYCLES.route else BottomDestination.LOG.route
+                                navController.navigate(targetRoute) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         },
                         onToggleDemoMode = { enabled -> viewModel.setDemoMode(enabled) },
                         onSelectDrawerItem = { item ->
-                            if (item == DrawerItem.WEIGHT) {
-                                viewModel.setProgressMode(ProgressMode.BODY_WEIGHT)
-                            } else if (item == DrawerItem.PROGRESS) {
-                                viewModel.setProgressMode(ProgressMode.BY_EXERCISE)
-                            }
                             scope.launch { drawerState.close() }
-                            navController.navigate(item.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                            navigateWithDirtyEditGuard {
+                                if (item == DrawerItem.WEIGHT) {
+                                    viewModel.setProgressMode(ProgressMode.BODY_WEIGHT)
+                                } else if (item == DrawerItem.PROGRESS) {
+                                    viewModel.setProgressMode(ProgressMode.BY_EXERCISE)
                                 }
-                                launchSingleTop = true
-                                restoreState = true
+                                navController.navigate(item.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         },
                         onCloseDrawer = { scope.launch { drawerState.close() } }
@@ -390,7 +394,7 @@ fun AppNavigation(
                             showLogBadge = dockUiState.showLogNavBadge,
                             showLibraryBadge = showLibraryNavBadge,
                             onNavigate = { dest ->
-                                navigateTopLevel(dest.route)
+                                navigateWithDirtyEditGuard { navigateTopLevel(dest.route) }
                             }
                         )
                     }
@@ -418,18 +422,22 @@ fun AppNavigation(
                         HistoryScreen(
                             viewModel = viewModel,
                             outerPadding = innerPadding,
-                            onOpenEditor = { sessionId, copy ->
-                                navController.navigate("sessionEditor/$sessionId/$copy")
+                            onOpenEditor = { sessionId, copy, focusBlockId ->
+                                navController.navigate(buildSessionEditorRoute(sessionId, copy, focusBlockId))
                             },
                             onOpenDrawer = openDrawer,
                             onOpenTimer = openTimer
                         )
                     }
                     composable(
-                        route = "sessionEditor/{sessionId}/{copy}",
+                        route = SESSION_EDITOR_ROUTE_PATTERN,
                         arguments = listOf(
                             navArgument("sessionId") { type = NavType.LongType },
-                            navArgument("copy") { type = NavType.BoolType }
+                            navArgument("copy") { type = NavType.BoolType },
+                            navArgument("focusBlockId") {
+                                type = NavType.LongType
+                                defaultValue = NO_FOCUS_BLOCK_ID
+                            }
                         )
                     ) { entry ->
                         SessionEditorScreen(
@@ -437,6 +445,8 @@ fun AppNavigation(
                             outerPadding = innerPadding,
                             sessionId = entry.arguments?.getLong("sessionId") ?: 0L,
                             copy = entry.arguments?.getBoolean("copy") ?: false,
+                            initialFocusBlockId = entry.arguments?.getLong("focusBlockId")
+                                ?.takeIf { it > 0L },
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -895,3 +905,18 @@ fun DataModeDrawerRow(
     }
 }
 
+/** Route template for the Edit/Copy session editor (optional `focusBlockId` query arg). */
+internal const val SESSION_EDITOR_ROUTE_PATTERN =
+    "sessionEditor/{sessionId}/{copy}?focusBlockId={focusBlockId}"
+
+/** Sentinel meaning "no block to focus" for the `focusBlockId` nav argument. */
+internal const val NO_FOCUS_BLOCK_ID = -1L
+
+/**
+ * Builds the concrete session editor route. When [focusBlockId] is a positive id the editor
+ * scrolls to that persisted block after hydration.
+ */
+internal fun buildSessionEditorRoute(sessionId: Long, copy: Boolean, focusBlockId: Long? = null): String {
+    val base = "sessionEditor/$sessionId/$copy"
+    return if (focusBlockId != null && focusBlockId > 0L) "$base?focusBlockId=$focusBlockId" else base
+}

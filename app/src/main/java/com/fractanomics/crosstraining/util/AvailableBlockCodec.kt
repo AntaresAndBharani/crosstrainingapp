@@ -104,7 +104,10 @@ data class HydratedBlockExerciseSeed(
     val hasNoLoggedSets: Boolean = false,
     val bodyWeightKgSnapshots: List<Double?> = emptyList(),
     val bandModes: List<com.fractanomics.crosstraining.data.model.BandModifierMode?> = emptyList(),
-    val bandLabels: List<String?> = emptyList()
+    val bandLabels: List<String?> = emptyList(),
+    val warmupFlags: List<Boolean> = emptyList(),
+    val failedFlags: List<Boolean> = emptyList(),
+    val setNotes: List<String> = emptyList()
 )
 
 data class HydratedAvailableBlockSeed(
@@ -749,16 +752,18 @@ object AvailableBlockCodec {
         bws: BlockWithSets,
         matchedBlock: AvailableBlock?
     ): Boolean {
-        // Keep warm-up / failed blocks and unmatched WOD/score blocks on CompactBlockEditor so
-        // editing a historical log never loses warm-up, failure, or metcon text/score fields.
+        // Keep unmatched WOD/score blocks and structured set-setup blocks on CompactBlockEditor so
+        // editing a historical log never loses metcon text/score fields or set metadata.
         // Unweighted rep-only sets, metricValue (cal/time/meters) sets, and groupIndex rounds
         // hydrate cleanly into SimplifiedBlockLogCard / SimplifiedExerciseLogCard.
-        if (bws.sets.any { it.isWarmup || it.isFailed }) return true
+        // Warm-up / failed sets hydrate into simplified cards (W/F toggle pills in edit mode).
         // Bodybuilding / Heavy Duty set setup rows carry `[set_meta=...]` (role, effort, sub-bout
-        // identity) in `BlockSet.notes`. The simplified editor does not round-trip per-set notes,
-        // so keep these blocks on CompactBlockEditor (which preserves `SetState.notes`) to avoid
-        // dropping metadata and demoting drop/rest-pause sub-bouts into primary working sets.
-        if (bws.sets.any { it.notes.contains(SET_META_HEADER_MARKER, ignoreCase = true) }) return true
+        // identity) in `BlockSet.notes`. Single-exercise / standalone blocks hydrate into the
+        // structured set card (which round-trips notes, sub-bouts and effort metadata). Multi-exercise
+        // complexes with set_meta stay on CompactBlockEditor (which preserves `SetState.notes`).
+        if (matchedBlock != null && matchedBlock.exercises.size >= 2 &&
+            bws.sets.any { it.notes.contains(SET_META_HEADER_MARKER, ignoreCase = true) }
+        ) return true
         if (matchedBlock != null) return false
         val blk = bws.block
         if (blk.format.equals(STANDALONE_EXERCISE_SESSION_FORMAT, ignoreCase = true)) {
@@ -939,7 +944,10 @@ object AvailableBlockCodec {
                         hasNoLoggedSets = orderedSets.isEmpty(),
                         bodyWeightKgSnapshots = orderedSets.map { it.bodyWeightKgSnapshot },
                         bandModes = orderedSets.map { it.bandMode },
-                        bandLabels = orderedSets.map { it.bandLabel }
+                        bandLabels = orderedSets.map { it.bandLabel },
+                        warmupFlags = orderedSets.map { it.isWarmup },
+                        failedFlags = orderedSets.map { it.isFailed },
+                        setNotes = orderedSets.map { it.notes }
                     )
                 }
             }

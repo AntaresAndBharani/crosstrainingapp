@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,13 +37,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -68,7 +69,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fractanomics.crosstraining.data.analytics.BodyWeightMatchKind
 import com.fractanomics.crosstraining.data.analytics.RelativeStrengthAnalytics
@@ -184,7 +184,7 @@ internal fun resolveSessionRoutineBadgeLabel(
 fun HistoryScreen(
     viewModel: AppViewModel,
     outerPadding: PaddingValues,
-    onOpenEditor: (sessionId: Long, copy: Boolean) -> Unit,
+    onOpenEditor: (sessionId: Long, copy: Boolean, focusBlockId: Long?) -> Unit,
     onOpenDrawer: () -> Unit = {},
     onOpenTimer: () -> Unit = {}
 ) {
@@ -277,7 +277,7 @@ fun HistoryScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .heightIn(min = 50.dp)
                 )
 
                 if (cycles.isNotEmpty()) {
@@ -365,8 +365,9 @@ fun HistoryScreen(
                                 routineBadgeLabel = resolveSessionRoutineBadgeLabel(item, dailyRoutineTitlesById),
                                 resolvedBw = resolvedBw,
                                 weightUnit = weightUnit,
-                                onEdit = { onOpenEditor(item.session.id, false) },
-                                onCopy = { onOpenEditor(item.session.id, true) },
+                                onEdit = { onOpenEditor(item.session.id, false, null) },
+                                onEditBlock = { blockId -> onOpenEditor(item.session.id, false, blockId) },
+                                onCopy = { onOpenEditor(item.session.id, true, null) },
                                 onDelete = {
                                     val deletedLabel = item.session.title.ifBlank { item.session.date.formatLong() }
                                     pendingCloudDeletes += 1
@@ -607,6 +608,7 @@ private fun CompactSessionCard(
     resolvedBw: ResolvedBodyWeight = ResolvedBodyWeight(BodyWeightMatchKind.UNAVAILABLE, null, null, null),
     weightUnit: String = "kg",
     onEdit: () -> Unit,
+    onEditBlock: (blockId: Long) -> Unit = {},
     onCopy: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -649,9 +651,8 @@ private fun CompactSessionCard(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             monthStr,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
@@ -753,10 +754,20 @@ private fun CompactSessionCard(
                     }
                 }
 
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = "Edit ${s.title.ifBlank { "Workout Session" }}",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 // Expand indicator
                 IconButton(
                     onClick = { isExpanded = !isExpanded },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
@@ -837,7 +848,8 @@ private fun CompactSessionCard(
                                     exerciseNames = exerciseNames,
                                     exercisesById = exercisesById,
                                     resolvedBw = resolvedBw,
-                                    weightUnit = weightUnit
+                                    weightUnit = weightUnit,
+                                    onClick = { onEditBlock(hItem.blockWithSets.block.id) }
                                 )
                             }
                             is HistoryBlockItem.SubBlockGroup -> {
@@ -923,7 +935,8 @@ private fun CompactSessionCard(
                                                 exerciseNames = exerciseNames,
                                                 exercisesById = exercisesById,
                                                 resolvedBw = resolvedBw,
-                                                weightUnit = weightUnit
+                                                weightUnit = weightUnit,
+                                                onClick = { onEditBlock(childBws.block.id) }
                                             )
                                         }
                                     }
@@ -946,17 +959,17 @@ private fun CompactSessionCard(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = onEdit) {
+                        TextButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Edit")
                         }
-                        TextButton(onClick = onCopy) {
+                        TextButton(onClick = onCopy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Copy Today")
                         }
-                        TextButton(onClick = onDelete) {
+                        TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(4.dp))
                             Text("Delete", color = MaterialTheme.colorScheme.error)
@@ -976,7 +989,8 @@ private fun HistoryBlockCard(
     exerciseNames: Map<Long, String>,
     exercisesById: Map<Long, Exercise>,
     resolvedBw: ResolvedBodyWeight = ResolvedBodyWeight(BodyWeightMatchKind.UNAVAILABLE, null, null, null),
-    weightUnit: String = "kg"
+    weightUnit: String = "kg",
+    onClick: () -> Unit = {}
 ) {
     val b = bws.block
     val blockEx = b.mainExerciseId?.let { exercisesById[it] }
@@ -1005,6 +1019,7 @@ private fun HistoryBlockCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            .clickable(onClickLabel = "Edit $title", onClick = onClick)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -1016,14 +1031,28 @@ private fun HistoryBlockCard(
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
             if (b.kind != BlockKind.STRENGTH) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text(b.kind.label, style = MaterialTheme.typography.labelSmall) }
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        b.kind.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
+            Icon(
+                Icons.Filled.Edit,
+                contentDescription = null,
+                modifier = Modifier.padding(start = 8.dp).size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         if (b.description.isNotBlank()) {
