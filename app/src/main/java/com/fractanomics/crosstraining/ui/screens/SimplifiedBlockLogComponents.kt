@@ -43,6 +43,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,6 +104,8 @@ import com.fractanomics.crosstraining.ui.theme.OchreContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreContainerLight
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerDark
 import com.fractanomics.crosstraining.ui.theme.OchreOnContainerLight
+import com.fractanomics.crosstraining.ui.theme.OchreWarningDark
+import com.fractanomics.crosstraining.ui.theme.OchreWarningLight
 import com.fractanomics.crosstraining.data.model.BlockKind
 import com.fractanomics.crosstraining.data.model.BlockWithSets
 import com.fractanomics.crosstraining.data.model.Exercise
@@ -184,13 +188,26 @@ internal data class ComplexSetWeightsSnapshot(
     val previousWeightsByExercise: List<String>
 )
 
+/**
+ * Per-set auxiliary state that must stay index-aligned with `weights` when sets are added,
+ * removed or restored (warm-up / failed flags, per-set note, completed flag, sub-bouts).
+ */
+internal data class AuxSetData(
+    val warmup: Boolean = false,
+    val failed: Boolean = false,
+    val note: String = "",
+    val completed: Boolean = false,
+    val subBouts: List<LoggedSubBoutState>? = null
+)
+
 internal data class RemovedExerciseSetSlice(
     val weight: String,
     val perSetRep: Int,
     val repsInput: String,
     val metricInput: String,
     val groupIndex: Int?,
-    val skipped: Boolean
+    val skipped: Boolean,
+    val aux: AuxSetData = AuxSetData()
 )
 
 internal data class RemovedComplexSetSnapshot(
@@ -208,7 +225,8 @@ internal data class RemovedExerciseSetSnapshot(
     val groupIndex: Int?,
     val skipped: Boolean,
     val bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode = com.fractanomics.crosstraining.data.model.BandModifierMode.NONE,
-    val bandLabel: String? = null
+    val bandLabel: String? = null,
+    val aux: AuxSetData = AuxSetData()
 )
 
 private data class CachedExerciseMetricInputs(
@@ -251,7 +269,8 @@ internal class LoadedAvailableBlockExerciseState(
     initialBodyWeightKgSnapshot: Double? = null,
     initialIsBodyWeightOverridden: Boolean = false,
     initialBandModes: List<com.fractanomics.crosstraining.data.model.BandModifierMode> = emptyList(),
-    initialBandLabels: List<String?> = emptyList()
+    initialBandLabels: List<String?> = emptyList(),
+    initialCompletedFlags: List<Boolean> = emptyList()
 ) {
     var activeMetric by mutableStateOf(initialMetric)
     var setSetup by mutableStateOf(initialSetSetup)
@@ -285,7 +304,9 @@ internal class LoadedAvailableBlockExerciseState(
     val failedFlags: SnapshotStateList<Boolean> = List(this.weights.size) { idx ->
         initialFailedFlags.getOrNull(idx) ?: false
     }.toMutableStateList()
-    val completedSetFlags: SnapshotStateList<Boolean> = List(this.weights.size) { false }.toMutableStateList()
+    val completedSetFlags: SnapshotStateList<Boolean> = List(this.weights.size) { idx ->
+        initialCompletedFlags.getOrNull(idx) ?: false
+    }.toMutableStateList()
     val bandModes: SnapshotStateList<com.fractanomics.crosstraining.data.model.BandModifierMode> =
         List(this.weights.size) { idx ->
             initialBandModes.getOrNull(idx) ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
@@ -315,6 +336,65 @@ internal class LoadedAvailableBlockExerciseState(
             bandLabels.add(null)
         }
     }
+
+    /** Pads the auxiliary per-set lists so they are at least as long as [weights]. */
+    internal fun padAuxToWeights() {
+        while (setNotes.size < weights.size) setNotes.add("")
+        while (warmupFlags.size < weights.size) warmupFlags.add(false)
+        while (failedFlags.size < weights.size) failedFlags.add(false)
+        while (completedSetFlags.size < weights.size) completedSetFlags.add(false)
+    }
+
+    internal fun peekAuxAt(setIndex: Int): AuxSetData = AuxSetData(
+        warmup = warmupFlags.getOrNull(setIndex) ?: false,
+        failed = failedFlags.getOrNull(setIndex) ?: false,
+        note = setNotes.getOrNull(setIndex).orEmpty(),
+        completed = completedSetFlags.getOrNull(setIndex) ?: false,
+        subBouts = subBoutsBySetIndex[setIndex]
+    )
+
+    /** Removes the auxiliary state at [setIndex] and shifts sub-bout keys above it down by one. */
+    internal fun removeAuxAt(setIndex: Int): AuxSetData {
+        val aux = AuxSetData(
+            warmup = warmupFlags.getOrNull(setIndex) ?: false,
+            failed = failedFlags.getOrNull(setIndex) ?: false,
+            note = setNotes.getOrNull(setIndex).orEmpty(),
+            completed = completedSetFlags.getOrNull(setIndex) ?: false,
+            subBouts = subBoutsBySetIndex[setIndex]
+        )
+        if (setIndex in warmupFlags.indices) warmupFlags.removeAt(setIndex)
+        if (setIndex in failedFlags.indices) failedFlags.removeAt(setIndex)
+        if (setIndex in setNotes.indices) setNotes.removeAt(setIndex)
+        if (setIndex in completedSetFlags.indices) completedSetFlags.removeAt(setIndex)
+        val shifted = subBoutsBySetIndex.entries
+            .filter { it.key != setIndex }
+            .associate { (k, v) -> (if (k > setIndex) k - 1 else k) to v }
+        subBoutsBySetIndex.clear()
+        subBoutsBySetIndex.putAll(shifted)
+        return aux
+    }
+
+    /** Re-inserts auxiliary state at [setIndex] (inverse of [removeAuxAt]). */
+    internal fun insertAuxAt(setIndex: Int, aux: AuxSetData) {
+        val at = setIndex.coerceIn(0, weights.size - 1)
+        fun <T> MutableList<T>.insertPadded(value: T, filler: T) {
+            while (size < at) add(filler)
+            add(at.coerceAtMost(size), value)
+        }
+        warmupFlags.insertPadded(aux.warmup, false)
+        failedFlags.insertPadded(aux.failed, false)
+        setNotes.insertPadded(aux.note, "")
+        completedSetFlags.insertPadded(aux.completed, false)
+        val shifted = subBoutsBySetIndex.entries
+            .associate { (k, v) -> (if (k >= at) k + 1 else k) to v }
+        subBoutsBySetIndex.clear()
+        subBoutsBySetIndex.putAll(shifted)
+        aux.subBouts?.let { subBoutsBySetIndex[at] = it }
+    }
+
+    /** True for working sets that count toward PR / max-weight calculations. */
+    internal fun countsTowardMax(setIndex: Int): Boolean =
+        !(warmupFlags.getOrNull(setIndex) ?: false) && !(failedFlags.getOrNull(setIndex) ?: false)
 
     val supportsSharedWeight: Boolean
         get() = activeMetric == ExerciseTargetMetric.REPS && libraryMetricType == MetricType.WEIGHT && !usesBodyWeight
@@ -464,7 +544,7 @@ internal class LoadedAvailableBlockState(
             .filter { it.activeMetric == ExerciseTargetMetric.REPS }
             .flatMap { section ->
                 section.weights.asSequence().filterIndexed { idx, _ ->
-                    !section.skippedFlags.getOrElse(idx) { false }
+                    !section.skippedFlags.getOrElse(idx) { false } && section.countsTowardMax(idx)
                 }
             }
             .mapNotNull { AvailableBlockCodec.normalizedPositiveWeight(it) }
@@ -479,6 +559,7 @@ internal class LoadedAvailableBlockState(
                     .flatMap { section ->
                         section.weights.asSequence().mapIndexedNotNull { idx, rawWeight ->
                             if (section.skippedFlags.getOrElse(idx) { false }) return@mapIndexedNotNull null
+                            if (!section.countsTowardMax(idx)) return@mapIndexedNotNull null
                             if (section.bandModes.getOrElse(idx) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE } == com.fractanomics.crosstraining.data.model.BandModifierMode.ASSIST) {
                                 return@mapIndexedNotNull null
                             }
@@ -713,6 +794,7 @@ internal class LoadedAvailableBlockState(
             sec.repsInputs.add(if (lastSkipped) "" else sec.repsInputs.getOrNull(lastIdx).orEmpty())
             sec.metricInputs.add(if (lastSkipped) "" else sec.metricInputs.getOrNull(lastIdx).orEmpty())
             sec.groupIndices.add(newCount)
+            sec.padAuxToWeights()
             syncNonOverriddenPrWeightsFor(sec.exerciseId, sec.exerciseName)
         }
         mutationCount += 1
@@ -728,7 +810,8 @@ internal class LoadedAvailableBlockState(
                 repsInput = sec.repsInputs.getOrNull(setIndex).orEmpty(),
                 metricInput = sec.metricInputs.getOrNull(setIndex).orEmpty(),
                 groupIndex = sec.groupIndices.getOrNull(setIndex),
-                skipped = sec.skippedFlags.getOrNull(setIndex) ?: false
+                skipped = sec.skippedFlags.getOrNull(setIndex) ?: false,
+                aux = sec.peekAuxAt(setIndex)
             )
         }
         exerciseSections.forEach { sec ->
@@ -738,6 +821,7 @@ internal class LoadedAvailableBlockState(
             if (setIndex in sec.metricInputs.indices) sec.metricInputs.removeAt(setIndex)
             if (setIndex in sec.groupIndices.indices) sec.groupIndices.removeAt(setIndex)
             if (setIndex in sec.skippedFlags.indices) sec.skippedFlags.removeAt(setIndex)
+            sec.removeAuxAt(setIndex)
             for (i in sec.groupIndices.indices) {
                 sec.groupIndices[i] = i + 1
             }
@@ -757,6 +841,7 @@ internal class LoadedAvailableBlockState(
             sec.metricInputs.add(insertAt.coerceIn(0, sec.metricInputs.size), slice.metricInput)
             sec.groupIndices.add(insertAt.coerceIn(0, sec.groupIndices.size), slice.groupIndex)
             sec.skippedFlags.add(insertAt.coerceIn(0, sec.skippedFlags.size), slice.skipped)
+            sec.insertAuxAt(insertAt, slice.aux)
             for (i in sec.groupIndices.indices) {
                 sec.groupIndices[i] = i + 1
             }
@@ -829,6 +914,29 @@ internal class LoadedAvailableBlockState(
         exState.groupIndices.add(nextGroup)
         exState.bandModes.add(com.fractanomics.crosstraining.data.model.BandModifierMode.NONE)
         exState.bandLabels.add(null)
+        exState.padAuxToWeights()
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    /** Toggles the warm-up flag for a set (mutually exclusive with failed). */
+    fun toggleSetWarmup(exState: LoadedAvailableBlockExerciseState, setIndex: Int) {
+        if (setIndex !in exState.weights.indices) return
+        exState.padAuxToWeights()
+        val next = !exState.warmupFlags[setIndex]
+        exState.warmupFlags[setIndex] = next
+        if (next) exState.failedFlags[setIndex] = false
+        syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+        mutationCount += 1
+    }
+
+    /** Toggles the failed flag for a set (mutually exclusive with warm-up). */
+    fun toggleSetFailed(exState: LoadedAvailableBlockExerciseState, setIndex: Int) {
+        if (setIndex !in exState.weights.indices) return
+        exState.padAuxToWeights()
+        val next = !exState.failedFlags[setIndex]
+        exState.failedFlags[setIndex] = next
+        if (next) exState.warmupFlags[setIndex] = false
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
     }
@@ -897,7 +1005,8 @@ internal class LoadedAvailableBlockState(
             groupIndex = exState.groupIndices.getOrNull(setIndex),
             skipped = exState.skippedFlags.getOrNull(setIndex) ?: false,
             bandMode = exState.bandModes.getOrElse(setIndex) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
-            bandLabel = exState.bandLabels.getOrNull(setIndex)
+            bandLabel = exState.bandLabels.getOrNull(setIndex),
+            aux = exState.peekAuxAt(setIndex)
         )
         exState.weights.removeAt(setIndex)
         if (setIndex in exState.perSetReps.indices) exState.perSetReps.removeAt(setIndex)
@@ -907,6 +1016,7 @@ internal class LoadedAvailableBlockState(
         if (setIndex in exState.skippedFlags.indices) exState.skippedFlags.removeAt(setIndex)
         if (setIndex in exState.bandModes.indices) exState.bandModes.removeAt(setIndex)
         if (setIndex in exState.bandLabels.indices) exState.bandLabels.removeAt(setIndex)
+        exState.removeAuxAt(setIndex)
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
         return snapshot
@@ -934,6 +1044,7 @@ internal class LoadedAvailableBlockState(
             exState.bandLabels.add(null)
         }
         exState.bandLabels.add(targetIdx, snapshot.bandLabel)
+        exState.insertAuxAt(targetIdx, snapshot.aux)
         syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
         mutationCount += 1
     }
@@ -1201,10 +1312,25 @@ internal class LoadedAvailableBlockState(
                             ?: exState.perSetReps.getOrNull(setIdx)?.coerceAtLeast(1)
                             ?: exState.defaultReps.coerceAtLeast(1)
                         val rowGroup = groupIdx ?: (setIdx + 1)
+                        val prescribedSet = exState.setSetup?.takeIf { it.isAdvanced() }?.sets?.getOrNull(setIdx)
                         val setRole = exState.setSetup?.sets?.getOrNull(setIdx)?.role
-                        val isWarmup = exState.warmupFlags.getOrElse(setIdx) { setRole?.isWarmupOrFeeder == true }
+                        val storedNote = exState.setNotes.getOrElse(setIdx) { "" }
+                        // History edit hides the structured "Done" button (which normally stamps
+                        // `[set_meta=]`), so stamp the prescribed metadata here for rows that do not
+                        // already carry persisted metadata (e.g. a routine block added while editing).
+                        val synthesizeMeta = isEditMode && prescribedSet != null &&
+                            com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetMeta(storedNote) == null
                         val isFailed = exState.failedFlags.getOrElse(setIdx) { false }
-                        val rowNote = exState.setNotes.getOrElse(setIdx) { "" }
+                        val isWarmup = exState.warmupFlags.getOrElse(setIdx) { setRole?.isWarmupOrFeeder == true } ||
+                            (synthesizeMeta && !isFailed && prescribedSet?.role?.isWarmupOrFeeder == true)
+                        val rowNote = if (synthesizeMeta && prescribedSet != null) {
+                            com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetNotesWithMeta(
+                                cleanNote = storedNote,
+                                meta = prescribedSetLogMetadata(prescribedSet)
+                            )
+                        } else {
+                            storedNote
+                        }
                         mappedSets += SetDraft(
                             reps = finalReps,
                             weight = weight,
@@ -1221,7 +1347,10 @@ internal class LoadedAvailableBlockState(
                         exState.subBoutsBySetIndex[setIdx].orEmpty().forEach { bout ->
                             val bReps = bout.reps.trim().toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
                             val bWeight = AvailableBlockCodec.normalizedPositiveWeight(bout.weight) ?: weight
-                            val meta = com.fractanomics.crosstraining.data.model.LoggedSetMetadata(
+                            val meta = bout.originalMeta?.copy(
+                                subKind = bout.subKind,
+                                subIndex = bout.subIndex
+                            ) ?: com.fractanomics.crosstraining.data.model.LoggedSetMetadata(
                                 role = setRole ?: com.fractanomics.crosstraining.data.model.SetRole.WORKING,
                                 subKind = bout.subKind,
                                 subIndex = bout.subIndex
@@ -1233,7 +1362,10 @@ internal class LoadedAvailableBlockState(
                                 groupIndex = rowGroup,
                                 isWarmup = false,
                                 isFailed = false,
-                                notes = com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetMetaHeader(meta),
+                                notes = com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetNotesWithMeta(
+                                    cleanNote = bout.cleanNote,
+                                    meta = meta
+                                ),
                                 bodyWeightKgSnapshot = bwSnapshotForSet,
                                 bandMode = bandMode.takeIf { it != com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
                                 bandLabel = bandLabel
@@ -2028,11 +2160,52 @@ internal fun buildHydratedBlockState(
             val initialMetricInputs = List(initialWeights.size) { idx ->
                 exSeed.metricValues.getOrNull(idx)?.takeIf { it > 0.0 }?.trimmed().orEmpty()
             }
+            val reconstructed = if (initialMetric == ExerciseTargetMetric.REPS) {
+                reconstructStructuredSetsFromSeed(exSeed, isEditMode = isEditMode)
+            } else {
+                null
+            }
+            if (reconstructed != null) {
+                return@map LoadedAvailableBlockExerciseState(
+                    exerciseId = exSeed.movementId,
+                    exerciseName = exSeed.movementName,
+                    lastSessionDateLabel = null,
+                    initialWeights = reconstructed.weights,
+                    initialPerSetReps = reconstructed.perSetReps,
+                    defaultReps = exSeed.defaultReps,
+                    sourceBlockId = exSeed.sourceBlockId,
+                    rawFormat = exSeed.rawFormat,
+                    rawScheme = exSeed.rawScheme,
+                    rawSection = exSeed.rawSection,
+                    rawKind = exSeed.rawKind,
+                    rawIsCompleted = exSeed.rawIsCompleted,
+                    subBlockTitle = exSeed.subBlockTitle,
+                    initialMetric = initialMetric,
+                    initialRepsInputs = reconstructed.repsInputs,
+                    initialMetricInputs = List(reconstructed.weights.size) { "" },
+                    initialGroupIndices = reconstructed.groupIndices,
+                    rawNotes = exSeed.rawNotes,
+                    libraryMetricType = libMetric,
+                    initialUsesBodyWeight = exObj?.usesBodyWeight == true || exSeed.bodyWeightKgSnapshots.any { it != null },
+                    initialBodyWeightKgSnapshot = exSeed.bodyWeightKgSnapshots.firstOrNull { it != null },
+                    initialBandModes = reconstructed.bandModes,
+                    initialBandLabels = reconstructed.bandLabels,
+                    initialSetNotes = reconstructed.setNotes,
+                    initialWarmupFlags = reconstructed.warmupFlags,
+                    initialFailedFlags = reconstructed.failedFlags,
+                    initialSetSetup = reconstructed.setup,
+                    initialSubBouts = reconstructed.subBoutsBySetIndex,
+                    // History edit shows persisted sets as completed; Copy Today starts a fresh live
+                    // log, so copied sets must not appear pre-marked Done.
+                    initialCompletedFlags = List(reconstructed.weights.size) { isEditMode }
+                )
+            }
             val initialRepsInputs = List(initialWeights.size) { idx ->
                 val r = exSeed.perSetReps.getOrNull(idx) ?: exSeed.defaultReps
                 val w = exSeed.weights.getOrNull(idx) ?: 0.0
                 if (initialMetric == ExerciseTargetMetric.REPS &&
-                    (r > 1 || (w <= 0.0 && r > 0 && explicitLogMetric == ExerciseTargetMetric.REPS))
+                    (r > 1 || (r > 0 && isEditMode && w > 0.0) ||
+                        (w <= 0.0 && r > 0 && explicitLogMetric == ExerciseTargetMetric.REPS))
                 ) {
                     r.toString()
                 } else {
@@ -2062,7 +2235,10 @@ internal fun buildHydratedBlockState(
                 initialUsesBodyWeight = exObj?.usesBodyWeight == true || exSeed.bodyWeightKgSnapshots.any { it != null },
                 initialBodyWeightKgSnapshot = exSeed.bodyWeightKgSnapshots.firstOrNull { it != null },
                 initialBandModes = exSeed.bandModes.map { it ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
-                initialBandLabels = exSeed.bandLabels
+                initialBandLabels = exSeed.bandLabels,
+                initialSetNotes = exSeed.setNotes,
+                initialWarmupFlags = exSeed.warmupFlags,
+                initialFailedFlags = exSeed.failedFlags
             )
         }
     } else {
@@ -2094,6 +2270,9 @@ internal fun buildHydratedBlockState(
             val metricInputsArr = MutableList(totalRounds) { "" }
             val bandModesArr = MutableList(totalRounds) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE }
             val bandLabelsArr = MutableList<String?>(totalRounds) { null }
+            val warmupArr = MutableList(totalRounds) { false }
+            val failedArr = MutableList(totalRounds) { false }
+            val notesArr = MutableList(totalRounds) { "" }
             val groupArr = List(totalRounds) { it + 1 }
             val skippedArr = MutableList(totalRounds) {
                 if (nonEmptySeeds.isNotEmpty()) exSeed.hasNoLoggedSets else false
@@ -2129,6 +2308,9 @@ internal fun buildHydratedBlockState(
                         bandModesArr[rIdx] = exSeed.bandModes.getOrNull(sIdx)
                             ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
                         bandLabelsArr[rIdx] = exSeed.bandLabels.getOrNull(sIdx)
+                        warmupArr[rIdx] = exSeed.warmupFlags.getOrNull(sIdx) ?: false
+                        failedArr[rIdx] = exSeed.failedFlags.getOrNull(sIdx) ?: false
+                        notesArr[rIdx] = exSeed.setNotes.getOrNull(sIdx).orEmpty()
                     }
                 }
             }
@@ -2157,7 +2339,10 @@ internal fun buildHydratedBlockState(
                 initialUsesBodyWeight = exObj?.usesBodyWeight == true || exSeed.bodyWeightKgSnapshots.any { it != null },
                 initialBodyWeightKgSnapshot = exSeed.bodyWeightKgSnapshots.firstOrNull { it != null },
                 initialBandModes = bandModesArr,
-                initialBandLabels = bandLabelsArr
+                initialBandLabels = bandLabelsArr,
+                initialSetNotes = notesArr,
+                initialWarmupFlags = warmupArr,
+                initialFailedFlags = failedArr
             )
         }
     }
@@ -3257,7 +3442,8 @@ internal fun SimplifiedExerciseLogCard(
                         setup = activeSetup,
                         weightUnit = weightUnit,
                         waveTimerOn = isWaveTimerOn ?: (blockState.sourceRoutineItem?.timerSpec != null),
-                        mainTimerActive = isMainTimerActive
+                        mainTimerActive = isMainTimerActive,
+                        onShowUndoSnackbar = onShowUndoSnackbar
                     )
                 } else {
                     SessionExerciseSetTilesSection(
@@ -3633,6 +3819,10 @@ private fun SessionExerciseSetTilesSection(
     val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
     var showBwOverrideDialog by remember { mutableStateOf(false) }
     var activeBandSetIdx by remember { mutableStateOf<Int?>(null) }
+    // Warm-up / Failed pills are always available when editing a saved session and stay
+    // visible on any card that already carries a flagged set.
+    val showFlagToggles = exState.activeMetric == ExerciseTargetMetric.REPS &&
+        (blockState.isEditMode || exState.warmupFlags.any { it } || exState.failedFlags.any { it })
 
     LaunchedEffect(exState, exState.usesBodyWeight, blockState.isEditMode) {
         if (exState.usesBodyWeight && !blockState.isEditMode && exState.bodyWeightKgSnapshot == null) {
@@ -3699,7 +3889,8 @@ private fun SessionExerciseSetTilesSection(
             val spacing = 8.dp
             val columns = if (exState.activeMetric == ExerciseTargetMetric.REPS) {
                 val baseCols = resolveRepsWeightSetColumns(maxWidth.value.toInt(), fontScale)
-                if (exState.usesBodyWeight && fontScale >= 1.2f) baseCols.coerceAtMost(2) else baseCols
+                val capped = if (exState.usesBodyWeight && fontScale >= 1.2f) baseCols.coerceAtMost(2) else baseCols
+                if (showFlagToggles) capped.coerceAtMost(2) else capped
             } else {
                 resolveMetricOnlySetColumns(maxWidth.value.toInt(), fontScale)
             }
@@ -3737,6 +3928,11 @@ private fun SessionExerciseSetTilesSection(
                             bandMode = exState.bandModes.getOrElse(idx) { com.fractanomics.crosstraining.data.model.BandModifierMode.NONE },
                             bandLabel = exState.bandLabels.getOrNull(idx),
                             onBandClick = { activeBandSetIdx = idx },
+                            showFlagToggles = showFlagToggles,
+                            isWarmup = exState.warmupFlags.getOrElse(idx) { false },
+                            isFailed = exState.failedFlags.getOrElse(idx) { false },
+                            onToggleWarmup = { blockState.toggleSetWarmup(exState, idx) },
+                            onToggleFailed = { blockState.toggleSetFailed(exState, idx) },
                             modifier = Modifier.width(tileWidth)
                         )
                     } else {
@@ -3979,7 +4175,12 @@ internal fun RepsWeightSetTile(
     bodyWeightKgSnapshot: Double? = null,
     bandMode: com.fractanomics.crosstraining.data.model.BandModifierMode = com.fractanomics.crosstraining.data.model.BandModifierMode.NONE,
     bandLabel: String? = null,
-    onBandClick: (() -> Unit)? = null
+    onBandClick: (() -> Unit)? = null,
+    showFlagToggles: Boolean = false,
+    isWarmup: Boolean = false,
+    isFailed: Boolean = false,
+    onToggleWarmup: () -> Unit = {},
+    onToggleFailed: () -> Unit = {}
 ) {
     val hasReps = (repsValue.toIntOrNull() ?: 0) > 0
     val addedVal = AvailableBlockCodec.normalizedPositiveWeight(weightValue)
@@ -3994,6 +4195,8 @@ internal fun RepsWeightSetTile(
     }
     val tileSemantic = buildString {
         append(setLabel)
+        if (isWarmup) append(", warm-up")
+        if (isFailed) append(", failed")
         append(if (hasReps) ", $repsValue reps" else ", empty reps")
         if (usesBodyWeight) {
             if (hasWeight) append(", plus $weightValue $weightUnit") else append(", pure body weight")
@@ -4021,7 +4224,12 @@ internal fun RepsWeightSetTile(
         },
         border = BorderStroke(
             width = 1.dp,
-            color = if (isPopulated) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+            color = when {
+                isFailed -> MaterialTheme.colorScheme.error
+                isWarmup -> if (isAppDarkTheme()) OchreWarningDark else OchreWarningLight
+                isPopulated -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         )
     ) {
         Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -4095,9 +4303,67 @@ internal fun RepsWeightSetTile(
                         )
                     }
                 }
+                if (showFlagToggles) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        SetFlagPill(
+                            label = "W",
+                            description = "Warm-up set",
+                            selected = isWarmup,
+                            onClick = onToggleWarmup
+                        )
+                        SetFlagPill(
+                            label = "F",
+                            description = "Failed set",
+                            selected = isFailed,
+                            isErrorStyle = true,
+                            onClick = onToggleFailed
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/** Toggle pill for the Warm-up (W) / Failed (F) set flags; letter + check icon, not color alone. */
+@Composable
+internal fun SetFlagPill(
+    label: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    isErrorStyle: Boolean = false
+) {
+    val isDark = isAppDarkTheme()
+    val selectedContainer = if (isErrorStyle) {
+        MaterialTheme.colorScheme.errorContainer
+    } else if (isDark) OchreContainerDark else OchreContainerLight
+    val selectedContent = if (isErrorStyle) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else if (isDark) OchreOnContainerDark else OchreOnContainerLight
+    FilterChip(
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = selectedContainer,
+            selectedLabelColor = selectedContent,
+            selectedLeadingIconColor = selectedContent
+        ),
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+        } else {
+            null
+        },
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = if (selected) "$description, on" else "$description, off"
+            }
+    )
 }
 
 @Composable

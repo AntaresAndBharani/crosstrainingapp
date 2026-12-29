@@ -77,7 +77,8 @@ class LiveSessionDockResolverTest {
             BottomDestination.LIBRARY.route,
             DrawerItem.PROFILE.route,
             "sessionEditor/42/false",
-            "sessionEditor/42/true"
+            "sessionEditor/42/true",
+            "sessionEditor/42/false?focusBlockId=99"
         )
         routes.forEach { route ->
             val neither = LiveSessionDockResolver.resolve(route, idleSummary, idleTimer)

@@ -315,7 +315,7 @@ class SetSetupCodecAndPolicyTest {
     }
 
     @Test
-    fun `editing a session keeps set_meta blocks on legacy editor so per-set metadata is never dropped`() {
+    fun `editing a session hydrates single-exercise set_meta blocks into structured cards with notes preserved`() {
         val press = Exercise(id = 10L, name = "Neutral Grip Press Machine")
         val topMeta = SetSetupCodec.encodeSetMetaHeader(LoggedSetMetadata(role = SetRole.TOP, rir = 0.0))
         val rpMeta = SetSetupCodec.encodeSetMetaHeader(
@@ -356,8 +356,10 @@ class SetSetupCodecAndPolicyTest {
             sessionRepMaxes = emptyList()
         )
 
-        assertEquals(listOf(501L), hydrated.residualLegacyBlocks.map { it.block.id })
-        assertEquals(listOf(listOf(502L)), hydrated.simplifiedBlocks.map { it.sourceBlockIds })
+        assertEquals(emptyList<Long>(), hydrated.residualLegacyBlocks.map { it.block.id })
+        assertEquals(listOf(listOf(501L), listOf(502L)), hydrated.simplifiedBlocks.map { it.sourceBlockIds })
+        val structuredSeed = hydrated.simplifiedBlocks[0].exercises.single()
+        assertEquals(listOf(topMeta, rpMeta), structuredSeed.setNotes)
     }
 
     @Test

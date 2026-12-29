@@ -20,8 +20,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
@@ -29,12 +31,15 @@ import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -63,6 +68,7 @@ import com.fractanomics.crosstraining.ui.components.MicroTimerMode
 import com.fractanomics.crosstraining.ui.components.MicroTimerReducer
 import com.fractanomics.crosstraining.ui.components.MicroTimerState
 import com.fractanomics.crosstraining.ui.draft.ActiveWorkoutDraftCodec
+import com.fractanomics.crosstraining.ui.trimmed
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
 import com.fractanomics.crosstraining.util.DailyRoutineTimerSpec
 import com.fractanomics.crosstraining.util.LoadAnchorResolver
@@ -82,11 +88,162 @@ internal class LoggedSubBoutState(
     val dropPercent: Double? = null,
     initialWeight: String = "",
     initialReps: String = "",
-    initialDone: Boolean = false
+    initialDone: Boolean = false,
+    /** Persisted metadata of a hydrated (history-edit) sub-bout row; preserved verbatim on save. */
+    val originalMeta: LoggedSetMetadata? = null,
+    /** User-authored note on a hydrated sub-bout row (without the `[set_meta=]` header). */
+    val cleanNote: String = ""
 ) {
     var weight by mutableStateOf(initialWeight)
     var reps by mutableStateOf(initialReps)
     var isDone by mutableStateOf(initialDone)
+}
+
+/** Primary-set arrays + synthesized setup rebuilt from persisted `[set_meta=]` rows (history edit). */
+internal class ReconstructedStructuredSets(
+    val setup: ExerciseSetSetup,
+    val weights: List<String>,
+    val perSetReps: List<Int>,
+    val repsInputs: List<String>,
+    val groupIndices: List<Int?>,
+    val warmupFlags: List<Boolean>,
+    val failedFlags: List<Boolean>,
+    val setNotes: List<String>,
+    val bandModes: List<com.fractanomics.crosstraining.data.model.BandModifierMode>,
+    val bandLabels: List<String?>,
+    val subBoutsBySetIndex: Map<Int, List<LoggedSubBoutState>>
+)
+
+/**
+ * Rebuilds a structured set setup (primary sets + nested sub-bouts) from persisted block rows so a
+ * logged Bodybuilding / Heavy Duty exercise can be edited in History. Returns null when the seed
+ * carries no `[set_meta=]` rows. Sub-bouts start Done only in History edit mode ([isEditMode]);
+ * Copy Today (live logging) starts them un-done.
+ */
+internal fun reconstructStructuredSetsFromSeed(
+    exSeed: com.fractanomics.crosstraining.util.HydratedBlockExerciseSeed,
+    isEditMode: Boolean = true
+): ReconstructedStructuredSets? {
+    if (exSeed.weights.isEmpty()) return null
+    if (exSeed.setNotes.none { it.contains("[set_meta=", ignoreCase = true) }) return null
+
+    val prescribed = mutableListOf<PrescribedSet>()
+    val weights = mutableListOf<String>()
+    val perSetReps = mutableListOf<Int>()
+    val repsInputs = mutableListOf<String>()
+    val warmupFlags = mutableListOf<Boolean>()
+    val failedFlags = mutableListOf<Boolean>()
+    val setNotes = mutableListOf<String>()
+    val bandModes = mutableListOf<com.fractanomics.crosstraining.data.model.BandModifierMode>()
+    val bandLabels = mutableListOf<String?>()
+    val subBouts = linkedMapOf<Int, MutableList<LoggedSubBoutState>>()
+    val groupToPrimaryIdx = mutableMapOf<Int, Int>()
+    var lastPrimaryIdx = -1
+
+    for (i in exSeed.weights.indices) {
+        val rawNote = exSeed.setNotes.getOrNull(i).orEmpty()
+        val meta = SetSetupCodec.decodeSetMeta(rawNote)
+        val clean = SetSetupCodec.stripSetMeta(rawNote)
+        val w = exSeed.weights.getOrNull(i) ?: 0.0
+        val r = exSeed.perSetReps.getOrNull(i) ?: exSeed.defaultReps
+        val groupIdx = exSeed.groupIndices.getOrNull(i)?.takeIf { it > 0 }
+        if (meta != null && meta.isSubBout && lastPrimaryIdx >= 0) {
+            val parentIdx = groupIdx?.let { groupToPrimaryIdx[it] } ?: lastPrimaryIdx
+            val list = subBouts.getOrPut(parentIdx) { mutableListOf() }
+            val subKind = meta.subKind.orEmpty().uppercase()
+            val subIndex = meta.subIndex ?: (list.size + 1)
+            val label = when (subKind) {
+                "DROP" -> "Drop $subIndex"
+                "MECH_DROP" -> "Mech Drop $subIndex"
+                "RP" -> "Rest-Pause $subIndex"
+                "MYO" -> "Myo $subIndex"
+                "CLUSTER" -> "Cluster $subIndex"
+                else -> "$subKind $subIndex"
+            }
+            list += LoggedSubBoutState(
+                subKind = subKind,
+                subIndex = subIndex,
+                targetLabel = label,
+                initialWeight = if (w > 0.0) w.trimmed() else "",
+                initialReps = if (r > 0) r.toString() else "",
+                initialDone = isEditMode,
+                originalMeta = meta,
+                cleanNote = clean
+            )
+            continue
+        }
+        val pIdx = prescribed.size
+        val isWarm = exSeed.warmupFlags.getOrElse(i) { false }
+        val role = meta?.role ?: if (isWarm) SetRole.WARM_UP else SetRole.WORKING
+        val effort = if (meta != null && (meta.rir != null || meta.beyondFailure)) {
+            com.fractanomics.crosstraining.data.model.EffortTarget(
+                rir = meta.rir,
+                beyondFailure = meta.beyondFailure
+            )
+        } else {
+            null
+        }
+        prescribed += PrescribedSet(
+            id = "edit_${pIdx + 1}",
+            role = role,
+            reps = com.fractanomics.crosstraining.data.model.RepTarget.Fixed(r.coerceAtLeast(1)),
+            effort = effort,
+            tempo = meta?.tempo?.let { com.fractanomics.crosstraining.data.model.TempoTarget.parseOrNull(it) },
+            executionTags = meta?.tags.orEmpty().map { ExecutionTag.Unknown(it) },
+            unknownRoleToken = meta?.unknownRoleToken
+        )
+        if (groupIdx != null) groupToPrimaryIdx[groupIdx] = pIdx
+        lastPrimaryIdx = pIdx
+        weights += if (w > 0.0) w.trimmed() else ""
+        perSetReps += r.coerceAtLeast(1)
+        repsInputs += if (r > 0) r.toString() else ""
+        warmupFlags += isWarm || role.isWarmupOrFeeder
+        failedFlags += exSeed.failedFlags.getOrElse(i) { false }
+        setNotes += rawNote
+        bandModes += exSeed.bandModes.getOrNull(i)
+            ?: com.fractanomics.crosstraining.data.model.BandModifierMode.NONE
+        bandLabels += exSeed.bandLabels.getOrNull(i)
+    }
+    if (prescribed.isEmpty()) return null
+    return ReconstructedStructuredSets(
+        setup = ExerciseSetSetup(
+            pattern = com.fractanomics.crosstraining.data.model.SetPattern.CUSTOM,
+            sets = prescribed
+        ),
+        weights = weights,
+        perSetReps = perSetReps,
+        repsInputs = repsInputs,
+        // Group indices are regenerated positionally on save so primary rows and their sub-bouts
+        // always share a consistent, collision-free `groupIndex`.
+        groupIndices = List(prescribed.size) { null },
+        warmupFlags = warmupFlags,
+        failedFlags = failedFlags,
+        setNotes = setNotes,
+        bandModes = bandModes,
+        bandLabels = bandLabels,
+        subBoutsBySetIndex = subBouts
+    )
+}
+
+/** Logged `[set_meta=]` metadata describing a prescribed primary set (role, effort, tempo, tags). */
+internal fun prescribedSetLogMetadata(prescribed: PrescribedSet): LoggedSetMetadata = LoggedSetMetadata(
+    role = prescribed.role,
+    rir = prescribed.effort?.rir,
+    beyondFailure = prescribed.effort?.beyondFailure == true,
+    tempo = prescribed.tempo?.format(),
+    tags = prescribed.executionTags.map(SetSetupSummaryFormatter::formatExecutionTagMetaToken)
+)
+
+/** Drops the prescribed set at [index] (no-op when out of range). */
+internal fun removePrescribedSetAt(setup: ExerciseSetSetup, index: Int): ExerciseSetSetup =
+    if (index !in setup.sets.indices) setup
+    else setup.copy(sets = setup.sets.filterIndexed { i, _ -> i != index })
+
+/** Re-inserts [set] at [index] (clamped), the inverse of [removePrescribedSetAt]. */
+internal fun restorePrescribedSetAt(setup: ExerciseSetSetup, index: Int, set: PrescribedSet): ExerciseSetSetup {
+    val next = setup.sets.toMutableList()
+    next.add(index.coerceIn(0, next.size), set)
+    return setup.copy(sets = next)
 }
 
 internal object SubBoutSnapshotCodec {
@@ -225,8 +382,10 @@ internal fun StructuredSetSetupLogSection(
     weightUnit: String,
     waveTimerOn: Boolean,
     mainTimerActive: Boolean = false,
+    onShowUndoSnackbar: (String, () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val isEditMode = blockState.isEditMode
     var microTimer by remember(exState) { mutableStateOf(MicroTimerState()) }
     val resolveBwKg = com.fractanomics.crosstraining.ui.components.LocalBodyWeightKgResolver.current
     val saveTodayWeighIn = com.fractanomics.crosstraining.ui.components.LocalSaveTodayWeighIn.current
@@ -257,10 +416,12 @@ internal fun StructuredSetSetupLogSection(
             )
         }
         // Decoupled Ephemeral Micro-Timer leaf (independent of global TimerEngine)
-        EphemeralMicroTimer(
-            state = microTimer,
-            onStateChange = { microTimer = it }
-        )
+        if (!isEditMode) {
+            EphemeralMicroTimer(
+                state = microTimer,
+                onStateChange = { microTimer = it }
+            )
+        }
 
         val (line1, line2) = remember(setup) { SetSetupSummaryFormatter.formatCollapsedLines(setup) }
         Text(
@@ -289,15 +450,21 @@ internal fun StructuredSetSetupLogSection(
             } else {
                 MaterialTheme.colorScheme.surface
             }
+            val isFailedSet = exState.failedFlags.getOrElse(idx) { false }
+            val showDoneHighlight = isDone && !isEditMode
             val borderColor = when {
-                isDone -> MaterialTheme.colorScheme.tertiary
+                isFailedSet -> MaterialTheme.colorScheme.error
+                showDoneHighlight -> MaterialTheme.colorScheme.tertiary
                 prescribed.role == SetRole.TOP -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
 
             OutlinedCard(
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(if (prescribed.role == SetRole.TOP || isDone) 1.5.dp else 1.dp, borderColor),
+                border = BorderStroke(
+                    if (prescribed.role == SetRole.TOP || showDoneHighlight || isFailedSet) 1.5.dp else 1.dp,
+                    borderColor
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Surface(color = cardBg, modifier = Modifier.fillMaxWidth()) {
@@ -441,6 +608,9 @@ internal fun StructuredSetSetupLogSection(
                                         v
                                     }
                                     blockState.mutationCount += 1
+                                    if (isEditMode) {
+                                        blockState.syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+                                    }
                                 },
                                 label = { Text(if (exState.usesBodyWeight) "+$weightUnit" else weightUnit) },
                                 singleLine = true,
@@ -455,6 +625,9 @@ internal fun StructuredSetSetupLogSection(
                                     exState.repsInputs[idx] = v
                                     v.toIntOrNull()?.takeIf { it > 0 }?.let { exState.perSetReps[idx] = it }
                                     blockState.mutationCount += 1
+                                    if (isEditMode) {
+                                        blockState.syncNonOverriddenPrWeightsFor(exState.exerciseId, exState.exerciseName)
+                                    }
                                 },
                                 label = { Text("Reps") },
                                 singleLine = true,
@@ -462,7 +635,40 @@ internal fun StructuredSetSetupLogSection(
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                                 modifier = Modifier.weight(0.9f)
                             )
-                            Button(
+                            if (isEditMode) {
+                                SetFlagPill(
+                                    label = "F",
+                                    description = "Failed set",
+                                    selected = isFailedSet,
+                                    isErrorStyle = true,
+                                    onClick = { blockState.toggleSetFailed(exState, idx) }
+                                )
+                                if (setup.sets.size > 1) {
+                                    IconButton(
+                                        onClick = {
+                                            // Remove the logged row first; only drop the prescribed set when the
+                                            // row removal succeeded so `setSetup.sets` stays index-aligned with
+                                            // `weights`. Undo re-inserts just this prescribed set (not a stale
+                                            // whole-setup snapshot) so interleaved add/remove edits survive.
+                                            val snap = blockState.removeSet(exState, idx) ?: return@IconButton
+                                            exState.setSetup = removePrescribedSetAt(exState.setSetup ?: setup, idx)
+                                            onShowUndoSnackbar("Removed Set #${idx + 1}") {
+                                                exState.setSetup = exState.setSetup?.let {
+                                                    restorePrescribedSetAt(it, snap.setIndex, prescribed)
+                                                }
+                                                blockState.restoreRemovedSet(exState, snap)
+                                            }
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Remove set #${idx + 1}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            } else Button(
                                 onClick = {
                                     exState.ensureIndex(idx)
                                     val nextDone = !isDone
@@ -470,13 +676,7 @@ internal fun StructuredSetSetupLogSection(
                                     // Preserve semantic invariant: muscular failure NEVER sets isFailed = true
                                     exState.warmupFlags[idx] = prescribed.role.isWarmupOrFeeder
                                     exState.failedFlags[idx] = false
-                                    val meta = LoggedSetMetadata(
-                                        role = prescribed.role,
-                                        rir = prescribed.effort?.rir,
-                                        beyondFailure = prescribed.effort?.beyondFailure == true,
-                                        tempo = prescribed.tempo?.format(),
-                                        tags = prescribed.executionTags.map(SetSetupSummaryFormatter::formatExecutionTagMetaToken)
-                                    )
+                                    val meta = prescribedSetLogMetadata(prescribed)
                                     exState.setNotes[idx] = SetSetupCodec.encodeSetNotesWithMeta(
                                         cleanNote = exState.setNotes.getOrNull(idx).orEmpty(),
                                         meta = meta
@@ -591,7 +791,7 @@ internal fun StructuredSetSetupLogSection(
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                                 modifier = Modifier.width(68.dp)
                                             )
-                                            bout.intraRestSec?.takeIf { it > 0 }?.let { sec ->
+                                            bout.intraRestSec?.takeIf { it > 0 && !isEditMode }?.let { sec ->
                                                 OutlinedButton(
                                                     onClick = {
                                                         microTimer = MicroTimerReducer.start(
@@ -610,7 +810,7 @@ internal fun StructuredSetSetupLogSection(
                                                     Icon(Icons.Filled.Timer, contentDescription = "Start ${sec}s pause", modifier = Modifier.size(16.dp))
                                                 }
                                             }
-                                            OutlinedButton(
+                                            if (!isEditMode) OutlinedButton(
                                                 onClick = {
                                                     bout.isDone = !bout.isDone
                                                     blockState.mutationCount += 1
@@ -663,7 +863,7 @@ internal fun StructuredSetSetupLogSection(
                                     FilterChip(
                                         selected = false,
                                         onClick = {
-                                            if (tag is ExecutionTag.StaticHold) {
+                                            if (!isEditMode && tag is ExecutionTag.StaticHold) {
                                                 microTimer = MicroTimerReducer.start(
                                                     mode = MicroTimerMode.STATIC_HOLD,
                                                     label = "Static Hold (${tag.zone.shortLabel})",
@@ -723,6 +923,30 @@ internal fun StructuredSetSetupLogSection(
                         }
                     }
                 }
+            }
+        }
+        if (isEditMode) {
+            TextButton(
+                onClick = {
+                    var n = setup.sets.size + 1
+                    while (setup.sets.any { it.id == "edit_$n" }) n++
+                    val nextId = "edit_$n"
+                    exState.setSetup = setup.copy(
+                        sets = setup.sets + PrescribedSet(
+                            id = nextId,
+                            role = SetRole.WORKING,
+                            reps = com.fractanomics.crosstraining.data.model.RepTarget.Fixed(
+                                exState.defaultReps.coerceAtLeast(1)
+                            )
+                        )
+                    )
+                    blockState.addSet(exState)
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add Set")
             }
         }
     }
