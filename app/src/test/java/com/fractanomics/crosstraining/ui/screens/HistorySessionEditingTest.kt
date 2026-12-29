@@ -11,6 +11,10 @@ import com.fractanomics.crosstraining.data.model.SessionBlock
 import com.fractanomics.crosstraining.data.model.SessionWithBlocks
 import com.fractanomics.crosstraining.data.model.LoggedSetMetadata
 import com.fractanomics.crosstraining.data.model.SetRole
+import com.fractanomics.crosstraining.data.model.EffortTarget
+import com.fractanomics.crosstraining.data.model.ExerciseSetSetup
+import com.fractanomics.crosstraining.data.model.PrescribedSet
+import com.fractanomics.crosstraining.data.model.SetPattern
 import com.fractanomics.crosstraining.util.SetSetupCodec
 import com.fractanomics.crosstraining.ui.navigation.buildSessionEditorRoute
 import com.fractanomics.crosstraining.util.AvailableBlockCodec
@@ -50,7 +54,7 @@ class HistorySessionEditingTest {
         )
     )
 
-    private fun hydratedState(sets: List<BlockSet>): LoadedAvailableBlockState {
+    private fun hydratedState(sets: List<BlockSet>, isEditMode: Boolean = true): LoadedAvailableBlockState {
         val hydration = AvailableBlockCodec.hydrateSessionBlocksForEditor(
             session = session(sets),
             availableBlocks = emptyList(),
@@ -58,7 +62,12 @@ class HistorySessionEditingTest {
             sessionRepMaxes = emptyList()
         )
         assertEquals(0, hydration.residualLegacyBlocks.size)
-        return buildHydratedBlockState(hydration.simplifiedBlocks.single(), exercises, editingSessionId = 30L)
+        return buildHydratedBlockState(
+            hydration.simplifiedBlocks.single(),
+            exercises,
+            editingSessionId = if (isEditMode) 30L else null,
+            isEditMode = isEditMode
+        )
     }
 
     private fun warmupAndWorkingSets() = listOf(
@@ -241,5 +250,60 @@ class HistorySessionEditingTest {
             listOf(BlockSet(blockId = 301L, position = 0, reps = 1, weight = 150.0))
         )
         assertEquals(listOf("1"), state.exerciseSections.single().repsInputs.toList())
+    }
+
+    @Test
+    fun `copy today of structured set_meta rows starts with no sets or sub-bouts marked done`() {
+        val copy = hydratedState(structuredSets(), isEditMode = false).exerciseSections.single()
+        assertEquals(listOf(false, false, false), copy.completedSetFlags.toList())
+        assertTrue(copy.subBoutsBySetIndex.values.flatten().none { it.isDone })
+
+        val edit = hydratedState(structuredSets()).exerciseSections.single()
+        assertEquals(listOf(true, true, true), edit.completedSetFlags.toList())
+        assertTrue(edit.subBoutsBySetIndex.values.flatten().all { it.isDone })
+    }
+
+    @Test
+    fun `prescribed set remove and restore helpers are inverse and keep index alignment`() {
+        val setup = ExerciseSetSetup(
+            pattern = SetPattern.CUSTOM,
+            sets = listOf(
+                PrescribedSet(id = "a", role = SetRole.WARM_UP),
+                PrescribedSet(id = "b", role = SetRole.TOP),
+                PrescribedSet(id = "c", role = SetRole.BACK_OFF)
+            )
+        )
+        val removed = removePrescribedSetAt(setup, 1)
+        assertEquals(listOf("a", "c"), removed.sets.map { it.id })
+        assertEquals(setup, restorePrescribedSetAt(removed, 1, setup.sets[1]))
+        assertEquals(setup, removePrescribedSetAt(setup, 7))
+        assertEquals(listOf("a", "c", "b"), restorePrescribedSetAt(removed, 99, setup.sets[1]).sets.map { it.id })
+    }
+
+    @Test
+    fun `edit mode stamps prescribed set_meta on structured rows that lack persisted metadata`() {
+        val state = hydratedState(
+            listOf(
+                BlockSet(blockId = 301L, position = 0, reps = 8, weight = 40.0),
+                BlockSet(blockId = 301L, position = 1, reps = 5, weight = 100.0, notes = "grindy")
+            )
+        )
+        val ex = state.exerciseSections.single()
+        ex.setSetup = ExerciseSetSetup(
+            pattern = SetPattern.CUSTOM,
+            sets = listOf(
+                PrescribedSet(id = "w", role = SetRole.WARM_UP),
+                PrescribedSet(id = "t", role = SetRole.TOP, effort = EffortTarget(rir = 0.0))
+            )
+        )
+
+        val sets = state.toBlockDrafts(exercises, emptyList(), "kg").single().sets
+        assertEquals(SetRole.WARM_UP, SetSetupCodec.decodeSetMeta(sets[0].notes)?.role)
+        assertTrue(sets[0].isWarmup)
+        val topMeta = SetSetupCodec.decodeSetMeta(sets[1].notes)!!
+        assertEquals(SetRole.TOP, topMeta.role)
+        assertEquals(0.0, topMeta.rir ?: -1.0, 0.001)
+        assertEquals("grindy", SetSetupCodec.stripSetMeta(sets[1].notes))
+        assertFalse(sets[1].isWarmup)
     }
 }

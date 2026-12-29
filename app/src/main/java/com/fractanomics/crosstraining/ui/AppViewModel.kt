@@ -533,7 +533,9 @@ class AppViewModel(
             completedAtMillis = completedAtMillis,
             sourceType = sourceType,
             routineId = routineId,
-            updatedAtMillis = completedAtMillis
+            // LWW write timestamp is always wall-clock "now", even when completedAtMillis is
+            // backdated (History edit logs at noon of the session date).
+            updatedAtMillis = System.currentTimeMillis()
         )
         viewModelScope.launch {
             runCatching {

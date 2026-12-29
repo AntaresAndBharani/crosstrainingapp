@@ -1312,10 +1312,25 @@ internal class LoadedAvailableBlockState(
                             ?: exState.perSetReps.getOrNull(setIdx)?.coerceAtLeast(1)
                             ?: exState.defaultReps.coerceAtLeast(1)
                         val rowGroup = groupIdx ?: (setIdx + 1)
+                        val prescribedSet = exState.setSetup?.takeIf { it.isAdvanced() }?.sets?.getOrNull(setIdx)
                         val setRole = exState.setSetup?.sets?.getOrNull(setIdx)?.role
-                        val isWarmup = exState.warmupFlags.getOrElse(setIdx) { setRole?.isWarmupOrFeeder == true }
+                        val storedNote = exState.setNotes.getOrElse(setIdx) { "" }
+                        // History edit hides the structured "Done" button (which normally stamps
+                        // `[set_meta=]`), so stamp the prescribed metadata here for rows that do not
+                        // already carry persisted metadata (e.g. a routine block added while editing).
+                        val synthesizeMeta = isEditMode && prescribedSet != null &&
+                            com.fractanomics.crosstraining.util.SetSetupCodec.decodeSetMeta(storedNote) == null
                         val isFailed = exState.failedFlags.getOrElse(setIdx) { false }
-                        val rowNote = exState.setNotes.getOrElse(setIdx) { "" }
+                        val isWarmup = exState.warmupFlags.getOrElse(setIdx) { setRole?.isWarmupOrFeeder == true } ||
+                            (synthesizeMeta && !isFailed && prescribedSet?.role?.isWarmupOrFeeder == true)
+                        val rowNote = if (synthesizeMeta && prescribedSet != null) {
+                            com.fractanomics.crosstraining.util.SetSetupCodec.encodeSetNotesWithMeta(
+                                cleanNote = storedNote,
+                                meta = prescribedSetLogMetadata(prescribedSet)
+                            )
+                        } else {
+                            storedNote
+                        }
                         mappedSets += SetDraft(
                             reps = finalReps,
                             weight = weight,
@@ -2146,7 +2161,7 @@ internal fun buildHydratedBlockState(
                 exSeed.metricValues.getOrNull(idx)?.takeIf { it > 0.0 }?.trimmed().orEmpty()
             }
             val reconstructed = if (initialMetric == ExerciseTargetMetric.REPS) {
-                reconstructStructuredSetsFromSeed(exSeed)
+                reconstructStructuredSetsFromSeed(exSeed, isEditMode = isEditMode)
             } else {
                 null
             }
@@ -2180,7 +2195,9 @@ internal fun buildHydratedBlockState(
                     initialFailedFlags = reconstructed.failedFlags,
                     initialSetSetup = reconstructed.setup,
                     initialSubBouts = reconstructed.subBoutsBySetIndex,
-                    initialCompletedFlags = List(reconstructed.weights.size) { true }
+                    // History edit shows persisted sets as completed; Copy Today starts a fresh live
+                    // log, so copied sets must not appear pre-marked Done.
+                    initialCompletedFlags = List(reconstructed.weights.size) { isEditMode }
                 )
             }
             val initialRepsInputs = List(initialWeights.size) { idx ->

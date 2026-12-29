@@ -117,10 +117,12 @@ internal class ReconstructedStructuredSets(
 /**
  * Rebuilds a structured set setup (primary sets + nested sub-bouts) from persisted block rows so a
  * logged Bodybuilding / Heavy Duty exercise can be edited in History. Returns null when the seed
- * carries no `[set_meta=]` rows.
+ * carries no `[set_meta=]` rows. Sub-bouts start Done only in History edit mode ([isEditMode]);
+ * Copy Today (live logging) starts them un-done.
  */
 internal fun reconstructStructuredSetsFromSeed(
-    exSeed: com.fractanomics.crosstraining.util.HydratedBlockExerciseSeed
+    exSeed: com.fractanomics.crosstraining.util.HydratedBlockExerciseSeed,
+    isEditMode: Boolean = true
 ): ReconstructedStructuredSets? {
     if (exSeed.weights.isEmpty()) return null
     if (exSeed.setNotes.none { it.contains("[set_meta=", ignoreCase = true) }) return null
@@ -164,7 +166,7 @@ internal fun reconstructStructuredSetsFromSeed(
                 targetLabel = label,
                 initialWeight = if (w > 0.0) w.trimmed() else "",
                 initialReps = if (r > 0) r.toString() else "",
-                initialDone = true,
+                initialDone = isEditMode,
                 originalMeta = meta,
                 cleanNote = clean
             )
@@ -221,6 +223,27 @@ internal fun reconstructStructuredSetsFromSeed(
         bandLabels = bandLabels,
         subBoutsBySetIndex = subBouts
     )
+}
+
+/** Logged `[set_meta=]` metadata describing a prescribed primary set (role, effort, tempo, tags). */
+internal fun prescribedSetLogMetadata(prescribed: PrescribedSet): LoggedSetMetadata = LoggedSetMetadata(
+    role = prescribed.role,
+    rir = prescribed.effort?.rir,
+    beyondFailure = prescribed.effort?.beyondFailure == true,
+    tempo = prescribed.tempo?.format(),
+    tags = prescribed.executionTags.map(SetSetupSummaryFormatter::formatExecutionTagMetaToken)
+)
+
+/** Drops the prescribed set at [index] (no-op when out of range). */
+internal fun removePrescribedSetAt(setup: ExerciseSetSetup, index: Int): ExerciseSetSetup =
+    if (index !in setup.sets.indices) setup
+    else setup.copy(sets = setup.sets.filterIndexed { i, _ -> i != index })
+
+/** Re-inserts [set] at [index] (clamped), the inverse of [removePrescribedSetAt]. */
+internal fun restorePrescribedSetAt(setup: ExerciseSetSetup, index: Int, set: PrescribedSet): ExerciseSetSetup {
+    val next = setup.sets.toMutableList()
+    next.add(index.coerceIn(0, next.size), set)
+    return setup.copy(sets = next)
 }
 
 internal object SubBoutSnapshotCodec {
@@ -623,14 +646,17 @@ internal fun StructuredSetSetupLogSection(
                                 if (setup.sets.size > 1) {
                                     IconButton(
                                         onClick = {
-                                            val prevSetup = setup
-                                            exState.setSetup = prevSetup.copy(
-                                                sets = prevSetup.sets.filterIndexed { i, _ -> i != idx }
-                                            )
-                                            val snap = blockState.removeSet(exState, idx)
+                                            // Remove the logged row first; only drop the prescribed set when the
+                                            // row removal succeeded so `setSetup.sets` stays index-aligned with
+                                            // `weights`. Undo re-inserts just this prescribed set (not a stale
+                                            // whole-setup snapshot) so interleaved add/remove edits survive.
+                                            val snap = blockState.removeSet(exState, idx) ?: return@IconButton
+                                            exState.setSetup = removePrescribedSetAt(exState.setSetup ?: setup, idx)
                                             onShowUndoSnackbar("Removed Set #${idx + 1}") {
-                                                exState.setSetup = prevSetup
-                                                if (snap != null) blockState.restoreRemovedSet(exState, snap)
+                                                exState.setSetup = exState.setSetup?.let {
+                                                    restorePrescribedSetAt(it, snap.setIndex, prescribed)
+                                                }
+                                                blockState.restoreRemovedSet(exState, snap)
                                             }
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -650,13 +676,7 @@ internal fun StructuredSetSetupLogSection(
                                     // Preserve semantic invariant: muscular failure NEVER sets isFailed = true
                                     exState.warmupFlags[idx] = prescribed.role.isWarmupOrFeeder
                                     exState.failedFlags[idx] = false
-                                    val meta = LoggedSetMetadata(
-                                        role = prescribed.role,
-                                        rir = prescribed.effort?.rir,
-                                        beyondFailure = prescribed.effort?.beyondFailure == true,
-                                        tempo = prescribed.tempo?.format(),
-                                        tags = prescribed.executionTags.map(SetSetupSummaryFormatter::formatExecutionTagMetaToken)
-                                    )
+                                    val meta = prescribedSetLogMetadata(prescribed)
                                     exState.setNotes[idx] = SetSetupCodec.encodeSetNotesWithMeta(
                                         cleanNote = exState.setNotes.getOrNull(idx).orEmpty(),
                                         meta = meta
